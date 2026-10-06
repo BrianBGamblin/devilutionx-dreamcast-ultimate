@@ -39,6 +39,13 @@
 #include "engine/palette.h"
 #include "engine/render/clx_render.hpp"
 #include "engine/render/primitive_render.hpp"
+#ifdef __DREAMCAST__
+#include "crawl.hpp"
+#include "levels/gendung.h"
+#include "levels/tile_properties.hpp"
+#include "lighting.h"
+#include "monster.h"
+#endif
 #include "game_mode.hpp"
 #include "headless_mode.hpp"
 #include "hwcursor.hpp"
@@ -754,6 +761,49 @@ void TestGotoLevel(int level)
 	// Same call the stairs make.
 	if (MyPlayer != nullptr)
 		StartNewLvl(*MyPlayer, WM_DIABNEXTLVL, level);
+}
+
+void TestSpawnMonsters(int count)
+{
+	// Monsters of the level's types (not the golem in slot 0), in turn, on the free tiles
+	// nearest the hero: a repeatable crowded scene.
+	if (MyPlayer == nullptr || leveltype == DTYPE_TOWN || LevelMonsterTypeCount < 2)
+		return;
+	const Player &myPlayer = *MyPlayer;
+	int spawned = 0;
+	DoCrawl(1, MaxCrawlRadius, [&](Displacement displacement) {
+		// DoCrawl goes on while this returns true
+		if (spawned >= count || ActiveMonsterCount >= MaxMonsters)
+			return false;
+		const Point pos = myPlayer.position.tile + displacement;
+		if (!InDungeonBounds(pos) || dPlayer[pos.x][pos.y] != 0 || dMonster[pos.x][pos.y] != 0 || !IsTileWalkable(pos))
+			return true;
+		SpawnMonster(pos, myPlayer._pdir, 1 + static_cast<size_t>(spawned) % (LevelMonsterTypeCount - 1));
+		spawned++;
+		return true;
+	});
+}
+
+void TestToughHero()
+{
+	// Enough life to stand in a crowd for the length of a benchmark.
+	if (MyPlayer == nullptr)
+		return;
+	Player &myPlayer = *MyPlayer;
+	myPlayer._pMaxHPBase = myPlayer._pHPBase = 30000 << 6;
+	myPlayer._pMaxHP = myPlayer._pHitPoints = 30000 << 6;
+}
+
+void TestKillMonsters()
+{
+	if (MyPlayer == nullptr)
+		return;
+	for (size_t i = 0; i < ActiveMonsterCount; i++) {
+		Monster &monster = Monsters[ActiveMonsters[i]];
+		if (monster.isPlayerMinion() || monster.hitPoints <= 0 || monster.position.tile.WalkingDistance(MyPlayer->position.tile) > 12)
+			continue;
+		StartMonsterDeath(monster, *MyPlayer, true);
+	}
 }
 
 } // namespace dc

@@ -9,6 +9,9 @@
  *   <ms> c <x> <y>      left mouse click at screen position (walks the hero there)
  *   <ms> r <x> <y>      right mouse click at screen position (casts the readied spell there)
  *   <ms> l <level>      go to dungeon level <level> (the call the stairs make)
+ *   <ms> g <count>      spawn <count> monsters of the level's types on the tiles nearest the hero
+ *   <ms> x 0            kill the monsters within 12 tiles of the hero
+ *   <ms> i 0            give the hero 30000 life (so he survives a benchmark crowd)
  *   <ms> m 0            print heap usage; `m 1` also prints the allocation table of a
  *                       DC_MEMTRACK build (tools/memtrack.py names the call sites)
  *   <ms> t 0            print every thread with its program counter
@@ -33,6 +36,10 @@ void PumpInputScript();
 
 /** Test hook for the `l` script command; defined in interfac.cpp, next to the loading code. */
 void TestGotoLevel(int level);
+/** Test hooks for the `g` and `x` script commands; defined in interfac.cpp. */
+void TestSpawnMonsters(int count);
+void TestKillMonsters();
+void TestToughHero();
 
 /** Game seed from the script's `0 s <seed>` line, or 0 for a random game. */
 uint32_t TestGameSeed();
