@@ -216,6 +216,8 @@ struct MissileFileData {
 	MissileGraphicsFlags flags;
 	uint8_t animDelayIdx;
 	uint8_t animLenIdx;
+	/** Dreamcast: the sprites were needed at some point in this session, so level loads preload them. */
+	bool usedThisSession = false;
 
 	[[nodiscard]] uint8_t animDelay(uint8_t dir) const;
 	[[nodiscard]] uint8_t animLen(uint8_t dir) const;

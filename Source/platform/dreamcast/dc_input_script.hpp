@@ -7,6 +7,7 @@
  *   <ms> j <button>     controller button tap (SDL_DC_button numbers)
  *   <ms> h <hat value>  d-pad tap (SDL_HAT_* bits)
  *   <ms> c <x> <y>      left mouse click at screen position (walks the hero there)
+ *   <ms> r <x> <y>      right mouse click at screen position (casts the readied spell there)
  *   <ms> l <level>      go to dungeon level <level> (the call the stairs make)
  *   <ms> m 0            print heap usage; `m 1` also prints the allocation table of a
  *                       DC_MEMTRACK build (tools/memtrack.py names the call sites)

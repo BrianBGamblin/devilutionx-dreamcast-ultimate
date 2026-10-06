@@ -186,8 +186,9 @@ void Push(const ScriptEntry &entry, bool down)
 		e.jhat.hat = 0;
 		e.jhat.value = down ? static_cast<Uint8>(entry.code) : SDL_HAT_CENTERED;
 		break;
-	case 'c': {
-		// left click at (code, hold): the second number is y here, not a hold time
+	case 'c':
+	case 'r': {
+		// left (c) or right (r) click at (code, hold): the second number is y here, not a hold time
 		const auto x = static_cast<Uint16>(entry.code);
 		const auto y = static_cast<Uint16>(entry.hold);
 		if (down) {
@@ -198,7 +199,7 @@ void Push(const ScriptEntry &entry, bool down)
 			SDL_PushEvent(&move);
 		}
 		e.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
-		e.button.button = SDL_BUTTON_LEFT;
+		e.button.button = entry.type == 'c' ? SDL_BUTTON_LEFT : SDL_BUTTON_RIGHT;
 		e.button.state = down ? SDL_PRESSED : SDL_RELEASED;
 		e.button.x = x;
 		e.button.y = y;
@@ -315,7 +316,7 @@ void PumpInputScript()
 			std::printf("INPUT t=%u %c %d\n", static_cast<unsigned>(now), entry.type, entry.code);
 			Push(entry, true);
 			entry.pressed = true;
-		} else if (now >= entry.ms + (entry.type == 'c' ? TapMs : entry.hold)) {
+		} else if (now >= entry.ms + (entry.type == 'c' || entry.type == 'r' ? TapMs : entry.hold)) {
 			Push(entry, false);
 			entry.done = true;
 		}

@@ -17,6 +17,7 @@
 
 #include <expected.hpp>
 
+#include "appfat.h"
 #include "data/file.hpp"
 #include "data/iterators.hpp"
 #include "data/record_reader.hpp"
@@ -437,7 +438,19 @@ tl::expected<void, std::string> MissileFileData::LoadGFX()
 
 MissileFileData &GetMissileSpriteData(MissileGraphicID graphicId)
 {
-	return MissileSpriteData[static_cast<std::underlying_type_t<MissileGraphicID>>(graphicId)];
+	MissileFileData &data = MissileSpriteData[static_cast<std::underlying_type_t<MissileGraphicID>>(graphicId)];
+#ifdef __DREAMCAST__
+	// Sprites load on first use instead of all at once on every level (about 1 MB of the 16).
+	// What was used once is preloaded on later levels (InitMissileGFX).
+	if (!data.sprites && !HeadlessMode && !data.name.empty()) {
+		tl::expected<void, std::string> result = data.LoadGFX();
+		if (!result.has_value())
+			app_fatal(result.error());
+		if (data.flags != MissileGraphicsFlags::MonsterOwned)
+			data.usedThisSession = true;
+	}
+#endif
+	return data;
 }
 
 void LoadMissileData()
@@ -459,6 +472,10 @@ tl::expected<void, std::string> InitMissileGFX()
 	for (MissileFileData &missileSprite : MissileSpriteData) {
 		if (missileSprite.flags == MissileGraphicsFlags::MonsterOwned)
 			continue;
+#ifdef __DREAMCAST__
+		if (!missileSprite.usedThisSession)
+			continue;
+#endif
 		RETURN_IF_ERROR(missileSprite.LoadGFX());
 	}
 	return {};
