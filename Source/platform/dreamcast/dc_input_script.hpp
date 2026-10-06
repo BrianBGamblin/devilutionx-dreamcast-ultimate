@@ -7,6 +7,7 @@
  *   <ms> j <button>     controller button tap (SDL_DC_button numbers)
  *   <ms> h <hat value>  d-pad tap (SDL_HAT_* bits)
  *   <ms> m 0            print heap usage
+ *   <ms> t 0            print every thread with its program counter
  * Times are milliseconds from the first event poll. Without the file this does nothing.
  */
 #pragma once

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <SDL.h>
+#include <kos/thread.h>
 
 namespace devilution {
 namespace dc {
@@ -88,6 +89,10 @@ void PumpInputScript()
 		if (entry.type == 'm') {
 			const struct mallinfo mi = mallinfo();
 			std::printf("MEM t=%u arena=%d used=%d free=%d\n", static_cast<unsigned>(now), mi.arena, mi.uordblks, mi.fordblks);
+			entry.done = true;
+		} else if (entry.type == 't') {
+			std::printf("THREADS t=%u\n", static_cast<unsigned>(now));
+			thd_pslist(std::printf);
 			entry.done = true;
 		} else if (!entry.pressed) {
 			std::printf("INPUT t=%u %c %d\n", static_cast<unsigned>(now), entry.type, entry.code);

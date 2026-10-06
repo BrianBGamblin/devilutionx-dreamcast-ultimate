@@ -236,7 +236,12 @@ inline const SDL_GamepadDeviceEvent &SDLC_EventGamepadDevice(const SDL_Event &ev
 
 #define SDLC_SURFACE_BITSPERPIXEL(surface) surface->format->BitsPerPixel
 
+#ifdef USE_SDL1
+// SDL 1.2 returns 0 on success and -1 on failure.
+inline bool SDLC_PushEvent(SDL_Event *event) { return SDL_PushEvent(event) == 0; }
+#else
 inline bool SDLC_PushEvent(SDL_Event *event) { return SDL_PushEvent(event) == 1; }
+#endif
 
 inline
 #ifdef USE_SDL1
