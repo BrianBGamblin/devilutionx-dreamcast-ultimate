@@ -318,7 +318,7 @@ void PumpInputScript()
 			TestSpawnMonsters(entry.code);
 			entry.done = true;
 		} else if (entry.type == 'x') {
-			TestKillMonsters();
+			TestKillMonsters(entry.code != 0);
 			entry.done = true;
 		} else if (entry.type == 'f') {
 			FpsStartFrames = FramesPresented;

@@ -10,7 +10,7 @@
  *   <ms> r <x> <y>      right mouse click at screen position (casts the readied spell there)
  *   <ms> l <level>      go to dungeon level <level> (the call the stairs make)
  *   <ms> g <count>      spawn <count> monsters of the level's types on the tiles nearest the hero
- *   <ms> x 0            kill the monsters within 12 tiles of the hero
+ *   <ms> x 0            kill the monsters within 12 tiles of the hero; `x 1` kills the whole level
  *   <ms> f <duration>   print the average frame rate over the next <duration> ms
  *   <ms> i 0            give the hero 30000 life (so he survives a benchmark crowd)
  *   <ms> m 0            print heap usage; `m 1` also prints the allocation table of a
@@ -39,7 +39,7 @@ void PumpInputScript();
 void TestGotoLevel(int level);
 /** Test hooks for the `g` and `x` script commands; defined in interfac.cpp. */
 void TestSpawnMonsters(int count);
-void TestKillMonsters();
+void TestKillMonsters(bool wholeLevel);
 void TestToughHero();
 
 /** Game seed from the script's `0 s <seed>` line, or 0 for a random game. */

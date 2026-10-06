@@ -794,13 +794,15 @@ void TestToughHero()
 	myPlayer._pMaxHP = myPlayer._pHitPoints = 30000 << 6;
 }
 
-void TestKillMonsters()
+void TestKillMonsters(bool wholeLevel)
 {
 	if (MyPlayer == nullptr)
 		return;
 	for (size_t i = 0; i < ActiveMonsterCount; i++) {
 		Monster &monster = Monsters[ActiveMonsters[i]];
-		if (monster.isPlayerMinion() || monster.hitPoints <= 0 || monster.position.tile.WalkingDistance(MyPlayer->position.tile) > 12)
+		if (monster.isPlayerMinion() || monster.hitPoints <= 0)
+			continue;
+		if (!wholeLevel && monster.position.tile.WalkingDistance(MyPlayer->position.tile) > 12)
 			continue;
 		StartMonsterDeath(monster, *MyPlayer, true);
 	}
