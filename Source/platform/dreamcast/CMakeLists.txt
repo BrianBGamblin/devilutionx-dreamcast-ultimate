@@ -8,6 +8,7 @@ add_devilutionx_object_library(libdevilutionx_dreamcast
   dc_init.cpp
   dc_input_script.cpp
   dc_save_codec.cpp
+  dc_save_store.cpp
 )
 
 target_link_libraries(libdevilutionx_dreamcast PUBLIC

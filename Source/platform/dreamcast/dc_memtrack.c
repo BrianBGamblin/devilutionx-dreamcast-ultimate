@@ -7,7 +7,8 @@
  * addresses on the stack (the callers). Blocks are summed per call site; the input-script command
  * `m 1` prints the table and tools/memtrack.py names the addresses from the linker map.
  *
- * Costs about 440 KB of RAM, so it is only built with DC_MEMTRACK=1.
+ * The tables (about 450 KB) live in video memory the game does not use, 4 MB into the 8 MB, so
+ * the tracker does not change how much main RAM the game has. Built only with DC_MEMTRACK=1.
  */
 #ifdef DC_MEMTRACK
 
@@ -40,15 +41,26 @@ typedef struct {
 	uint32_t count;
 } MtSite;
 
-static uint32_t SlotPtr[MT_SLOTS];
-static uint32_t SlotSize[MT_SLOTS];
-static uint16_t SlotSite[MT_SLOTS];
-static MtSite Sites[MT_SITES];
+#define MT_VRAM 0xa5400000u
+static uint32_t *const SlotPtr = (uint32_t *)MT_VRAM;
+static uint32_t *const SlotSize = (uint32_t *)(MT_VRAM + MT_SLOTS * 4);
+static uint16_t *const SlotSite = (uint16_t *)(MT_VRAM + MT_SLOTS * 8);
+static MtSite *const Sites = (MtSite *)(MT_VRAM + MT_SLOTS * 10);
+static int Ready;
 static uint32_t LiveBlocks, LiveBytes, PeakBytes, LostBlocks, LostSites;
 
 static uint32_t HashPtr(uint32_t p)
 {
 	return ((p >> 3) * 2654435761u) >> 17;
+}
+
+/* Call with interrupts off. */
+static void Init(void)
+{
+	if (Ready)
+		return;
+	memset((void *)MT_VRAM, 0, MT_SLOTS * 10 + MT_SITES * sizeof(MtSite));
+	Ready = 1;
 }
 
 static void Capture(uint32_t ra, uint32_t *out)
@@ -101,6 +113,7 @@ static void Add(void *p, uint32_t ra)
 	Capture(ra, addr);
 	const uint32_t size = (uint32_t)malloc_usable_size(p);
 	const int irq = irq_disable();
+	Init();
 	uint32_t i = HashPtr((uint32_t)(uintptr_t)p);
 	uint32_t n = 0;
 	while (n < MT_SLOTS && SlotPtr[i] > MT_TOMBSTONE) {
@@ -129,6 +142,7 @@ static void Remove(void *p)
 	if (p == NULL)
 		return;
 	const int irq = irq_disable();
+	Init();
 	uint32_t i = HashPtr((uint32_t)(uintptr_t)p);
 	for (uint32_t n = 0; n < MT_SLOTS && SlotPtr[i] != 0; n++) {
 		if (SlotPtr[i] == (uint32_t)(uintptr_t)p) {

@@ -15,6 +15,9 @@
 
 #ifdef UNPACKED_SAVES
 #include "utils/file_util.h"
+#ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_save_store.hpp"
+#endif
 #else
 #include "mpq/mpq_reader.hpp"
 #include "mpq/mpq_writer.hpp"
@@ -54,6 +57,29 @@ struct SaveWriter {
 
 	bool WriteFile(const char *filename, const std::byte *data, size_t size);
 
+#ifdef __DREAMCAST__
+	// Entries live in the Dreamcast save store; what changed goes to the memory card when the
+	// writer is done.
+	~SaveWriter()
+	{
+		dc::SaveStoreCommit(dir_);
+	}
+
+	bool HasFile(const char *path)
+	{
+		return dc::SaveStoreHas(dir_, path);
+	}
+
+	void RenameFile(const char *from, const char *to)
+	{
+		dc::SaveStoreRename(dir_, from, to);
+	}
+
+	void RemoveHashEntry(const char *path)
+	{
+		dc::SaveStoreRemove(dir_, path);
+	}
+#else
 	bool HasFile(const char *path)
 	{
 		return ::devilution::FileExists((dir_ + path).c_str());
@@ -68,6 +94,7 @@ struct SaveWriter {
 	{
 		RemoveFile((dir_ + path).c_str());
 	}
+#endif
 
 	void RemoveHashEntries(bool (*fnGetName)(uint8_t, char *));
 
