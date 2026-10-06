@@ -14,8 +14,8 @@ set(DISABLE_DEMOMODE ON)
 set(DEVILUTIONX_SYSTEM_LIBSODIUM OFF)
 set(DEVILUTIONX_SYSTEM_SDL_IMAGE OFF)
 # DC_UNPACKED=1 in the environment builds for unpacked data (devilutionx-mpq-tools output in
-# /cd/diabdat and /cd/hellfire) instead of the MPQ archives. Not the default yet: it hangs in
-# KOS's CD streaming read under Flycast's built-in BIOS (see PLAN.md).
+# /cd/diabdat, /cd/hellfire, engine assets in /cd/devilutionx) instead of the MPQ archives.
+# Works, but is not the default: it has not been shown to load faster (see PLAN.md).
 if(DEFINED ENV{DC_UNPACKED})
   set(UNPACKED_MPQS ON)
 else()
