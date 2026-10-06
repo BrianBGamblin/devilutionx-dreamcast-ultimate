@@ -217,7 +217,8 @@ void Load()
 		unsigned hold = TapMs;
 		char type;
 		int code;
-		if (std::sscanf(line, "%u %c %i %u", &ms, &type, &code, &hold) >= 3)
+		// "0 p <ms>" and "0 a 1" already ran at startup (StartHangWatchdog).
+		if (std::sscanf(line, "%u %c %i %u", &ms, &type, &code, &hold) >= 3 && !(ms == 0 && (type == 'p' || type == 'a')))
 			Script.push_back({ ms, type, code, hold, false, false });
 	}
 	std::fclose(f);
@@ -232,6 +233,23 @@ void StartHangWatchdog()
 	FILE *f = std::fopen("/cd/input.txt", "r");
 	if (f == nullptr)
 		return;
+	// Time-0 profiler and disc-log entries start here, before the game initialises: the rest
+	// of the script only begins at the first event poll, which is after boot.
+	char line[96];
+	while (std::fgets(line, sizeof(line), f) != nullptr) {
+		unsigned ms;
+		char type;
+		int code;
+		if (std::sscanf(line, "%u %c %i", &ms, &type, &code) != 3 || ms != 0)
+			continue;
+		if (type == 'p') {
+			std::printf("PROF start at boot for %d ms\n", code);
+			StartProfiler(static_cast<uint32_t>(code));
+		} else if (type == 'a' && code != 0) {
+			std::printf("CDLOG start at boot\n");
+			dc_cdlog_start();
+		}
+	}
 	std::fclose(f);
 	LastPollMs = timer_ms_gettime64();
 	kthread_attr_t attr {};

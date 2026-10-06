@@ -13,6 +13,7 @@
  *   <ms> a 1 / a 0      start the disc access log / print it (tools/cdlog.py summarises it)
  *   <ms> p <duration>   sample every thread each 10 ms for <duration> ms, then print the samples
  *                       (tools/profile.py turns them into a per-function breakdown)
+ * "0 p <duration>" and "0 a 1" start at power-on, before the game initialises (boot profiling).
  * k, j and h take an optional fourth number: how long to hold, in ms (default 120).
  * Times are milliseconds from the first event poll. Without the file this does nothing.
  */
