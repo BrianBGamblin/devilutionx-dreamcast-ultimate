@@ -44,6 +44,9 @@ KOS_INIT_EARLY(DcEarlyInit);
 namespace devilution {
 namespace dc {
 
+bool DisableVramHeap = false;
+bool DisablePageFlip = false;
+
 static bool g_vmuAvailable = false;
 static char g_vmuPath[32] = "/vmu/a1/";
 
@@ -74,6 +77,16 @@ bool InitDreamcast()
 {
 	paths::SetBasePath("/cd/");
 	CheckVmuAvailable();
+	if (maple_device_t *pad = maple_enum_type(0, MAPLE_FUNC_CONTROLLER); pad != nullptr) {
+		if (const auto *state = static_cast<const cont_state_t *>(maple_dev_status(pad)); state != nullptr) {
+			DisableVramHeap = (state->buttons & CONT_X) != 0;
+			DisablePageFlip = (state->buttons & CONT_Y) != 0;
+		}
+	}
+	if (DisableVramHeap)
+		printf("SAFE MODE: X held at start, no heap in video memory\n");
+	if (DisablePageFlip)
+		printf("SAFE MODE: Y held at start, no page flipping\n");
 	// Saves use /ram/ for fast in-session access.
 	// Save entries are mirrored to VMU and restored on demand at load time.
 	paths::SetPrefPath("/ram/");

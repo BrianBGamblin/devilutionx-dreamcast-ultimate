@@ -12,6 +12,8 @@
 
 #include <arch/irq.h>
 
+#include "dc_init.hpp"
+
 namespace devilution {
 namespace dc {
 
@@ -52,7 +54,7 @@ void RemoveBlock(size_t index)
 
 void *VramAlloc(size_t size)
 {
-	if (size == 0)
+	if (size == 0 || DisableVramHeap)
 		return nullptr;
 	size = (size + Alignment - 1) & ~(Alignment - 1);
 	void *result = nullptr;

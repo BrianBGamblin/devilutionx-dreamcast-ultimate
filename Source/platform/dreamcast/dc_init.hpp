@@ -41,14 +41,23 @@ bool IsVmuAvailable();
 const char *GetVmuPath();
 
 /**
+ * Fallbacks chosen by holding a button on controller A while the game starts, for finding out
+ * on a real console which of the hardware tricks misbehaves:
+ *   X  no heap in video memory (everything in main RAM; the deepest levels will not fit)
+ *   Y  no page flipping (frames are written straight to the visible buffer, as on 10/05)
+ */
+extern bool DisableVramHeap;
+extern bool DisablePageFlip;
+
+/** Deepest the game thread's stack has been so far, in bytes (0 if unknown). */
+size_t GameStackPeak();
+
+/**
  * Run the game's main function on its own thread with a larger stack and wait for it.
  * KOS fixes the main thread's stack at 64 KB.
  *
  * @return The value returned by fn
  */
-/** Deepest the game thread's stack has been so far, in bytes (0 if unknown). */
-size_t GameStackPeak();
-
 int RunWithGameStack(int (*fn)(int, char **), int argc, char **argv);
 
 } // namespace dc

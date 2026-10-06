@@ -23,6 +23,8 @@
  *   <ms> p <duration>   sample every thread each 10 ms for <duration> ms, then print the samples
  *                       (tools/profile.py turns them into a per-function breakdown)
  * "0 p <duration>" and "0 a 1" start at power-on, before the game initialises (boot profiling).
+ * "0 n <mask>" turns hardware tricks off as holding X/Y at start-up does (dc_init.hpp):
+ * 1 = no heap in video memory, 2 = no page flipping.
  * "0 y 1" plays the intro videos at start-up; scripted runs skip them otherwise.
  * "0 s <seed>" fixes the game seed, so every run generates the same dungeon levels (benchmarks).
  * k, j and h take an optional fourth number: how long to hold, in ms (default 120).

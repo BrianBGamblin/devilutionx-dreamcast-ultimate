@@ -18,6 +18,8 @@
 
 #include <kos.h>
 
+#include "dc_init.hpp"
+
 namespace devilution {
 namespace dc {
 
@@ -271,9 +273,10 @@ bool PresentDirect(const SDL_Surface *src)
 		*firstWord = *firstWord;
 	}
 
-	// The buffer that is neither on screen nor waiting to be.
+	// The buffer that is neither on screen nor waiting to be. (Without page flipping: the
+	// one on screen, which then never changes.)
 	int target = 0;
-	{
+	if (!DisablePageFlip) {
 		const int irq = irq_disable();
 		while (target == FrontBuffer || target == PendingBuffer)
 			target++;
@@ -315,7 +318,7 @@ bool PresentDirect(const SDL_Surface *src)
 		y = end;
 	}
 	std::memset(dirty, 0, ScreenRows);
-	{
+	if (!DisablePageFlip) {
 		// If the previous frame is still waiting for its blank, the game is ahead of the
 		// display: wait for it to be shown, then queue this one.
 		const int irq = irq_disable();

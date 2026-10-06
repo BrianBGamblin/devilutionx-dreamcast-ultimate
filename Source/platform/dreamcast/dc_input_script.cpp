@@ -232,7 +232,7 @@ void Load()
 		char type;
 		int code;
 		// "0 p <ms>", "0 a 1" and "0 s <seed>" already ran at startup (StartHangWatchdog).
-		if (std::sscanf(line, "%u %c %i %u", &ms, &type, &code, &hold) >= 3 && !(ms == 0 && (type == 'p' || type == 'a' || type == 's' || type == 'y')))
+		if (std::sscanf(line, "%u %c %i %u", &ms, &type, &code, &hold) >= 3 && !(ms == 0 && (type == 'p' || type == 'a' || type == 's' || type == 'y' || type == 'n')))
 			Script.push_back({ ms, type, code, hold, false, false });
 	}
 	std::fclose(f);
@@ -266,6 +266,12 @@ void StartHangWatchdog()
 			continue;
 		if (type == 'y')
 			TestSetShowIntro(code != 0);
+		if (type == 'n') {
+			// the hold-a-button fallbacks of dc_init.hpp: 1 = no video-memory heap, 2 = no page flipping
+			DisableVramHeap = (code & 1) != 0;
+			DisablePageFlip = (code & 2) != 0;
+			std::printf("SAFE MODE from script: vram heap %s, page flip %s\n", DisableVramHeap ? "off" : "on", DisablePageFlip ? "off" : "on");
+		}
 		if (type == 'p') {
 			std::printf("PROF start at boot for %d ms\n", code);
 			StartProfiler(static_cast<uint32_t>(code));
