@@ -8,6 +8,8 @@
 #include "dc_vram_heap.hpp"
 #include "engine/render/dun_render.hpp"
 
+#include <assert.h>
+#include <exception>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -270,6 +272,7 @@ void StartHangWatchdog()
 			// the hold-a-button fallbacks of dc_init.hpp: 1 = no video-memory heap, 2 = no page flipping
 			DisableVramHeap = (code & 1) != 0;
 			DisablePageFlip = (code & 2) != 0;
+			ShowHardwareReport = (code & 4) != 0;
 			std::printf("SAFE MODE from script: vram heap %s, page flip %s\n", DisableVramHeap ? "off" : "on", DisablePageFlip ? "off" : "on");
 		}
 		if (type == 'p') {
@@ -340,6 +343,12 @@ void PumpInputScript()
 		} else if (entry.type == 'v') {
 			const bool wasPlaying = TestPlaySfx(entry.code);
 			std::printf("SFX t=%u %d %s\n", static_cast<unsigned>(now), entry.code, wasPlaying ? "still playing" : "started");
+			entry.done = true;
+		} else if (entry.type == 'z') {
+			// what a failed internal check looks like on screen
+			if (entry.code == 1)
+				std::terminate();
+			__assert(__FILE__, __LINE__, "test of the error screen", "requested by the input script", __func__);
 			entry.done = true;
 		} else if (entry.type == 'b') {
 			SaveStoreTestLimitBlocks(entry.code);

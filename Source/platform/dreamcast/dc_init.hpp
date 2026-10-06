@@ -48,6 +48,11 @@ const char *GetVmuPath();
  */
 extern bool DisableVramHeap;
 extern bool DisablePageFlip;
+/**
+ * Hold B at start-up for a hardware report on screen (press A to go on). It also appears by
+ * itself, for six seconds, when the video-memory test fails and the heap there is turned off.
+ */
+extern bool ShowHardwareReport;
 
 /** Deepest the game thread's stack has been so far, in bytes (0 if unknown). */
 size_t GameStackPeak();

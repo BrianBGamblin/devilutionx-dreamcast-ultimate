@@ -6,6 +6,7 @@ add_devilutionx_object_library(libdevilutionx_dreamcast
   dc_memtrack.c
   dc_video.cpp
   dc_init.cpp
+  dc_diag.cpp
   dc_input_script.cpp
   dc_save_codec.cpp
   dc_save_store.cpp

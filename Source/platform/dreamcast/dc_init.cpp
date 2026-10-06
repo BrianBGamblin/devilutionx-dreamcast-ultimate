@@ -1,10 +1,13 @@
 #ifdef __DREAMCAST__
 
 #include "dc_init.hpp"
+#include "dc_diag.hpp"
 #include "dc_input_script.hpp"
 #include "dc_video.h"
 #include "utils/paths.h"
 #include <cassert>
+#include <exception>
+#include <malloc.h>
 #include <cstdint>
 #include <cstdio>
 #include <dc/maple.h>
@@ -30,6 +33,33 @@ static void DcAssertHandler(const char *file, int line, const char *expr, const 
 			shown++;
 		}
 	}
+	// On a console nobody reads the serial port: put the essentials on the screen and leave
+	// them there long enough to photograph.
+	using devilution::dc::ScreenReportLine;
+	devilution::dc::ScreenReportBegin();
+	ScreenReportLine("Diablo for Dreamcast stopped (internal error)");
+	ScreenReportLine(" ");
+	ScreenReportLine("%.50s", expr != nullptr ? expr : "");
+	ScreenReportLine("%.50s", msg != nullptr ? msg : "");
+	const char *name = file;
+	for (const char *c = file; *c != 0; c++) {
+		if (*c == '/' || *c == 92)
+			name = c + 1;
+	}
+	ScreenReportLine("%.40s:%d", name, line);
+	ScreenReportLine("thread %.12s pc %08lx pr %08lx", thd->label, (unsigned long)thd->context.pc, (unsigned long)thd->context.pr);
+	shown = 0;
+	uint32_t found[8] = {};
+	for (const uint32_t *p = reinterpret_cast<const uint32_t *>(sp & ~3U); shown < 8 && reinterpret_cast<uintptr_t>(p) < 0x8d000000; p++) {
+		if (*p >= 0x8c010000 && *p < 0x8c300000 && (*p & 1) == 0)
+			found[shown++] = *p;
+	}
+	ScreenReportLine("stack %08lx %08lx %08lx %08lx", (unsigned long)found[0], (unsigned long)found[1], (unsigned long)found[2], (unsigned long)found[3]);
+	ScreenReportLine("      %08lx %08lx %08lx %08lx", (unsigned long)found[4], (unsigned long)found[5], (unsigned long)found[6], (unsigned long)found[7]);
+	ScreenReportLine(" ");
+	ScreenReportLine("Please photograph this screen.");
+	for (volatile uint32_t spin = 0; spin < 900000000U; spin = spin + 1) {
+	}
 	arch_abort();
 }
 
@@ -46,6 +76,7 @@ namespace dc {
 
 bool DisableVramHeap = false;
 bool DisablePageFlip = false;
+bool ShowHardwareReport = false;
 
 static bool g_vmuAvailable = false;
 static char g_vmuPath[32] = "/vmu/a1/";
@@ -77,10 +108,19 @@ bool InitDreamcast()
 {
 	paths::SetBasePath("/cd/");
 	CheckVmuAvailable();
+	// Running out of memory ends in std::terminate (a failed `new`): show that on screen too.
+	std::set_terminate([]() {
+		const struct mallinfo mi = mallinfo();
+		char detail[48];
+		snprintf(detail, sizeof(detail), "heap %d KB used, %d KB free", mi.uordblks / 1024, mi.fordblks / 1024);
+		__assert("terminate", 0, "out of memory, or an error nobody handled", detail, "");
+	});
+	bool reportFromPad = false;
 	if (maple_device_t *pad = maple_enum_type(0, MAPLE_FUNC_CONTROLLER); pad != nullptr) {
 		if (const auto *state = static_cast<const cont_state_t *>(maple_dev_status(pad)); state != nullptr) {
 			DisableVramHeap = (state->buttons & CONT_X) != 0;
 			DisablePageFlip = (state->buttons & CONT_Y) != 0;
+			reportFromPad = (state->buttons & CONT_B) != 0;
 		}
 	}
 	if (DisableVramHeap)
@@ -92,6 +132,15 @@ bool InitDreamcast()
 	paths::SetPrefPath("/ram/");
 	paths::SetConfigPath("/ram/");
 	StartHangWatchdog();
+
+	// Video memory is about to hold sounds and animations: check first that this console
+	// really reads back what is written there, and fall back to main RAM alone if not.
+	const VideoMemoryTest test = TestVideoMemory();
+	const bool failed = !test.ok && !DisableVramHeap;
+	if (failed)
+		DisableVramHeap = true;
+	if (reportFromPad || ShowHardwareReport || failed)
+		ShowStartupReport(test, /*wait=*/reportFromPad);
 
 	return true;
 }
