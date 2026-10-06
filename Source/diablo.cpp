@@ -52,6 +52,7 @@
 #include "engine/load_file.hpp"
 #include "engine/random.hpp"
 #include "engine/render/clx_render.hpp"
+#include "engine/render/dun_render.hpp"
 #include "engine/sound.h"
 #include "game_mode.hpp"
 #include "gamemenu.h"
@@ -2637,6 +2638,9 @@ void SetCursorPos(Point position)
 void FreeGameMem()
 {
 	pDungeonCels = nullptr;
+#ifdef DEVILUTIONX_LIT_TILE_CACHE
+	ClearLitTileCache();
+#endif
 	pMegaTiles = nullptr;
 	pSpecialCels = std::nullopt;
 

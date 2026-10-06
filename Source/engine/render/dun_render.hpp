@@ -111,6 +111,24 @@ std::string_view TileTypeToString(TileType tileType);
 std::string_view MaskTypeToString(MaskType maskType);
 #endif
 
+#ifdef __DREAMCAST__
+#define DEVILUTIONX_LIT_TILE_CACHE
+#endif
+
+#ifdef DEVILUTIONX_LIT_TILE_CACHE
+struct LitTileCacheStats {
+	uint32_t hits;
+	uint32_t misses;
+};
+/** Counters since power-on (see the lit tile cache in dun_render.cpp). */
+extern LitTileCacheStats LitTileStats;
+
+/** Forget every cached lit tile. Call when the tile graphics or the light tables change. */
+void ClearLitTileCache();
+
+const uint8_t *GetLitTile(TileType tile, const uint8_t *src, const uint8_t *tbl);
+#endif
+
 /**
  * @brief Low-level tile rendering function.
  */

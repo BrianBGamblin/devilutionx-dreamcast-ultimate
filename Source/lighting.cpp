@@ -19,6 +19,7 @@
 #include "engine/load_file.hpp"
 #include "engine/point.hpp"
 #include "engine/points_in_rectangle_range.hpp"
+#include "engine/render/dun_render.hpp"
 #include "engine/world_tile.hpp"
 #include "levels/tile_properties.hpp"
 #include "objects.h"
@@ -230,6 +231,9 @@ tl::expected<void, std::string> LoadTrns()
 
 void MakeLightTable()
 {
+#ifdef DEVILUTIONX_LIT_TILE_CACHE
+	ClearLitTileCache();
+#endif
 	// Generate 16 gradually darker translation tables for doing lighting
 	uint8_t shade = 0;
 	constexpr uint8_t Black = 0;

@@ -14,6 +14,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 
 #include "appfat.h"
 #include "engine/point.hpp"
@@ -968,13 +969,13 @@ DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderRightTrapezoidOrTransparentSquare
 }
 
 template <MaskType Mask>
-DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderLeftTrapezoidOrTransparentSquareDispatch(TileType tile, uint8_t *DVL_RESTRICT dst, uint16_t dstPitch, const uint8_t *DVL_RESTRICT src, const uint8_t *DVL_RESTRICT tbl, const Lightmap &lightmap, Clip clip)
+DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderLeftTrapezoidOrTransparentSquareDispatch(TileType tile, uint8_t *DVL_RESTRICT dst, uint16_t dstPitch, const uint8_t *DVL_RESTRICT src, const uint8_t *DVL_RESTRICT tbl, const Lightmap &lightmap, Clip clip, bool forceLit)
 {
 	if (*GetOptions().Graphics.perPixelLighting) {
 		RenderLeftTrapezoidOrTransparentSquare<LightType::PerPixel, Mask>(tile, dst, dstPitch, src, tbl, lightmap, clip);
 	} else if (lightmap.isFullyDarkLightTable(tbl)) {
 		RenderLeftTrapezoidOrTransparentSquare<LightType::FullyDark, Mask>(tile, dst, dstPitch, src, tbl, lightmap, clip);
-	} else if (lightmap.isFullyLitLightTable(tbl)) {
+	} else if (forceLit || lightmap.isFullyLitLightTable(tbl)) {
 		RenderLeftTrapezoidOrTransparentSquare<LightType::FullyLit, Mask>(tile, dst, dstPitch, src, tbl, lightmap, clip);
 	} else {
 		RenderLeftTrapezoidOrTransparentSquare<LightType::PartiallyLit, Mask>(tile, dst, dstPitch, src, tbl, lightmap, clip);
@@ -982,13 +983,13 @@ DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderLeftTrapezoidOrTransparentSquareD
 }
 
 template <MaskType Mask>
-DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderRightTrapezoidOrTransparentSquareDispatch(TileType tile, uint8_t *DVL_RESTRICT dst, uint16_t dstPitch, const uint8_t *DVL_RESTRICT src, const uint8_t *DVL_RESTRICT tbl, const Lightmap &lightmap, Clip clip)
+DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderRightTrapezoidOrTransparentSquareDispatch(TileType tile, uint8_t *DVL_RESTRICT dst, uint16_t dstPitch, const uint8_t *DVL_RESTRICT src, const uint8_t *DVL_RESTRICT tbl, const Lightmap &lightmap, Clip clip, bool forceLit)
 {
 	if (*GetOptions().Graphics.perPixelLighting) {
 		RenderRightTrapezoidOrTransparentSquare<LightType::PerPixel, Mask>(tile, dst, dstPitch, src, tbl, lightmap, clip);
 	} else if (lightmap.isFullyDarkLightTable(tbl)) {
 		RenderRightTrapezoidOrTransparentSquare<LightType::FullyDark, Mask>(tile, dst, dstPitch, src, tbl, lightmap, clip);
-	} else if (lightmap.isFullyLitLightTable(tbl)) {
+	} else if (forceLit || lightmap.isFullyLitLightTable(tbl)) {
 		RenderRightTrapezoidOrTransparentSquare<LightType::FullyLit, Mask>(tile, dst, dstPitch, src, tbl, lightmap, clip);
 	} else {
 		RenderRightTrapezoidOrTransparentSquare<LightType::PartiallyLit, Mask>(tile, dst, dstPitch, src, tbl, lightmap, clip);
@@ -996,13 +997,13 @@ DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderRightTrapezoidOrTransparentSquare
 }
 
 template <bool Transparent>
-DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderTileDispatch(TileType tile, uint8_t *DVL_RESTRICT dst, uint16_t dstPitch, const uint8_t *DVL_RESTRICT src, const uint8_t *DVL_RESTRICT tbl, const Lightmap &lightmap, Clip clip)
+DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderTileDispatch(TileType tile, uint8_t *DVL_RESTRICT dst, uint16_t dstPitch, const uint8_t *DVL_RESTRICT src, const uint8_t *DVL_RESTRICT tbl, const Lightmap &lightmap, Clip clip, bool forceLit)
 {
 	if (*GetOptions().Graphics.perPixelLighting) {
 		RenderTileType<LightType::PerPixel, Transparent>(tile, dst, dstPitch, src, tbl, lightmap, clip);
 	} else if (lightmap.isFullyDarkLightTable(tbl)) {
 		RenderTileType<LightType::FullyDark, Transparent>(tile, dst, dstPitch, src, tbl, lightmap, clip);
-	} else if (lightmap.isFullyLitLightTable(tbl)) {
+	} else if (forceLit || lightmap.isFullyLitLightTable(tbl)) {
 		RenderTileType<LightType::FullyLit, Transparent>(tile, dst, dstPitch, src, tbl, lightmap, clip);
 	} else {
 		RenderTileType<LightType::PartiallyLit, Transparent>(tile, dst, dstPitch, src, tbl, lightmap, clip);
@@ -1045,6 +1046,83 @@ std::string_view MaskTypeToString(MaskType maskType)
 }
 #endif
 
+#ifdef DEVILUTIONX_LIT_TILE_CACHE
+// Lit tile cache: a partly lit tile costs a table lookup per pixel, and the same few floor and
+// wall pieces at the same few light levels fill the screen frame after frame. Each (tile, light
+// table) pair is run through its table once and kept; after that it draws with plain row copies
+// like a fully lit tile. Two-way set associative, 512 entries of one 32x32 tile each (0.5 MB,
+// allocated the first time a partly lit tile is drawn). Transparent squares are not cached:
+// their data mixes pixels with run lengths.
+namespace {
+
+struct LitTileSlot {
+	const uint8_t *src;
+	const uint8_t *tbl;
+	uint8_t pixels[DunFrameWidth * DunFrameHeight];
+};
+
+constexpr size_t LitTileSlots = 512;
+LitTileSlot *LitTiles = nullptr;
+uint8_t LitTileVictim[LitTileSlots / 2];
+bool LitTileCacheFailed = false;
+
+} // namespace
+
+LitTileCacheStats LitTileStats;
+
+void ClearLitTileCache()
+{
+	if (LitTiles == nullptr)
+		return;
+	for (size_t i = 0; i < LitTileSlots; i++)
+		LitTiles[i].src = nullptr;
+}
+
+DVL_ATTRIBUTE_HOT const uint8_t *GetLitTile(TileType tile, const uint8_t *src, const uint8_t *tbl)
+{
+	if (LitTiles == nullptr) {
+		if (LitTileCacheFailed)
+			return nullptr;
+		LitTiles = static_cast<LitTileSlot *>(std::malloc(LitTileSlots * sizeof(LitTileSlot)));
+		if (LitTiles == nullptr) {
+			LitTileCacheFailed = true;
+			return nullptr;
+		}
+		ClearLitTileCache();
+	}
+	const auto key = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(src)) * 2654435761U
+	    ^ static_cast<uint32_t>(reinterpret_cast<uintptr_t>(tbl)) * 40503U;
+	const size_t index = (key >> 16) & (LitTileSlots - 2);
+	LitTileSlot *slot = &LitTiles[index];
+	if (slot->src == src && slot->tbl == tbl) {
+		LitTileStats.hits++;
+		return slot->pixels;
+	}
+	if (slot[1].src == src && slot[1].tbl == tbl) {
+		LitTileStats.hits++;
+		return slot[1].pixels;
+	}
+	// Fill the empty way, or else replace the two ways in turn.
+	if (slot->src != nullptr) {
+		uint8_t &victim = LitTileVictim[index / 2];
+		if (slot[1].src == nullptr || victim != 0)
+			slot = &slot[1];
+		victim ^= 1;
+	}
+	LitTileStats.misses++;
+	size_t size = DunFrameWidth * DunFrameHeight;
+	if (tile == TileType::LeftTriangle || tile == TileType::RightTriangle)
+		size = ReencodedTriangleFrameSize;
+	else if (tile == TileType::LeftTrapezoid || tile == TileType::RightTrapezoid)
+		size = ReencodedTrapezoidFrameSize;
+	slot->src = src;
+	slot->tbl = tbl;
+	for (size_t i = 0; i < size; i++)
+		slot->pixels[i] = tbl[src[i]];
+	return slot->pixels;
+}
+#endif
+
 DVL_ATTRIBUTE_HOT void RenderTileFrame(const Surface &out, const Lightmap &lightmap, const Point &position, TileType tile, const uint8_t *src, int_fast16_t height,
     MaskType maskType, const uint8_t *tbl)
 {
@@ -1064,18 +1142,29 @@ DVL_ATTRIBUTE_HOT void RenderTileFrame(const Surface &out, const Lightmap &light
 	++DunRenderStats[DunRenderType { tile, maskType }];
 #endif
 
+	bool forceLit = false;
+#ifdef DEVILUTIONX_LIT_TILE_CACHE
+	if (tile != TileType::TransparentSquare && !lightmap.isFullyDarkLightTable(tbl) && !lightmap.isFullyLitLightTable(tbl)
+	    && !*GetOptions().Graphics.perPixelLighting) {
+		if (const uint8_t *lit = GetLitTile(tile, src, tbl); lit != nullptr) {
+			src = lit;
+			forceLit = true;
+		}
+	}
+#endif
+
 	switch (maskType) {
 	case MaskType::Solid:
-		RenderTileDispatch</*Transparent=*/false>(tile, dst, dstPitch, src, tbl, lightmap, clip);
+		RenderTileDispatch</*Transparent=*/false>(tile, dst, dstPitch, src, tbl, lightmap, clip, forceLit);
 		break;
 	case MaskType::Transparent:
-		RenderTileDispatch</*Transparent=*/true>(tile, dst, dstPitch, src, tbl, lightmap, clip);
+		RenderTileDispatch</*Transparent=*/true>(tile, dst, dstPitch, src, tbl, lightmap, clip, forceLit);
 		break;
 	case MaskType::Left:
-		RenderLeftTrapezoidOrTransparentSquareDispatch<MaskType::Left>(tile, dst, dstPitch, src, tbl, lightmap, clip);
+		RenderLeftTrapezoidOrTransparentSquareDispatch<MaskType::Left>(tile, dst, dstPitch, src, tbl, lightmap, clip, forceLit);
 		break;
 	case MaskType::Right:
-		RenderRightTrapezoidOrTransparentSquareDispatch<MaskType::Right>(tile, dst, dstPitch, src, tbl, lightmap, clip);
+		RenderRightTrapezoidOrTransparentSquareDispatch<MaskType::Right>(tile, dst, dstPitch, src, tbl, lightmap, clip, forceLit);
 		break;
 	}
 
