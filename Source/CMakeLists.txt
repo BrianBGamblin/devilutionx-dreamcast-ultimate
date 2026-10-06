@@ -430,6 +430,7 @@ if(SUPPORTS_MPQ)
   )
 else()
   target_link_dependencies(libdevilutionx_load_cl2 PRIVATE
+    libdevilutionx_assets
     libdevilutionx_load_clx
   )
 endif()

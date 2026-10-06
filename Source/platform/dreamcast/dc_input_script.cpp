@@ -2,11 +2,13 @@
 
 #include "dc_input_script.hpp"
 
+#include <cstdint>
 #include <cstdio>
 #include <malloc.h>
 #include <vector>
 
 #include <SDL.h>
+#include <arch/timer.h>
 #include <kos/thread.h>
 
 namespace devilution {
@@ -27,6 +29,25 @@ struct ScriptEntry {
 std::vector<ScriptEntry> Script;
 bool Loaded = false;
 Uint32 StartTicks = 0;
+volatile uint64_t LastPollMs = 0;
+
+// Prints every thread (with its program counter) and the heap whenever the main loop has not
+// polled events for a while. The input script cannot report a hang: it runs from that loop.
+void *WatchdogThread(void *)
+{
+	constexpr uint64_t QuietMs = 10000;
+	for (;;) {
+		thd_sleep(5000);
+		const uint64_t now = timer_ms_gettime64();
+		if (now - LastPollMs < QuietMs)
+			continue;
+		const struct mallinfo mi = mallinfo();
+		std::printf("WATCHDOG main loop quiet for %u ms; heap arena=%d used=%d free=%d\n",
+		    static_cast<unsigned>(now - LastPollMs), mi.arena, mi.uordblks, mi.fordblks);
+		thd_pslist(std::printf);
+	}
+	return nullptr;
+}
 
 void Push(const ScriptEntry &entry, bool down)
 {
@@ -76,8 +97,24 @@ void Load()
 
 } // namespace
 
+void StartHangWatchdog()
+{
+	FILE *f = std::fopen("/cd/input.txt", "r");
+	if (f == nullptr)
+		return;
+	std::fclose(f);
+	LastPollMs = timer_ms_gettime64();
+	kthread_attr_t attr {};
+	attr.stack_size = 16 * 1024;
+	attr.prio = PRIO_DEFAULT;
+	attr.label = "watchdog";
+	attr.create_detached = true;
+	thd_create_ex(&attr, WatchdogThread, nullptr);
+}
+
 void PumpInputScript()
 {
+	LastPollMs = timer_ms_gettime64();
 	if (!Loaded)
 		Load();
 	if (Script.empty())

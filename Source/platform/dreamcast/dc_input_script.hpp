@@ -19,6 +19,9 @@ namespace dc {
 
 void PumpInputScript();
 
+/** Starts the hang watchdog when the disc carries an input script. Call once at startup. */
+void StartHangWatchdog();
+
 } // namespace dc
 } // namespace devilution
 

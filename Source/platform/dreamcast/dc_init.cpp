@@ -1,6 +1,7 @@
 #ifdef __DREAMCAST__
 
 #include "dc_init.hpp"
+#include "dc_input_script.hpp"
 #include "dc_video.h"
 #include "utils/paths.h"
 #include <cassert>
@@ -77,6 +78,7 @@ bool InitDreamcast()
 	// Save entries are mirrored to VMU and restored on demand at load time.
 	paths::SetPrefPath("/ram/");
 	paths::SetConfigPath("/ram/");
+	StartHangWatchdog();
 
 	return true;
 }

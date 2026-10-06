@@ -13,7 +13,14 @@ set(PREFILL_PLAYER_NAME ON)
 set(DISABLE_DEMOMODE ON)
 set(DEVILUTIONX_SYSTEM_LIBSODIUM OFF)
 set(DEVILUTIONX_SYSTEM_SDL_IMAGE OFF)
-set(UNPACKED_MPQS OFF)
+# DC_UNPACKED=1 in the environment builds for unpacked data (devilutionx-mpq-tools output in
+# /cd/diabdat and /cd/hellfire) instead of the MPQ archives. Not the default yet: it hangs in
+# KOS's CD streaming read under Flycast's built-in BIOS (see PLAN.md).
+if(DEFINED ENV{DC_UNPACKED})
+  set(UNPACKED_MPQS ON)
+else()
+  set(UNPACKED_MPQS OFF)
+endif()
 
 # CD reads via MPQ are too slow for real-time audio
 set(DISABLE_STREAMING_SOUNDS ON)
