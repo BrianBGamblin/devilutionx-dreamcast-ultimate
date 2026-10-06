@@ -717,7 +717,12 @@ void ShowProgress(interface_mode uMsg)
 		LogVerbose("Load thread finished in {}ms", SDL_GetTicks() - start);
 #endif
 	});
-	while (HandleProgressBarUpdate()) { }
+	while (HandleProgressBarUpdate()) {
+#ifdef __DREAMCAST__
+		// One CPU: without a pause this loop takes half of it away from the load thread.
+		SDL_Delay(10);
+#endif
+	}
 	loadThread.join();
 #ifdef __DREAMCAST__
 	LogInfo("LOADTIME ShowProgress total {} ms", SDL_GetTicks() - ProgressEventHandlerState.loadStartedAt);
