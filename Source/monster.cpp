@@ -42,6 +42,7 @@
 #include "dvlnet/leaveinfo.hpp"
 #include "effects.h"
 #include "engine/animationinfo.h"
+#include "engine/assets.hpp"
 #include "engine/backbuffer_state.hpp"
 #include "engine/clx_sprite.hpp"
 #include "engine/direction.hpp"
@@ -56,6 +57,9 @@
 #include "engine/sound.h"
 #include "engine/sound_position.hpp"
 #include "engine/world_tile.hpp"
+#ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_vram_heap.hpp"
+#endif
 #include "function_ref.hpp"
 #include "game_mode.hpp"
 #include "headless_mode.hpp"
@@ -3195,6 +3199,34 @@ bool UpdateModeStance(Monster &monster)
 	}
 }
 
+#ifdef __DREAMCAST__
+/**
+ * Animations kept in spare video memory (dc_vram_heap.hpp) instead of main RAM, by animation
+ * index. Death animations: each plays once per kill, then one frame stays as the corpse, and
+ * they are the largest files of many monsters (1 MB for the knights). Reading video memory is
+ * slower than main RAM, so the animations drawn every frame stay in main RAM.
+ */
+constexpr unsigned VramAnimMask = 1U << static_cast<unsigned>(MonsterGraphic::Death);
+
+/** Returns null if video memory is full or the file cannot be read; the caller then uses main RAM. */
+std::shared_ptr<std::byte[]> LoadFileToVram(const char *path, size_t &size)
+{
+	AssetRef ref = FindAsset(path);
+	if (!ref.ok())
+		return nullptr;
+	size = ref.size();
+	void *vram = dc::VramAlloc(size);
+	if (vram == nullptr)
+		return nullptr;
+	AssetHandle handle = OpenAsset(std::move(ref));
+	if (!handle.ok() || !handle.read(vram, size)) {
+		dc::VramFree(vram);
+		return nullptr;
+	}
+	return std::shared_ptr<std::byte[]>(static_cast<std::byte *>(vram), dc::VramFree);
+}
+#endif
+
 MonsterSpritesData LoadMonsterSpritesData(const MonsterData &monsterData)
 {
 	const size_t numAnims = GetNumAnims(monsterData);
@@ -3205,6 +3237,15 @@ MonsterSpritesData LoadMonsterSpritesData(const MonsterData &monsterData)
 		if (!monsterData.hasAnim(i))
 			continue;
 		size_t size = 0;
+#if defined(__DREAMCAST__) && defined(UNPACKED_MPQS)
+		if ((VramAnimMask & (1U << i)) != 0) {
+			result.data[i] = LoadFileToVram(pathGenerator(i), size);
+			if (result.data[i] != nullptr) {
+				result.sizes[i] = static_cast<uint32_t>(size);
+				continue;
+			}
+		}
+#endif
 		std::unique_ptr<std::byte[]> data = LoadFileInMem<std::byte>(pathGenerator(i), &size);
 #ifndef UNPACKED_MPQS
 		// Convert CL2 to CLX:
@@ -3617,7 +3658,14 @@ tl::expected<void, std::string> InitAllMonsterGFX()
 			for (size_t anim = 0; anim < MonsterSpritesData::MaxAnims; ++anim) {
 				if (spritesData.data[anim] == nullptr)
 					continue;
-				spritesDataCopy.data[anim] = std::shared_ptr<std::byte[]> { new std::byte[spritesData.sizes[anim]] };
+#ifdef __DREAMCAST__
+				if (dc::IsVramPointer(spritesData.data[anim].get())) {
+					if (void *vram = dc::VramAlloc(spritesData.sizes[anim]); vram != nullptr)
+						spritesDataCopy.data[anim] = std::shared_ptr<std::byte[]>(static_cast<std::byte *>(vram), dc::VramFree);
+				}
+				if (spritesDataCopy.data[anim] == nullptr)
+#endif
+					spritesDataCopy.data[anim] = std::shared_ptr<std::byte[]> { new std::byte[spritesData.sizes[anim]] };
 				memcpy(spritesDataCopy.data[anim].get(), spritesData.data[anim].get(), spritesData.sizes[anim]);
 			}
 			RETURN_IF_ERROR(InitMonsterGFX(LevelMonsterTypes[monsterTypes[i]], std::move(spritesDataCopy)));
