@@ -13,6 +13,12 @@
 #include <arch/timer.h>
 #include <kos/thread.h>
 
+extern "C" {
+// kos_fs_iso9660.c
+void dc_cdlog_start(void);
+void dc_cdlog_dump(void);
+}
+
 namespace devilution {
 namespace dc {
 
@@ -230,6 +236,13 @@ void PumpInputScript()
 		if (entry.type == 'm') {
 			const struct mallinfo mi = mallinfo();
 			std::printf("MEM t=%u arena=%d used=%d free=%d\n", static_cast<unsigned>(now), mi.arena, mi.uordblks, mi.fordblks);
+			entry.done = true;
+		} else if (entry.type == 'a') {
+			std::printf("CDLOG %s t=%u\n", entry.code != 0 ? "start" : "dump", static_cast<unsigned>(now));
+			if (entry.code != 0)
+				dc_cdlog_start();
+			else
+				dc_cdlog_dump();
 			entry.done = true;
 		} else if (entry.type == 'p') {
 			std::printf("PROF start t=%u for %d ms\n", static_cast<unsigned>(now), entry.code);

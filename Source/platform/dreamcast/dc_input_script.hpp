@@ -8,6 +8,7 @@
  *   <ms> h <hat value>  d-pad tap (SDL_HAT_* bits)
  *   <ms> m 0            print heap usage
  *   <ms> t 0            print every thread with its program counter
+ *   <ms> a 1 / a 0      start the disc access log / print it (tools/cdlog.py summarises it)
  *   <ms> p <duration>   sample every thread each 10 ms for <duration> ms, then print the samples
  *                       (tools/profile.py turns them into a per-function breakdown)
  * Times are milliseconds from the first event poll. Without the file this does nothing.

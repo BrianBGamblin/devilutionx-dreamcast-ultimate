@@ -224,6 +224,31 @@ static cache_block_t *caches;
 static mutex_t cache_mutex;
 
 /* Clears all cache blocks */
+/* DevilutionX Dreamcast: read-ahead windows for file data.
+   The stock data cache fetches one 2 KB sector per drive command, and every drive command costs
+   about the same whatever its size - so reading the game's data through stdio became thousands
+   of commands (measured: 5,420 commands for 11 MB, 80 s in the drive). A miss here fetches up to
+   DC_RA_SECTORS sectors of the same file in one command. A few windows are kept so two files
+   read alternately do not evict each other. Guarded by fh_mutex (held by iso_read). */
+#define DC_RA_SECTORS 32
+#define DC_RA_WINDOWS 4
+
+typedef struct dc_ra_window {
+    uint32_t start;     /* first sector held, (uint32_t)-1 if empty */
+    uint32_t count;
+    uint32_t stamp;     /* last use, for LRU */
+    uint8_t *data;
+} dc_ra_window_t;
+
+static dc_ra_window_t dc_ra[DC_RA_WINDOWS];
+static uint32_t dc_ra_clock;
+
+static void dc_ra_clear(void) {
+    int i;
+    for(i = 0; i < DC_RA_WINDOWS; i++)
+        dc_ra[i].start = (uint32_t)-1;
+}
+
 static void bclear_cache(cache_block_t **cache) {
     int i;
 
@@ -231,6 +256,9 @@ static void bclear_cache(cache_block_t **cache) {
 
     for(i = 0; i < NUM_CACHE_BLOCKS; i++)
         cache[i]->sector = (uint32)-1;
+
+    if(cache == dcache)
+        dc_ra_clear();
 
     mutex_unlock(&cache_mutex);
 }
@@ -250,6 +278,64 @@ static void bgrad_cache(cache_block_t **cache, int block) {
         cache[i] = cache[i + 1];
 
     cache[NUM_CACHE_BLOCKS - 1] = tmp;
+}
+
+/* DevilutionX Dreamcast: disc access log for load-time work. Off unless dc_cdlog_start() is
+   called (the test input script does that). Records every drive command (first sector, sector
+   count, kind, microseconds) and every file open, in memory; dc_cdlog_dump() prints them. */
+#include <arch/timer.h>
+
+#define DC_CDLOG_MAX_READS 20000
+#define DC_CDLOG_NAME_BYTES (96 * 1024)
+
+typedef struct dc_cdlog_read {
+    uint32_t sector;
+    uint32_t us;
+    uint16_t count;
+    char kind;      /* 'c' data cache, 'i' directory cache, 'd' direct multi-sector */
+} dc_cdlog_read_t;
+
+static dc_cdlog_read_t *dc_cdlog_reads;
+static char *dc_cdlog_names;
+static uint32_t dc_cdlog_nreads, dc_cdlog_dropped, dc_cdlog_name_used;
+
+void dc_cdlog_start(void) {
+    if(!dc_cdlog_reads)
+        dc_cdlog_reads = malloc(DC_CDLOG_MAX_READS * sizeof(dc_cdlog_read_t));
+    if(!dc_cdlog_names)
+        dc_cdlog_names = malloc(DC_CDLOG_NAME_BYTES);
+    dc_cdlog_nreads = dc_cdlog_dropped = dc_cdlog_name_used = 0;
+}
+
+static void dc_cdlog_add_read(char kind, uint32_t sector, uint32_t count, uint64_t t0) {
+    if(!dc_cdlog_reads) return;
+    if(dc_cdlog_nreads >= DC_CDLOG_MAX_READS) { dc_cdlog_dropped++; return; }
+    dc_cdlog_reads[dc_cdlog_nreads++] = (dc_cdlog_read_t){
+        .sector = sector, .us = (uint32_t)(timer_us_gettime64() - t0), .count = (uint16_t)count, .kind = kind };
+}
+
+/* Opens are stored inline with the reads' order: "<read index> <first sector> <size> <name>" */
+static void dc_cdlog_add_open(const char *fn, uint32_t extent, uint32_t size) {
+    int n;
+    if(!dc_cdlog_names || dc_cdlog_name_used + 160 > DC_CDLOG_NAME_BYTES) return;
+    n = snprintf(dc_cdlog_names + dc_cdlog_name_used, 160, "O %lu %lu %lu %s\n",
+                 (unsigned long)dc_cdlog_nreads, (unsigned long)extent, (unsigned long)size, fn);
+    if(n > 0) dc_cdlog_name_used += (n < 160) ? n : 159;
+}
+
+void dc_cdlog_dump(void) {
+    uint32_t i;
+    uint64_t us = 0, sectors = 0;
+    if(!dc_cdlog_reads) return;
+    for(i = 0; i < dc_cdlog_nreads; i++) { us += dc_cdlog_reads[i].us; sectors += dc_cdlog_reads[i].count; }
+    printf("CDLOG begin reads=%lu dropped=%lu sectors=%lu ms=%lu\n", (unsigned long)dc_cdlog_nreads,
+           (unsigned long)dc_cdlog_dropped, (unsigned long)sectors, (unsigned long)(us / 1000));
+    if(dc_cdlog_names) fwrite(dc_cdlog_names, 1, dc_cdlog_name_used, stdout);
+    for(i = 0; i < dc_cdlog_nreads; i++)
+        printf("R %c %lu %u %lu\n", dc_cdlog_reads[i].kind, (unsigned long)dc_cdlog_reads[i].sector,
+               dc_cdlog_reads[i].count, (unsigned long)dc_cdlog_reads[i].us);
+    printf("CDLOG end\n");
+    dc_cdlog_nreads = dc_cdlog_dropped = dc_cdlog_name_used = 0;
 }
 
 /* Pulls the requested sector into a cache block and returns the cache
@@ -286,7 +372,11 @@ static int bread_cache(cache_block_t **cache, uint32 sector) {
     // dbglog(DBG_DEBUG, "Stream stop for %s read\n", cache == icache ? "cached" : "inode");
 
     /* Load the requested block */
-    j = cdrom_read_sectors_ex(cache[i]->data, sector + 150, 1, CDROM_READ_DMA);
+    {
+        uint64_t dc_t0 = timer_us_gettime64();
+        j = cdrom_read_sectors_ex(cache[i]->data, sector + 150, 1, CDROM_READ_DMA);
+        dc_cdlog_add_read(cache == icache ? 'i' : 'c', sector, 1, dc_t0);
+    }
 
     if(j != ERR_OK) {
         //dbglog(DBG_ERROR, "fs_iso9660: can't read_sectors for %d: %d\n",
@@ -676,6 +766,9 @@ static void * iso_open(vfs_handler_t * vfs, const char *fn, int mode) {
         .stream_data = {0},
     };
 
+    if(!fd->dir)
+        dc_cdlog_add_open(fn, fd->first_extent, fd->size);
+
     mutex_lock_scoped(&fh_mutex);
 
     TAILQ_INSERT_TAIL(&iso_fd_queue, fd, next);
@@ -698,6 +791,49 @@ static int iso_close(void * h) {
     free(fd);
 
     return 0;
+}
+
+/* Returns the read-ahead copy of one sector of fd's data, fetching a window on a miss.
+   NULL on failure. Caller holds fh_mutex. */
+static const uint8_t *dc_ra_get(iso_fd_t *fd, uint32_t sector) {
+    int i, lru = 0;
+    uint32_t file_end, n;
+    dc_ra_window_t *w;
+
+    for(i = 0; i < DC_RA_WINDOWS; i++) {
+        w = &dc_ra[i];
+        if(w->data && w->start != (uint32_t)-1 && sector >= w->start && sector < w->start + w->count) {
+            w->stamp = ++dc_ra_clock;
+            return w->data + (sector - w->start) * 2048;
+        }
+        if(dc_ra[i].stamp < dc_ra[lru].stamp) lru = i;
+    }
+
+    w = &dc_ra[lru];
+    if(!w->data) {
+        w->data = aligned_alloc(32, DC_RA_SECTORS * 2048);
+        if(!w->data) return NULL;
+    }
+
+    /* Never read past the end of this file. */
+    file_end = fd->first_extent + (fd->size + 2047) / 2048;
+    n = (sector < file_end) ? file_end - sector : 1;
+    if(n > DC_RA_SECTORS) n = DC_RA_SECTORS;
+
+    iso_abort_stream(false);
+    {
+        uint64_t dc_t0 = timer_us_gettime64();
+        int rv = cdrom_read_sectors_ex(w->data, sector + 150, n, CDROM_READ_DMA);
+        dc_cdlog_add_read('a', sector, n, dc_t0);
+        if(rv != ERR_OK) {
+            w->start = (uint32_t)-1;
+            return NULL;
+        }
+    }
+    w->start = sector;
+    w->count = n;
+    w->stamp = ++dc_ra_clock;
+    return w->data;
 }
 
 /* Read from a file */
@@ -834,20 +970,34 @@ read_loop:
             /* Round it off to an even sector count. */
             thissect = toread / 2048;
             toread = thissect * 2048;
-            c = cdrom_read_sectors_ex(outbuf, sector + 150, thissect, CDROM_READ_DMA);
+            {
+                uint64_t dc_t0 = timer_us_gettime64();
+                c = cdrom_read_sectors_ex(outbuf, sector + 150, thissect, CDROM_READ_DMA);
+                dc_cdlog_add_read('d', sector, thissect, dc_t0);
+            }
 
             if(c) {
                 goto read_error;
             }
         }
         else {
+            const uint8_t *ra;
             toread = (toread > thissect) ? thissect : toread;
-            c = bdread(sector);
+            ra = dc_ra_get(fd, sector);
 
-            if(c < 0) {
-                goto read_error;
+            if(ra) {
+                memcpy(outbuf, ra + (fd->ptr % 2048), toread);
             }
-            memcpy(outbuf, dcache[c]->data + (fd->ptr % 2048), toread);
+            else {
+                /* Read-ahead failed (no memory, drive error): the stock one-sector path,
+                   which also handles a disc change. */
+                c = bdread(sector);
+
+                if(c < 0) {
+                    goto read_error;
+                }
+                memcpy(outbuf, dcache[c]->data + (fd->ptr % 2048), toread);
+            }
         }
 
 end_loop:
