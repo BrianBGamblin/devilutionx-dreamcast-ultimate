@@ -4,6 +4,7 @@
 
 #include "dc_init.hpp"
 #include "dc_video.h"
+#include "dc_save_store.hpp"
 #include "dc_vram_heap.hpp"
 #include "engine/render/dun_render.hpp"
 
@@ -333,6 +334,9 @@ void PumpInputScript()
 		} else if (entry.type == 'v') {
 			const bool wasPlaying = TestPlaySfx(entry.code);
 			std::printf("SFX t=%u %d %s\n", static_cast<unsigned>(now), entry.code, wasPlaying ? "still playing" : "started");
+			entry.done = true;
+		} else if (entry.type == 'b') {
+			SaveStoreTestLimitBlocks(entry.code);
 			entry.done = true;
 		} else if (entry.type == 'i') {
 			TestToughHero();

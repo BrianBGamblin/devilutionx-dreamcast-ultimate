@@ -22,6 +22,7 @@
 #include "dc_init.hpp"
 #include "dc_save_codec.hpp"
 #include "utils/log.hpp"
+#include "utils/str_cat.hpp"
 
 namespace devilution {
 namespace dc {
@@ -63,6 +64,8 @@ struct Archive {
 };
 
 std::vector<Archive> Archives;
+std::string LastProblem;
+int TestBlockLimit = -1;
 
 bool IsTemp(std::string_view name)
 {
@@ -198,6 +201,8 @@ size_t BlocksAvailableFor(const std::string &fileName)
 		if (total != static_cast<size_t>(-1))
 			blocks += (total + 128 + 512 + VmuBlockSize - 1) / VmuBlockSize;
 	}
+	if (TestBlockLimit >= 0 && blocks > static_cast<size_t>(TestBlockLimit))
+		blocks = static_cast<size_t>(TestBlockLimit);
 	return blocks;
 }
 
@@ -257,6 +262,7 @@ bool CommitCardFile(Archive &archive, CardFile file)
 	const size_t blocksAvailable = BlocksAvailableFor(fileName);
 	if (blocksNeeded > blocksAvailable) {
 		LogError("[DC Save] memory card full: {} needs {} blocks, {} available", fileName, blocksNeeded, blocksAvailable);
+		LastProblem = StrCat("Memory card full: not saved (", blocksNeeded, " blocks needed, ", blocksAvailable, " free)");
 		return false;
 	}
 
@@ -279,6 +285,7 @@ bool CommitCardFile(Archive &archive, CardFile file)
 	}
 	if (!WriteToVmu(GetVmuPath(), fileName.c_str(), blob.get(), size)) {
 		LogError("[DC Save] writing {} to the memory card failed", fileName);
+		LastProblem = "Memory card error: not saved";
 		return false;
 	}
 	Log("[DC Save] {}: {} entries, {} bytes, {} blocks", fileName, count, size, blocksNeeded);
@@ -363,6 +370,7 @@ bool SaveStoreCommit(std::string_view archive)
 				continue;
 			if (!IsVmuAvailable()) {
 				LogError("[DC Save] no memory card: {} is kept in memory only", CardFileName(target, static_cast<CardFile>(file)));
+				LastProblem = "No memory card in controller A: not saved";
 				ok = false;
 			} else if (CommitCardFile(target, static_cast<CardFile>(file))) {
 				target.dirty[file] = false;
@@ -373,6 +381,18 @@ bool SaveStoreCommit(std::string_view archive)
 		return ok;
 	}
 	return true;
+}
+
+std::string SaveStoreTakeProblem()
+{
+	std::string result = std::move(LastProblem);
+	LastProblem.clear();
+	return result;
+}
+
+void SaveStoreTestLimitBlocks(int blocks)
+{
+	TestBlockLimit = blocks;
 }
 
 void SaveStoreDelete(std::string_view archive)

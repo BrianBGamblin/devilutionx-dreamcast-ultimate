@@ -14,6 +14,7 @@
  *   <ms> f <duration>   print the average frame rate over the next <duration> ms
  *   <ms> v <id>         play sound effect <id> (row of effects.tsv, first row 0), or report that
  *                       it is still playing
+ *   <ms> b <blocks>     pretend the memory card has at most <blocks> blocks available (-1: no limit)
  *   <ms> i 0            give the hero 30000 life (so he survives a benchmark crowd)
  *   <ms> m 0            print heap usage; `m 1` also prints the allocation table of a
  *                       DC_MEMTRACK build (tools/memtrack.py names the call sites)

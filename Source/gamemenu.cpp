@@ -354,7 +354,13 @@ void gamemenu_save_game(bool /*bActivate*/)
 	ClrDiabloMsg();
 	// A save slower than one second (memory cards) must not underflow the remaining time.
 	const uint32_t saveDuration = SDL_GetTicks() - currentTime;
-	InitDiabloMsg(EMSG_GAME_SAVED, saveDuration < 500 ? 1000 - saveDuration : 500);
+#ifdef __DREAMCAST__
+	// The save can fail in ways a hard disk cannot: no memory card, or a full one.
+	if (const std::string problem = dc::SaveStoreTakeProblem(); !problem.empty())
+		InitDiabloMsg(problem, 6000);
+	else
+#endif
+		InitDiabloMsg(EMSG_GAME_SAVED, saveDuration < 500 ? 1000 - saveDuration : 500);
 	RedrawEverything();
 	NewCursor(CURSOR_HAND);
 	if (CornerStone.activated) {

@@ -19,6 +19,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <string>
 #include <string_view>
 
 namespace devilution {
@@ -38,6 +39,15 @@ bool SaveStoreCommit(std::string_view archive);
  * Until then they stay cached, so listing the heroes reads the memory card once.
  */
 void SaveStoreTrim(std::string_view keep);
+
+/**
+ * What went wrong with a memory card write since the last call, as a sentence for the player,
+ * or an empty string. The game shows it instead of "Game saved".
+ */
+std::string SaveStoreTakeProblem();
+
+/** Test hook: pretend the card has at most this many blocks available (negative = no limit). */
+void SaveStoreTestLimitBlocks(int blocks);
 
 /** Deletes the archive from RAM and from the memory card. */
 void SaveStoreDelete(std::string_view archive);
