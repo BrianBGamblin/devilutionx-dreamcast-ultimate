@@ -49,6 +49,12 @@
 #include "utils/str_split.hpp"
 #include "utils/utf8.hpp"
 
+#ifdef __DREAMCAST__
+#include <memory>
+
+#include "platform/dreamcast/dc_save_store.hpp"
+#endif
+
 namespace devilution {
 
 #ifndef DEFAULT_AUDIO_SAMPLE_RATE
@@ -139,9 +145,26 @@ std::string GetIniPath()
 	return path;
 }
 
+#ifdef __DREAMCAST__
+/** The settings live in the save store (and so on the memory card) as one small entry. */
+constexpr std::string_view DreamcastSettingsArchive = "/ram/dvx_cfg_";
+#endif
+
 void LoadIni()
 {
 	std::vector<char> buffer;
+#ifdef __DREAMCAST__
+	{
+		size_t size = 0;
+		const std::unique_ptr<std::byte[]> data = dc::SaveStoreRead(DreamcastSettingsArchive, "ini", size);
+		if (data != nullptr)
+			buffer.assign(reinterpret_cast<const char *>(data.get()), reinterpret_cast<const char *>(data.get()) + size);
+		tl::expected<Ini, std::string> result = Ini::parse(std::string_view(buffer.data(), buffer.size()));
+		if (!result.has_value()) app_fatal(result.error());
+		ini.emplace(std::move(result).value());
+		return;
+	}
+#endif
 	auto path = GetIniPath();
 	FILE *file = OpenFile(path.c_str(), "rb");
 	if (file != nullptr) {
@@ -166,6 +189,17 @@ void SaveIni()
 {
 	if (!ini.has_value()) return;
 	if (!ini->changed()) return;
+#ifdef __DREAMCAST__
+	{
+		// Written to the card only when a setting really changed.
+		const std::string newContents = ini->serialize();
+		if (dc::SaveStoreWrite(DreamcastSettingsArchive, "ini", reinterpret_cast<const std::byte *>(newContents.data()), newContents.size())) {
+			dc::SaveStoreCommit(DreamcastSettingsArchive);
+			ini->markAsUnchanged();
+		}
+		return;
+	}
+#endif
 	if (!paths::ConfigPath().empty()) {
 		RecursivelyCreateDir(paths::ConfigPath().c_str());
 	}
