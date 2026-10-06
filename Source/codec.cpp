@@ -91,6 +91,14 @@ void XorBlock(const uint32_t *shaResult, uint32_t *out)
 
 std::size_t codec_decode(std::byte *pbSrcDst, std::size_t size, const char *pszPassword)
 {
+#ifdef __DREAMCAST__
+	// Saves are not encrypted on Dreamcast. The cipher is only obfuscation (fixed password), and
+	// encrypted bytes cannot be compressed: with it, a dungeon save was 102 KB and did not fit a
+	// 100 KB memory card. Left plain, the save container's zlib pass can do its job.
+	(void)pbSrcDst;
+	(void)pszPassword;
+	return size;
+#endif
 	uint32_t buf[BlockSize];
 	uint32_t dst[SHA1HashSize];
 
@@ -129,6 +137,9 @@ std::size_t codec_decode(std::byte *pbSrcDst, std::size_t size, const char *pszP
 
 std::size_t codec_get_encoded_len(std::size_t dwSrcBytes)
 {
+#ifdef __DREAMCAST__
+	return dwSrcBytes;
+#endif
 	if (dwSrcBytes % BlockSizeBytes != 0)
 		dwSrcBytes += BlockSizeBytes - (dwSrcBytes % BlockSizeBytes);
 	return dwSrcBytes + SignatureSize;
@@ -136,6 +147,13 @@ std::size_t codec_get_encoded_len(std::size_t dwSrcBytes)
 
 void codec_encode(std::byte *pbSrcDst, std::size_t size, std::size_t size64, const char *pszPassword)
 {
+#ifdef __DREAMCAST__
+	(void)pbSrcDst;
+	(void)size;
+	(void)size64;
+	(void)pszPassword;
+	return;
+#endif
 	uint32_t buf[BlockSize];
 	uint32_t tmp[SHA1HashSize];
 	uint32_t dst[SHA1HashSize];
