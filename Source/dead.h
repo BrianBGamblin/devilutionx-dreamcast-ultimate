@@ -21,6 +21,8 @@ struct Corpse {
 	int frame;
 	uint16_t width;
 	uint8_t translationPaletteIndex;
+	/** The monster type's colour table when its sprites are shared (CMonster::colorTranslation), or null. */
+	const uint8_t *typeTrn = nullptr;
 
 	/**
 	 * @brief Returns the sprite list for a given direction.

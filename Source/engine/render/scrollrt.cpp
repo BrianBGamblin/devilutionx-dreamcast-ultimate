@@ -259,6 +259,28 @@ inline void ClxDrawLight(const Surface &out, Point position, ClxSprite clx, int 
 }
 
 /**
+ * @brief Draws a sprite of a monster type whose colour table is applied at draw time
+ * (CMonster::colorTranslation), followed by an optional second table: a light level,
+ * infravision, stone, or a unique monster's colours.
+ */
+void ClxDrawWithTypeTrn(const Surface &out, Point position, ClxSprite clx, const uint8_t *typeTrn, const uint8_t *outer)
+{
+	if (outer == nullptr) {
+		ClxDrawTRN(out, position, clx, typeTrn);
+		return;
+	}
+	uint8_t composed[256];
+	for (unsigned i = 0; i < 256; i++)
+		composed[i] = outer[typeTrn[i]];
+	ClxDrawTRN(out, position, clx, composed);
+}
+
+const uint8_t *TypeTrnOf(const CMonster &type)
+{
+	return type.colorTranslation != nullptr ? type.colorTranslation->data() : nullptr;
+}
+
+/**
  * @brief Blit CL2 sprite, and apply lighting and transparency blending, to the given buffer at the given coordinates
  * @param out Output buffer
  * @param position Target buffer coordinate
@@ -343,6 +365,16 @@ void DrawMissilePrivate(const Surface &out, const Missile &missile, Point target
 
 	const Point missileRenderPosition { targetBufferPosition + missile.position.offsetForRendering - Displacement { missile._miAnimWidth2, 0 } };
 	const ClxSprite sprite = (*missile._miAnimData)[missile._miAnimFrame - 1];
+	// A charging monster is drawn as a missile with the monster's own sprites.
+	if (const uint8_t *typeTrn = missile._mitype == MissileID::Rhino ? TypeTrnOf(Monsters[missile._misource].type()) : nullptr; typeTrn != nullptr) {
+		const uint8_t *outer = nullptr;
+		if (missile._miUniqTrans != 0)
+			outer = Monsters[missile._misource].uniqueMonsterTRN.get();
+		else if (missile._miLightFlag && lightTableIndex != 0)
+			outer = LightTables[lightTableIndex].data();
+		ClxDrawWithTypeTrn(out, missileRenderPosition, sprite, typeTrn, outer);
+		return;
+	}
 	if (missile._miUniqTrans != 0) {
 		ClxDrawTRN(out, missileRenderPosition, sprite, Monsters[missile._misource].uniqueMonsterTRN.get());
 	} else if (missile._miLightFlag) {
@@ -383,9 +415,13 @@ void DrawMonster(const Surface &out, Point tilePosition, Point targetBufferPosit
 	}
 
 	const ClxSprite sprite = monster.animInfo.currentSprite();
+	const uint8_t *typeTrn = TypeTrnOf(monster.type());
 
 	if (!IsTileLit(tilePosition)) {
-		ClxDrawTRN(out, targetBufferPosition, sprite, GetInfravisionTRN());
+		if (typeTrn != nullptr)
+			ClxDrawWithTypeTrn(out, targetBufferPosition, sprite, typeTrn, GetInfravisionTRN());
+		else
+			ClxDrawTRN(out, targetBufferPosition, sprite, GetInfravisionTRN());
 		return;
 	}
 	uint8_t *trn = nullptr;
@@ -395,10 +431,15 @@ void DrawMonster(const Surface &out, Point tilePosition, Point targetBufferPosit
 		trn = GetStoneTRN();
 	if (MyPlayer->_pInfraFlag && lightTableIndex > 8)
 		trn = GetInfravisionTRN();
-	if (trn != nullptr)
+	if (typeTrn != nullptr) {
+		if (trn == nullptr && lightTableIndex != 0)
+			trn = LightTables[lightTableIndex].data();
+		ClxDrawWithTypeTrn(out, targetBufferPosition, sprite, typeTrn, trn);
+	} else if (trn != nullptr) {
 		ClxDrawTRN(out, targetBufferPosition, sprite, trn);
-	else
+	} else {
 		ClxDrawLight(out, targetBufferPosition, sprite, lightTableIndex);
+	}
 }
 
 /**
@@ -802,7 +843,14 @@ void DrawDungeon(const Surface &out, const Lightmap &lightmap, Point tilePositio
 		const Corpse &corpse = Corpses[(bDead & 0x1F) - 1];
 		const Point position { targetBufferPosition.x - CalculateSpriteTileCenterX(corpse.width), targetBufferPosition.y };
 		const ClxSprite sprite = corpse.spritesForDirection(static_cast<Direction>((bDead >> 5) & 7))[corpse.frame];
-		if (corpse.translationPaletteIndex != 0) {
+		if (corpse.typeTrn != nullptr) {
+			const uint8_t *outer = nullptr;
+			if (corpse.translationPaletteIndex != 0)
+				outer = Monsters[corpse.translationPaletteIndex - 1].uniqueMonsterTRN.get();
+			else if (lightTableIndex != 0)
+				outer = LightTables[lightTableIndex].data();
+			ClxDrawWithTypeTrn(out, position, sprite, corpse.typeTrn, outer);
+		} else if (corpse.translationPaletteIndex != 0) {
 			const uint8_t *trn = Monsters[corpse.translationPaletteIndex - 1].uniqueMonsterTRN.get();
 			ClxDrawTRN(out, position, sprite, trn);
 		} else {

@@ -161,13 +161,27 @@ size_t GetNumAnims(const MonsterData &monsterData)
 	return monsterData.hasSpecial ? 6 : 5;
 }
 
-void InitMonsterTRN(CMonster &monst)
+/** These recolour every animation but one, so they cannot use a table applied to all their sprites. */
+bool MonsterTrnSkipsAnAnimation(_monster_id type)
+{
+	return IsAnyOf(type, MT_COUNSLR, MT_MAGISTR, MT_CABALIST, MT_ADVOCATE);
+}
+
+/**
+ * @param bake recolour the sprite data in place (it must be private to this type); otherwise
+ * keep the table in CMonster::colorTranslation for the renderer to apply.
+ */
+void InitMonsterTRN(CMonster &monst, bool bake)
 {
 	char path[64];
 	*BufCopy(path, "monsters\\", monst.data().trnFile, ".trn") = '\0';
 	std::array<uint8_t, 256> colorTranslations;
 	LoadFileInMem(path, colorTranslations);
 	std::replace(colorTranslations.begin(), colorTranslations.end(), 255, 0);
+	if (!bake) {
+		monst.colorTranslation = std::make_unique<std::array<uint8_t, 256>>(colorTranslations);
+		return;
+	}
 
 	const size_t numAnims = GetNumAnims(monst.data());
 	for (size_t i = 0; i < numAnims; i++) {
@@ -3561,7 +3575,7 @@ tl::expected<void, std::string> InitMonsterSND(CMonster &monsterType)
 	return {};
 }
 
-tl::expected<void, std::string> InitMonsterGFX(CMonster &monsterType, MonsterSpritesData &&spritesData)
+tl::expected<void, std::string> InitMonsterGFX(CMonster &monsterType, MonsterSpritesData &&spritesData, bool sharedSprites)
 {
 	if (HeadlessMode)
 		return {};
@@ -3583,8 +3597,9 @@ tl::expected<void, std::string> InitMonsterGFX(CMonster &monsterType, MonsterSpr
 		monsterType.anims[i].sprites = ClxSpriteListOrSheet { animSpritesData, numLists };
 	}
 
+	monsterType.colorTranslation = nullptr;
 	if (!monsterData.trnFile.empty()) {
-		InitMonsterTRN(monsterType);
+		InitMonsterTRN(monsterType, /*bake=*/!sharedSprites);
 	}
 
 	if (IsAnyOf(mtype, MT_NMAGMA, MT_YMAGMA, MT_BMAGMA, MT_WMAGMA))
@@ -3652,7 +3667,21 @@ tl::expected<void, std::string> InitAllMonsterGFX()
 			continue;
 		MonsterSpritesData spritesData = LoadMonsterSpritesData(firstMonster.data());
 		const size_t spritesDataSize = spritesData.totalSize();
+		// Colour variants of one monster share its sprite data and are recoloured as they are
+		// drawn (CMonster::colorTranslation), instead of each getting a recoloured copy: a
+		// megabyte or more on levels with two or three variants. A type alone on the level
+		// keeps the cheaper way, private sprites recoloured once.
+		const bool severalTypes = monsterTypes.size() > 1;
+		const auto canShare = [](const CMonster &type) {
+			return type.data().trnFile.empty() || !MonsterTrnSkipsAnAnimation(type.type);
+		};
 		for (size_t i = 1; i < monsterTypes.size(); ++i) {
+			CMonster &other = LevelMonsterTypes[monsterTypes[i]];
+			if (canShare(other)) {
+				MonsterSpritesData shared = spritesData;
+				RETURN_IF_ERROR(InitMonsterGFX(other, std::move(shared), /*sharedSprites=*/true));
+				continue;
+			}
 			MonsterSpritesData spritesDataCopy;
 			spritesDataCopy.sizes = spritesData.sizes;
 			for (size_t anim = 0; anim < MonsterSpritesData::MaxAnims; ++anim) {
@@ -3668,12 +3697,25 @@ tl::expected<void, std::string> InitAllMonsterGFX()
 					spritesDataCopy.data[anim] = std::shared_ptr<std::byte[]> { new std::byte[spritesData.sizes[anim]] };
 				memcpy(spritesDataCopy.data[anim].get(), spritesData.data[anim].get(), spritesData.sizes[anim]);
 			}
-			RETURN_IF_ERROR(InitMonsterGFX(LevelMonsterTypes[monsterTypes[i]], std::move(spritesDataCopy)));
+			RETURN_IF_ERROR(InitMonsterGFX(other, std::move(spritesDataCopy)));
 		}
 		LogVerbose("Loaded monster graphics: {:15s} {:>4d} KiB   x{:d}", firstMonster.data().spritePath(), spritesDataSize / 1024, monsterTypes.size());
 		totalUniqueBytes += spritesDataSize;
 		totalBytes += spritesDataSize * monsterTypes.size();
-		RETURN_IF_ERROR(InitMonsterGFX(firstMonster, std::move(spritesData)));
+		if (severalTypes && !canShare(firstMonster)) {
+			// The others may be using this data as it is: the first type recolours a copy.
+			MonsterSpritesData spritesDataCopy;
+			spritesDataCopy.sizes = spritesData.sizes;
+			for (size_t anim = 0; anim < MonsterSpritesData::MaxAnims; ++anim) {
+				if (spritesData.data[anim] == nullptr)
+					continue;
+				spritesDataCopy.data[anim] = std::shared_ptr<std::byte[]> { new std::byte[spritesData.sizes[anim]] };
+				memcpy(spritesDataCopy.data[anim].get(), spritesData.data[anim].get(), spritesData.sizes[anim]);
+			}
+			RETURN_IF_ERROR(InitMonsterGFX(firstMonster, std::move(spritesDataCopy)));
+		} else {
+			RETURN_IF_ERROR(InitMonsterGFX(firstMonster, std::move(spritesData), /*sharedSprites=*/severalTypes));
+		}
 	}
 	LogVerbose(" Total monster graphics:                 {:>4d} KiB {:>4d} KiB", totalUniqueBytes / 1024, totalBytes / 1024);
 
@@ -4366,6 +4408,7 @@ void FreeMonsters()
 {
 	for (CMonster &monsterType : LevelMonsterTypes) {
 		monsterType.animData = {};
+		monsterType.colorTranslation = nullptr;
 		monsterType.corpseId = 0;
 		for (AnimStruct &animData : monsterType.anims) {
 			animData.sprites = std::nullopt;

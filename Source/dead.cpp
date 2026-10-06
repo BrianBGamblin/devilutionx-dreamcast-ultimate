@@ -30,6 +30,7 @@ void InitDeadAnimationFromMonster(Corpse &corpse, const CMonster &mon)
 	}
 	corpse.frame = animData.frames - 1;
 	corpse.width = animData.width;
+	corpse.typeTrn = mon.colorTranslation != nullptr ? mon.colorTranslation->data() : nullptr;
 }
 
 void MoveLightToCorpse(Monster &monster)
@@ -69,6 +70,7 @@ void InitCorpses()
 
 	if (!HeadlessMode)
 		Corpses[nd].sprites.emplace(*GetMissileSpriteData(MissileGraphicID::StoneCurseShatter).sprites);
+	Corpses[nd].typeTrn = nullptr;
 	Corpses[nd].frame = 11;
 	Corpses[nd].width = 128;
 	Corpses[nd].translationPaletteIndex = 0;

@@ -209,6 +209,12 @@ struct MonsterSpritesData {
 
 struct CMonster {
 	MonsterSpritesData animData;
+	/**
+	 * Colour table of a recoloured variant that shares its sprite data with other monster types
+	 * of the level. Null when the type has no colour table, or has private sprites that are
+	 * already recoloured. When set, whoever draws these sprites has to apply it.
+	 */
+	std::unique_ptr<std::array<uint8_t, 256>> colorTranslation;
 	AnimStruct anims[6];
 	std::unique_ptr<TSnd> sounds[4][2];
 
@@ -529,7 +535,7 @@ inline tl::expected<size_t, std::string> AddMonsterType(UniqueMonsterType unique
 	return AddMonsterType(UniqueMonstersData[static_cast<size_t>(uniqueType)].mtype, placeflag);
 }
 tl::expected<void, std::string> InitMonsterSND(CMonster &monsterType);
-tl::expected<void, std::string> InitMonsterGFX(CMonster &monsterType, MonsterSpritesData &&spritesData = {});
+tl::expected<void, std::string> InitMonsterGFX(CMonster &monsterType, MonsterSpritesData &&spritesData = {}, bool sharedSprites = false);
 tl::expected<void, std::string> InitAllMonsterGFX();
 void WeakenNaKrul();
 void InitGolems();
