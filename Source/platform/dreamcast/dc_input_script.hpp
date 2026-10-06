@@ -6,11 +6,13 @@
  *   <ms> k <SDLKey>     key tap
  *   <ms> j <button>     controller button tap (SDL_DC_button numbers)
  *   <ms> h <hat value>  d-pad tap (SDL_HAT_* bits)
+ *   <ms> c <x> <y>      left mouse click at screen position (walks the hero there)
  *   <ms> m 0            print heap usage
  *   <ms> t 0            print every thread with its program counter
  *   <ms> a 1 / a 0      start the disc access log / print it (tools/cdlog.py summarises it)
  *   <ms> p <duration>   sample every thread each 10 ms for <duration> ms, then print the samples
  *                       (tools/profile.py turns them into a per-function breakdown)
+ * k, j and h take an optional fourth number: how long to hold, in ms (default 120).
  * Times are milliseconds from the first event poll. Without the file this does nothing.
  */
 #pragma once

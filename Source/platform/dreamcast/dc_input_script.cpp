@@ -30,6 +30,7 @@ struct ScriptEntry {
 	Uint32 ms;
 	char type;
 	int code;
+	Uint32 hold;
 	bool pressed;
 	bool done;
 };
@@ -180,6 +181,24 @@ void Push(const ScriptEntry &entry, bool down)
 		e.jhat.hat = 0;
 		e.jhat.value = down ? static_cast<Uint8>(entry.code) : SDL_HAT_CENTERED;
 		break;
+	case 'c': {
+		// left click at (code, hold): the second number is y here, not a hold time
+		const auto x = static_cast<Uint16>(entry.code);
+		const auto y = static_cast<Uint16>(entry.hold);
+		if (down) {
+			SDL_Event move {};
+			move.type = SDL_MOUSEMOTION;
+			move.motion.x = x;
+			move.motion.y = y;
+			SDL_PushEvent(&move);
+		}
+		e.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+		e.button.button = SDL_BUTTON_LEFT;
+		e.button.state = down ? SDL_PRESSED : SDL_RELEASED;
+		e.button.x = x;
+		e.button.y = y;
+		break;
+	}
 	default:
 		return;
 	}
@@ -195,10 +214,11 @@ void Load()
 	char line[96];
 	while (std::fgets(line, sizeof(line), f) != nullptr) {
 		unsigned ms;
+		unsigned hold = TapMs;
 		char type;
 		int code;
-		if (std::sscanf(line, "%u %c %i", &ms, &type, &code) == 3)
-			Script.push_back({ ms, type, code, false, false });
+		if (std::sscanf(line, "%u %c %i %u", &ms, &type, &code, &hold) >= 3)
+			Script.push_back({ ms, type, code, hold, false, false });
 	}
 	std::fclose(f);
 	StartTicks = SDL_GetTicks();
@@ -256,7 +276,7 @@ void PumpInputScript()
 			std::printf("INPUT t=%u %c %d\n", static_cast<unsigned>(now), entry.type, entry.code);
 			Push(entry, true);
 			entry.pressed = true;
-		} else if (now >= entry.ms + TapMs) {
+		} else if (now >= entry.ms + (entry.type == 'c' ? TapMs : entry.hold)) {
 			Push(entry, false);
 			entry.done = true;
 		}

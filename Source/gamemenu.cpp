@@ -352,7 +352,9 @@ void gamemenu_save_game(bool /*bActivate*/)
 	const uint32_t currentTime = SDL_GetTicks();
 	SaveGame();
 	ClrDiabloMsg();
-	InitDiabloMsg(EMSG_GAME_SAVED, currentTime + 1000 - SDL_GetTicks());
+	// A save slower than one second (memory cards) must not underflow the remaining time.
+	const uint32_t saveDuration = SDL_GetTicks() - currentTime;
+	InitDiabloMsg(EMSG_GAME_SAVED, saveDuration < 500 ? 1000 - saveDuration : 500);
 	RedrawEverything();
 	NewCursor(CURSOR_HAND);
 	if (CornerStone.activated) {
