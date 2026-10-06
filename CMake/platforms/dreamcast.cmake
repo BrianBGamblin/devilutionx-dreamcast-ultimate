@@ -13,13 +13,13 @@ set(PREFILL_PLAYER_NAME ON)
 set(DISABLE_DEMOMODE ON)
 set(DEVILUTIONX_SYSTEM_LIBSODIUM OFF)
 set(DEVILUTIONX_SYSTEM_SDL_IMAGE OFF)
-# DC_UNPACKED=1 in the environment builds for unpacked data (devilutionx-mpq-tools output in
-# /cd/diabdat, /cd/hellfire, engine assets in /cd/devilutionx) instead of the MPQ archives.
-# Works, but is not the default: it has not been shown to load faster (see PLAN.md).
-if(DEFINED ENV{DC_UNPACKED})
-  set(UNPACKED_MPQS ON)
-else()
+# Data is shipped unpacked (devilutionx-mpq-tools output in /cd/diabdat, /cd/hellfire, engine
+# assets in /cd/devilutionx): no archive decompression during loads. DC_MPQ=1 in the environment
+# builds for the original MPQ archives instead.
+if(DEFINED ENV{DC_MPQ})
   set(UNPACKED_MPQS OFF)
+else()
+  set(UNPACKED_MPQS ON)
 endif()
 
 # CD reads via MPQ are too slow for real-time audio
