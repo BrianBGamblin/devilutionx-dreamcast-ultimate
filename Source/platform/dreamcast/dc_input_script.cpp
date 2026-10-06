@@ -4,6 +4,8 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <malloc.h>
 #include <vector>
 
@@ -47,6 +49,108 @@ void *WatchdogThread(void *)
 		thd_pslist(std::printf);
 	}
 	return nullptr;
+}
+
+// Sampling profiler: every 10 ms, records where each thread is - program counter, return address,
+// run state and the first few code addresses on its stack (the callers; for a blocked thread they
+// say what it is waiting for). Identical samples are counted on the console so the report stays
+// short; tools/profile.py names the addresses.
+constexpr size_t ProfStackDepth = 6;
+
+struct ProfSample {
+	uint32_t pc;
+	uint32_t pr;
+	uint32_t stack[ProfStackDepth];
+	uint32_t count;
+	uint8_t tid;
+	uint8_t state;
+};
+
+constexpr size_t ProfMaxSamples = 1500;
+ProfSample *ProfBuf = nullptr;
+size_t ProfCount = 0;
+uint32_t ProfTicks = 0;
+uint32_t ProfDropped = 0;
+uint32_t ProfDurationMs = 0;
+kthread_t *ProfSelf = nullptr;
+
+int ProfVisit(kthread_t *thd, void *)
+{
+	// Skip ourselves, the main thread (parked joining the game thread), the idle thread, the reaper.
+	if (thd == ProfSelf || thd->tid <= 3)
+		return 0;
+	ProfSample s {};
+	s.pc = thd->context.pc;
+	s.pr = thd->context.pr;
+	s.tid = static_cast<uint8_t>(thd->tid);
+	s.state = static_cast<uint8_t>(thd->state);
+	const uintptr_t sp = thd->context.r[15] & ~3U;
+	const uintptr_t top = thd->stack != nullptr ? reinterpret_cast<uintptr_t>(thd->stack) + thd->stack_size : sp;
+	size_t depth = 0;
+	for (uintptr_t p = sp; p < top && p < sp + 1024 && depth < ProfStackDepth; p += 4) {
+		const uint32_t v = *reinterpret_cast<const uint32_t *>(p);
+		if (v >= 0x8c010000 && v < 0x8c300000 && (v & 1) == 0)
+			s.stack[depth++] = v;
+	}
+	for (size_t i = 0; i < ProfCount; i++) {
+		ProfSample &o = ProfBuf[i];
+		if (o.pc == s.pc && o.pr == s.pr && o.tid == s.tid && o.state == s.state
+		    && std::memcmp(o.stack, s.stack, sizeof(s.stack)) == 0) {
+			o.count++;
+			return 0;
+		}
+	}
+	if (ProfCount < ProfMaxSamples) {
+		s.count = 1;
+		ProfBuf[ProfCount++] = s;
+	} else {
+		ProfDropped++;
+	}
+	return 0;
+}
+
+void *ProfilerThread(void *)
+{
+	ProfSelf = thd_get_current();
+	const uint64_t end = timer_ms_gettime64() + ProfDurationMs;
+	while (timer_ms_gettime64() < end) {
+		thd_each(ProfVisit, nullptr);
+		ProfTicks++;
+		thd_sleep(10);
+	}
+	std::printf("PROF begin ticks=%u unique=%u dropped=%u\n", static_cast<unsigned>(ProfTicks),
+	    static_cast<unsigned>(ProfCount), static_cast<unsigned>(ProfDropped));
+	for (size_t i = 0; i < ProfCount; i++) {
+		const ProfSample &s = ProfBuf[i];
+		std::printf("P %u %u %u %08lx %08lx", s.tid, s.state, static_cast<unsigned>(s.count),
+		    static_cast<unsigned long>(s.pc), static_cast<unsigned long>(s.pr));
+		for (const uint32_t v : s.stack)
+			std::printf(" %08lx", static_cast<unsigned long>(v));
+		std::printf("\n");
+	}
+	std::printf("PROF end\n");
+	std::free(ProfBuf);
+	ProfBuf = nullptr;
+	return nullptr;
+}
+
+void StartProfiler(uint32_t durationMs)
+{
+	if (ProfBuf != nullptr)
+		return;
+	ProfBuf = static_cast<ProfSample *>(std::malloc(ProfMaxSamples * sizeof(ProfSample)));
+	if (ProfBuf == nullptr)
+		return;
+	ProfCount = 0;
+	ProfTicks = 0;
+	ProfDropped = 0;
+	ProfDurationMs = durationMs;
+	kthread_attr_t attr {};
+	attr.stack_size = 16 * 1024;
+	attr.prio = PRIO_DEFAULT;
+	attr.label = "profiler";
+	attr.create_detached = true;
+	thd_create_ex(&attr, ProfilerThread, nullptr);
 }
 
 void Push(const ScriptEntry &entry, bool down)
@@ -126,6 +230,10 @@ void PumpInputScript()
 		if (entry.type == 'm') {
 			const struct mallinfo mi = mallinfo();
 			std::printf("MEM t=%u arena=%d used=%d free=%d\n", static_cast<unsigned>(now), mi.arena, mi.uordblks, mi.fordblks);
+			entry.done = true;
+		} else if (entry.type == 'p') {
+			std::printf("PROF start t=%u for %d ms\n", static_cast<unsigned>(now), entry.code);
+			StartProfiler(static_cast<uint32_t>(entry.code));
 			entry.done = true;
 		} else if (entry.type == 't') {
 			std::printf("THREADS t=%u\n", static_cast<unsigned>(now));

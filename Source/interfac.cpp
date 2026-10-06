@@ -710,10 +710,18 @@ void ShowProgress(interface_mode uMsg)
 	SdlThread loadThread = SdlThread([]() {
 		const uint32_t start = SDL_GetTicks();
 		DoLoad(loadTarget);
+#ifdef __DREAMCAST__
+		LogInfo("LOADTIME load thread {} ms (started {} ms after ShowProgress)", SDL_GetTicks() - start,
+		    start - ProgressEventHandlerState.loadStartedAt);
+#else
 		LogVerbose("Load thread finished in {}ms", SDL_GetTicks() - start);
+#endif
 	});
 	while (HandleProgressBarUpdate()) { }
 	loadThread.join();
+#ifdef __DREAMCAST__
+	LogInfo("LOADTIME ShowProgress total {} ms", SDL_GetTicks() - ProgressEventHandlerState.loadStartedAt);
+#endif
 #endif
 }
 
