@@ -176,8 +176,11 @@ bool IsInitialized()
 	return initialized;
 }
 
+uint32_t FramesPresented = 0;
+
 bool PresentDirect(const SDL_Surface *src)
 {
+	FramesPresented++;
 	// Only the case the game uses: the full 640x480 8-bit frame, rows with no padding.
 	if (src == nullptr || src->pixels == nullptr || src->format->BitsPerPixel != 8
 	    || src->w != 640 || src->h != 480 || src->pitch != 640)

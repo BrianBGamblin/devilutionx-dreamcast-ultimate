@@ -94,6 +94,9 @@ bool IsInitialized();
  */
 bool PresentDirect(const SDL_Surface *src);
 
+/** Frames shown since power-on (the `f` script command measures frame rate with it). */
+extern uint32_t FramesPresented;
+
 } // namespace dc
 } // namespace devilution
 

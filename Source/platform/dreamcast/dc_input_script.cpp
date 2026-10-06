@@ -3,6 +3,7 @@
 #include "dc_input_script.hpp"
 
 #include "dc_init.hpp"
+#include "dc_video.h"
 #include "dc_vram_heap.hpp"
 
 #include <cstdint>
@@ -45,6 +46,10 @@ bool Loaded = false;
 Uint32 StartTicks = 0;
 volatile uint64_t LastPollMs = 0;
 uint32_t TestSeed = 0;
+// `f` command in progress: frame count and time at its start, and when it ends (0 = none)
+uint32_t FpsStartFrames = 0;
+uint64_t FpsStartMs = 0;
+uint64_t FpsEndMs = 0;
 
 // Prints every thread (with its program counter) and the heap whenever the main loop has not
 // polled events for a while. The input script cannot report a hang: it runs from that loop.
@@ -283,6 +288,13 @@ void PumpInputScript()
 	if (Script.empty())
 		return;
 	const Uint32 now = SDL_GetTicks() - StartTicks;
+	if (FpsEndMs != 0 && LastPollMs >= FpsEndMs) {
+		const uint32_t frames = FramesPresented - FpsStartFrames;
+		const auto ms = static_cast<uint32_t>(LastPollMs - FpsStartMs);
+		std::printf("FPS t=%u %u frames in %u ms = %u.%02u fps\n", static_cast<unsigned>(now), static_cast<unsigned>(frames),
+		    static_cast<unsigned>(ms), static_cast<unsigned>(frames * 1000 / ms), static_cast<unsigned>(frames * 100000ULL / ms % 100));
+		FpsEndMs = 0;
+	}
 	for (ScriptEntry &entry : Script) {
 		if (entry.done || now < entry.ms)
 			continue;
@@ -304,6 +316,11 @@ void PumpInputScript()
 			entry.done = true;
 		} else if (entry.type == 'x') {
 			TestKillMonsters();
+			entry.done = true;
+		} else if (entry.type == 'f') {
+			FpsStartFrames = FramesPresented;
+			FpsStartMs = LastPollMs;
+			FpsEndMs = LastPollMs + static_cast<uint32_t>(entry.code);
 			entry.done = true;
 		} else if (entry.type == 'i') {
 			TestToughHero();

@@ -11,6 +11,7 @@
  *   <ms> l <level>      go to dungeon level <level> (the call the stairs make)
  *   <ms> g <count>      spawn <count> monsters of the level's types on the tiles nearest the hero
  *   <ms> x 0            kill the monsters within 12 tiles of the hero
+ *   <ms> f <duration>   print the average frame rate over the next <duration> ms
  *   <ms> i 0            give the hero 30000 life (so he survives a benchmark crowd)
  *   <ms> m 0            print heap usage; `m 1` also prints the allocation table of a
  *                       DC_MEMTRACK build (tools/memtrack.py names the call sites)
