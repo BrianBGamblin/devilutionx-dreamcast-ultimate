@@ -1,3 +1,6 @@
+#ifdef __DREAMCAST__
+#include <kos/fs.h>
+#endif
 #include "utils/file_util.h"
 
 #include <algorithm>
@@ -89,7 +92,20 @@ std::string_view Dirname(std::string_view path)
 
 bool FileExists(const char *path)
 {
-#ifdef _WIN32
+#ifdef __DREAMCAST__
+	// KOS's access() does not find directories (e.g. /cd/mods/Hellfire/), so ask the VFS directly.
+	file_t fd = fs_open(path, O_RDONLY);
+	if (fd == FILEHND_INVALID) {
+		std::string dir = path;
+		while (dir.size() > 1 && dir.back() == '/')
+			dir.pop_back();
+		fd = fs_open(dir.c_str(), O_RDONLY | O_DIR);
+	}
+	if (fd == FILEHND_INVALID)
+		return false;
+	fs_close(fd);
+	return true;
+#elif defined(_WIN32)
 #ifdef DEVILUTIONX_WINDOWS_NO_WCHAR
 	const bool exists = ::GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
 #else
