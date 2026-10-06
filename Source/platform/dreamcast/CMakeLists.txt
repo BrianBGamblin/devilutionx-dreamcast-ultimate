@@ -10,4 +10,5 @@ add_devilutionx_object_library(libdevilutionx_dreamcast
 target_link_libraries(libdevilutionx_dreamcast PUBLIC
   DevilutionX::SDL
   ZLIB::ZLIB
+  fmt::fmt
 )
