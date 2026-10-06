@@ -464,6 +464,7 @@ void LoadHellfireArchives()
 	const bool hasMusic = FileExists(hellfireDataPath + "music/dlvlf.wav")
 	    || FileExists(hellfireDataPath + "music/dlvlf.mp3");
 	const bool hasVoice = FileExists(hellfireDataPath + "sfx/hellfire/cowsut1.wav")
+	    || FileExists(hellfireDataPath + "sfx/hellfire/cowsut1.flac")
 	    || FileExists(hellfireDataPath + "sfx/hellfire/cowsut1.mp3");
 #else
 	const bool hasMonk = LoadMPQ(paths, "hfmonk", 8100);
