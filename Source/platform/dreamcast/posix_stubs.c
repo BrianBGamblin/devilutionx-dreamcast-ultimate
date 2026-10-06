@@ -31,4 +31,20 @@ void funlockfile(FILE *file)
 	(void)file;
 }
 
+/**
+ * @brief Out-of-line mutex_lock for the C++ runtime
+ *
+ * GCC's libstdc++/libgcc for KOS call mutex_lock() as a function. Newer KOS made it a static
+ * inline in <kos/mutex.h>, so the only definition left to link is a weak stub in libgcc
+ * (fake-kos.o) that fails every lock - the runtime then throws from inside its own throw path
+ * and recurses until the stack is gone. <kos/mutex.h> is deliberately not included here.
+ */
+struct kos_mutex;
+int mutex_lock_timed(struct kos_mutex *m, unsigned int timeout);
+
+__attribute__((used)) int mutex_lock(struct kos_mutex *m)
+{
+	return mutex_lock_timed(m, 0);
+}
+
 #endif /* __DREAMCAST__ */

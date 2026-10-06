@@ -38,6 +38,14 @@ bool IsVmuAvailable();
  */
 const char *GetVmuPath();
 
+/**
+ * Run the game's main function on its own thread with a larger stack and wait for it.
+ * KOS fixes the main thread's stack at 64 KB.
+ *
+ * @return The value returned by fn
+ */
+int RunWithGameStack(int (*fn)(int, char **), int argc, char **argv);
+
 } // namespace dc
 } // namespace devilution
 

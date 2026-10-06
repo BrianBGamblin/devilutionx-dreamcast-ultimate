@@ -66,7 +66,7 @@ set(Threads_FOUND TRUE)
 set(DEVILUTIONX_SYSTEM_MAGIC_ENUM OFF CACHE BOOL "" FORCE)
 
 # What the wrappers add in link mode (KOS_LDFLAGS + KOS_LIBS)
-set(CMAKE_EXE_LINKER_FLAGS "${KOS_ARCH_FLAGS} -Wl,--gc-sections \"-T${KOS_BASE}/utils/ldscripts/shlelf.xc\" -nostdlib \"-L${KOS_BASE}/lib/dreamcast\" \"-L${KOS_BASE}/addons/lib/dreamcast\" \"-L${KOS_PORTS}/lib\"" CACHE STRING "" FORCE)
+set(CMAKE_EXE_LINKER_FLAGS "${KOS_ARCH_FLAGS} -Wl,--gc-sections -Wl,-Map=devilutionx.map \"-T${KOS_BASE}/utils/ldscripts/shlelf.xc\" -nostdlib \"-L${KOS_BASE}/lib/dreamcast\" \"-L${KOS_BASE}/addons/lib/dreamcast\" \"-L${KOS_PORTS}/lib\"" CACHE STRING "" FORCE)
 set(CMAKE_CXX_LINK_EXECUTABLE
     "<CMAKE_CXX_COMPILER> <FLAGS> <LINK_FLAGS> <OBJECTS> -o <TARGET> -Wl,--start-group <LINK_LIBRARIES> -lkallisti -lc -lgcc -lm -lstdc++ -Wl,--end-group")
 set(CMAKE_C_LINK_EXECUTABLE

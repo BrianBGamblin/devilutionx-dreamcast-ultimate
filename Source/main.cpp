@@ -65,7 +65,12 @@ extern "C" int main(int argc, char **argv)
 #ifdef GPERF_HEAP_MAIN
 	HeapProfilerStart("main");
 #endif
+#ifdef __DREAMCAST__
+	// KOS gives the main thread a fixed 64 KB stack, which the game overruns.
+	const int result = devilution::dc::RunWithGameStack(devilution::DiabloMain, argc, argv);
+#else
 	const int result = devilution::DiabloMain(argc, argv);
+#endif
 #ifdef GPERF_HEAP_MAIN
 	HeapProfilerStop();
 #endif
