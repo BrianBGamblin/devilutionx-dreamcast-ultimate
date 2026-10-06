@@ -17,6 +17,11 @@ class Stream;
 } // namespace Aulib
 #endif
 
+#ifdef __DREAMCAST__
+/** Sounds may be FLAC files: <name>.flac is looked for before <name>.wav. */
+#define DEVILUTIONX_FLAC_AUDIO
+#endif
+
 namespace devilution {
 
 class SoundSample final {

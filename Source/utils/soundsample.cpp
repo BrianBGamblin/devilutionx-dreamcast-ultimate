@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <string_view>
 #include <utility>
 
 #ifdef USE_SDL3
@@ -11,6 +12,9 @@
 #else
 #include <Aulib/DecoderDrmp3.h>
 #include <Aulib/DecoderDrwav.h>
+#ifdef DEVILUTIONX_FLAC_AUDIO
+#include <Aulib/DecoderDrflac.h>
+#endif
 #include <Aulib/Stream.h>
 
 #include <SDL.h>
@@ -66,16 +70,34 @@ float PanLogToLinear(int logPan)
 	return copysign(1.F - factor, static_cast<float>(logPan));
 }
 
-std::unique_ptr<Aulib::Decoder> CreateDecoder(bool isMp3)
+std::unique_ptr<Aulib::Decoder> CreateDecoder(bool isMp3, bool isFlac)
 {
 	if (isMp3)
 		return std::make_unique<Aulib::DecoderDrmp3>();
+#ifdef DEVILUTIONX_FLAC_AUDIO
+	if (isFlac)
+		return std::make_unique<Aulib::DecoderDrflac>();
+#else
+	(void)isFlac;
+#endif
 	return std::make_unique<Aulib::DecoderDrwav>();
 }
 
-std::unique_ptr<Aulib::Stream> CreateStream(SDL_IOStream *handle, bool isMp3)
+/** FLAC files are recognised by name when streamed from a file... */
+bool HasFlacExtension(std::string_view path)
 {
-	auto decoder = CreateDecoder(isMp3);
+	return path.size() > 5 && path.substr(path.size() - 5) == ".flac";
+}
+
+/** ...and by their first four bytes when the whole file is in memory. */
+bool HasFlacSignature(const std::uint8_t *data, std::size_t size)
+{
+	return size >= 4 && data[0] == 'f' && data[1] == 'L' && data[2] == 'a' && data[3] == 'C';
+}
+
+std::unique_ptr<Aulib::Stream> CreateStream(SDL_IOStream *handle, bool isMp3, bool isFlac = false)
+{
+	auto decoder = CreateDecoder(isMp3, isFlac);
 	if (!decoder->open(handle)) // open for `getRate`
 		return nullptr;
 	auto resampler = CreateAulibResampler(decoder->getRate());
@@ -175,7 +197,7 @@ int SoundSample::SetChunkStream(std::string filePath, bool isMp3, bool logErrors
 	}
 	file_path_ = std::move(filePath);
 	isMp3_ = isMp3;
-	stream_ = CreateStream(handle, isMp3);
+	stream_ = CreateStream(handle, isMp3, HasFlacExtension(file_path_));
 	if (!stream_->open()) {
 		stream_ = nullptr;
 		if (logErrors)
@@ -199,7 +221,7 @@ int SoundSample::SetChunk(ArraySharedPtr<std::uint8_t> fileData, std::size_t dwB
 		return -1;
 	}
 
-	stream_ = CreateStream(buf, isMp3_);
+	stream_ = CreateStream(buf, isMp3_, HasFlacSignature(file_data_.get(), dwBytes));
 	if (!stream_->open()) {
 		stream_ = nullptr;
 		file_data_ = nullptr;

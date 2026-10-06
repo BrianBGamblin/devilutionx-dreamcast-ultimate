@@ -12,6 +12,8 @@
  *   <ms> g <count>      spawn <count> monsters of the level's types on the tiles nearest the hero
  *   <ms> x 0            kill the monsters within 12 tiles of the hero; `x 1` kills the whole level
  *   <ms> f <duration>   print the average frame rate over the next <duration> ms
+ *   <ms> v <id>         play sound effect <id> (row of effects.tsv, first row 0), or report that
+ *                       it is still playing
  *   <ms> i 0            give the hero 30000 life (so he survives a benchmark crowd)
  *   <ms> m 0            print heap usage; `m 1` also prints the allocation table of a
  *                       DC_MEMTRACK build (tools/memtrack.py names the call sites)
@@ -41,6 +43,7 @@ void TestGotoLevel(int level);
 void TestSpawnMonsters(int count);
 void TestKillMonsters(bool wholeLevel);
 void TestToughHero();
+bool TestPlaySfx(int id);
 
 /** Game seed from the script's `0 s <seed>` line, or 0 for a random game. */
 uint32_t TestGameSeed();

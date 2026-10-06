@@ -42,6 +42,7 @@
 #ifdef __DREAMCAST__
 #include "crawl.hpp"
 #include "levels/gendung.h"
+#include "effects.h"
 #include "levels/tile_properties.hpp"
 #include "lighting.h"
 #include "monster.h"
@@ -782,6 +783,16 @@ void TestSpawnMonsters(int count)
 		spawned++;
 		return true;
 	});
+}
+
+bool TestPlaySfx(int id)
+{
+	// Returns true if the sound was already playing; otherwise starts it.
+	const auto sfx = static_cast<SfxID>(id);
+	if (effect_is_playing(sfx))
+		return true;
+	PlaySFX(sfx);
+	return false;
 }
 
 void TestToughHero()

@@ -70,9 +70,17 @@ std::string GetMp3Path(const char *path)
 
 tl::expected<void, std::string> LoadAudioFile(const char *path, bool stream, SoundSample &result)
 {
+#ifdef DEVILUTIONX_FLAC_AUDIO
+	// The Dreamcast disc carries the speech as FLAC (tools/encode_speech.py) and no MP3s.
+	bool isMp3 = false;
+	std::string foundPath = GetMp3Path(path);
+	foundPath.replace(foundPath.size() - 3, 3, "flac");
+	AssetRef ref = FindAsset(foundPath.c_str());
+#else
 	bool isMp3 = true;
 	std::string foundPath = GetMp3Path(path);
 	AssetRef ref = FindAsset(foundPath.c_str());
+#endif
 	if (!ref.ok()) {
 		ref = FindAsset(path);
 		foundPath = path;

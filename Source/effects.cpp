@@ -49,105 +49,82 @@ TSFX *sgpStreamSFX = nullptr;
 std::vector<TSFX> sgSFX;
 
 #ifdef __DREAMCAST__
+// Dreamcast keeps a working set of effects loaded instead of every effect of the hero's class
+// (3.7 MB): a sound is read from the disc the first time it is needed, played, and kept until it
+// is among the least recently used. Nothing is skipped for having loaded late.
+/** Loaded short effects; beyond this the least recently used go. About 20 KB each. */
+constexpr int DreamcastMaxLoadedEffects = 64;
+/** How many of them survive a level change, when the new level's graphics need the room. */
+constexpr int DreamcastEffectsKeptOverLevelChange = 24;
+/** Loaded speech files besides the one about to play. They are large and seldom repeated. */
+constexpr int DreamcastMaxLoadedSpeech = 1;
+/** A file that failed to load is not tried again for this long. */
 constexpr uint32_t DreamcastMissingLoadRetryMs = 2000;
-constexpr uint32_t DreamcastDeferredLoadRetryMs = 250;
-constexpr uint32_t DreamcastLateLoadThresholdMs = 20;
-constexpr uint32_t DreamcastRealtimeLoadIntervalMs = 500;
 
 std::array<uint32_t, static_cast<size_t>(SfxID::LAST) + 1> SfxLoadRetryAfterMs {};
-uint32_t NextDreamcastRealtimeLoadAtMs = 0;
+std::array<uint32_t, static_cast<size_t>(SfxID::LAST) + 1> SfxLastUsedMs {};
 
 size_t GetSfxIndex(const TSFX *sfx)
 {
 	return static_cast<size_t>(sfx - sgSFX.data());
 }
 
-bool ShouldAttemptSfxLoadNow(const TSFX *sfx)
+void MarkSfxUsed(const TSFX *sfx)
 {
 	const size_t index = GetSfxIndex(sfx);
-	if (index >= SfxLoadRetryAfterMs.size())
-		return true;
-	return SDL_GetTicks() >= SfxLoadRetryAfterMs[index];
-}
-
-void DeferSfxLoad(const TSFX *sfx, uint32_t delayMs)
-{
-	const size_t index = GetSfxIndex(sfx);
-	if (index >= SfxLoadRetryAfterMs.size())
-		return;
-	SfxLoadRetryAfterMs[index] = SDL_GetTicks() + delayMs;
-}
-
-bool TryLoadSfxForPlayback(TSFX *sfx, bool stream, bool allowBlockingLoad, bool *loadedLate)
-{
-	if (loadedLate != nullptr)
-		*loadedLate = false;
-	if (sfx->pSnd != nullptr)
-		return true;
-	if (!ShouldAttemptSfxLoadNow(sfx))
-		return false;
-	if (!allowBlockingLoad) {
-		DeferSfxLoad(sfx, DreamcastDeferredLoadRetryMs);
-		return false;
-	}
-
-	const uint32_t startedAt = SDL_GetTicks();
-	sfx->pSnd = sound_file_load(sfx->pszName.c_str(), stream);
-	if (sfx->pSnd == nullptr) {
-		DeferSfxLoad(sfx, DreamcastMissingLoadRetryMs);
-		return false;
-	}
-
-	if (loadedLate != nullptr && SDL_GetTicks() - startedAt > DreamcastLateLoadThresholdMs)
-		*loadedLate = true;
-	return true;
-}
-
-void PreloadDreamcastSfx(SfxID id)
-{
-	const size_t index = static_cast<size_t>(id);
-	if (index >= sgSFX.size())
-		return;
-
-	TSFX &sfx = sgSFX[index];
-	if (sfx.pSnd != nullptr || (sfx.bFlags & sfx_STREAM) != 0)
-		return;
-	if (!ShouldAttemptSfxLoadNow(&sfx))
-		return;
-
-	sfx.pSnd = sound_file_load(sfx.pszName.c_str(), /*stream=*/false);
-	if (sfx.pSnd == nullptr)
-		DeferSfxLoad(&sfx, DreamcastMissingLoadRetryMs);
+	if (index < SfxLastUsedMs.size())
+		SfxLastUsedMs[index] = SDL_GetTicks();
 }
 
 /**
- * Evict non-playing sounds to free memory for new sound loading.
- * @param exclude Sound to skip during eviction (the one being loaded)
- * @param streamOnly If true, only count/evict sounds with sfx_STREAM flag
- * @param maxLoaded If loaded count reaches this, start evicting
- * @param targetLoaded Evict until loaded count drops below this
+ * Unloads the least recently used sounds that are not playing until at most `keep` of the kind
+ * (speech, or short effects) are loaded. `exclude` is never unloaded.
  */
-void EvictSoundsIfNeeded(TSFX *exclude, bool streamOnly, int maxLoaded, int targetLoaded)
+void EvictLeastRecentlyUsedSounds(const TSFX *exclude, bool speech, int keep)
 {
-	int loaded = 0;
-	for (const auto &sfx : sgSFX) {
-		if (sfx.pSnd != nullptr && (!streamOnly || (sfx.bFlags & sfx_STREAM) != 0))
-			++loaded;
+	for (;;) {
+		int loaded = 0;
+		TSFX *oldest = nullptr;
+		uint32_t oldestUse = 0;
+		for (TSFX &sfx : sgSFX) {
+			if (sfx.pSnd == nullptr || ((sfx.bFlags & sfx_STREAM) != 0) != speech)
+				continue;
+			loaded++;
+			if (&sfx == exclude || sfx.pSnd->isPlaying())
+				continue;
+			const uint32_t lastUse = SfxLastUsedMs[GetSfxIndex(&sfx)];
+			if (oldest == nullptr || lastUse < oldestUse) {
+				oldest = &sfx;
+				oldestUse = lastUse;
+			}
+		}
+		if (loaded <= keep || oldest == nullptr)
+			return;
+		oldest->pSnd = nullptr;
 	}
-	if (loaded < maxLoaded)
-		return;
-	for (auto &sfx : sgSFX) {
-		if (&sfx == exclude)
-			continue;
-		if (sfx.pSnd == nullptr || sfx.pSnd->isPlaying())
-			continue;
-		if (streamOnly && (sfx.bFlags & sfx_STREAM) == 0)
-			continue;
-		sfx.pSnd = nullptr;
-		--loaded;
-		if (loaded < targetLoaded)
-			break;
+}
+
+/** Loads the sound if it is not loaded. False if the file is missing or there is no memory. */
+bool LoadSfxForPlayback(TSFX *sfx, bool stream)
+{
+	MarkSfxUsed(sfx);
+	if (sfx->pSnd != nullptr)
+		return true;
+	const size_t index = GetSfxIndex(sfx);
+	if (index < SfxLoadRetryAfterMs.size() && SDL_GetTicks() < SfxLoadRetryAfterMs[index])
+		return false;
+	const bool speech = (sfx->bFlags & sfx_STREAM) != 0;
+	EvictLeastRecentlyUsedSounds(sfx, speech, speech ? DreamcastMaxLoadedSpeech : DreamcastMaxLoadedEffects - 1);
+	// The disc is busy for a moment; the streamed music would stutter.
+	music_mute();
+	sfx->pSnd = sound_file_load(sfx->pszName.c_str(), stream);
+	music_unmute();
+	if (sfx->pSnd == nullptr) {
+		if (index < SfxLoadRetryAfterMs.size())
+			SfxLoadRetryAfterMs[index] = SDL_GetTicks() + DreamcastMissingLoadRetryMs;
+		return false;
 	}
+	return true;
 }
 #endif
 
@@ -161,16 +138,9 @@ void StreamPlay(TSFX *pSFX, int lVolume, int lPan)
 		if (lVolume > VOLUME_MAX)
 			lVolume = VOLUME_MAX;
 #ifdef __DREAMCAST__
-		if (pSFX->pSnd == nullptr) {
-			music_mute();
-			EvictSoundsIfNeeded(pSFX, /*streamOnly=*/true, /*maxLoaded=*/8, /*targetLoaded=*/4);
-			bool loadedLate = false;
-			const bool loaded = TryLoadSfxForPlayback(pSFX, AllowStreaming, /*allowBlockingLoad=*/true, &loadedLate);
-			music_unmute();
-			if (!loaded || loadedLate)
-				return;
-		}
-		if (pSFX->pSnd != nullptr && pSFX->pSnd->DSB.IsLoaded())
+		if (!LoadSfxForPlayback(pSFX, AllowStreaming))
+			return;
+		if (pSFX->pSnd->DSB.IsLoaded())
 			pSFX->pSnd->DSB.PlayWithVolumeAndPan(lVolume, sound_get_or_set_sound_volume(1), lPan);
 #else
 		if (pSFX->pSnd == nullptr)
@@ -214,26 +184,8 @@ void PlaySfxPriv(TSFX *pSFX, bool loc, Point position)
 	}
 
 #ifdef __DREAMCAST__
-	if (pSFX->pSnd == nullptr) {
-		music_mute();
-		EvictSoundsIfNeeded(pSFX, /*streamOnly=*/false, /*maxLoaded=*/20, /*targetLoaded=*/15);
-		bool loadedLate = false;
-		const uint32_t now = SDL_GetTicks();
-		const bool canDoRealtimeLoad = !loc || now >= NextDreamcastRealtimeLoadAtMs;
-		bool loaded = TryLoadSfxForPlayback(pSFX, /*stream=*/false, /*allowBlockingLoad=*/canDoRealtimeLoad, &loadedLate);
-		if (loc && canDoRealtimeLoad)
-			NextDreamcastRealtimeLoadAtMs = SDL_GetTicks() + DreamcastRealtimeLoadIntervalMs;
-		// For non-positional (menu/UI) sounds, one eviction+retry is acceptable.
-		if (!loaded && !loc) {
-			EvictSoundsIfNeeded(nullptr, /*streamOnly=*/false, /*maxLoaded=*/0, /*targetLoaded=*/0);
-			ClearDuplicateSounds();
-			DeferSfxLoad(pSFX, 0);
-			loaded = TryLoadSfxForPlayback(pSFX, /*stream=*/false, /*allowBlockingLoad=*/true, &loadedLate);
-		}
-		music_unmute();
-		if (!loaded || loadedLate)
-			return;
-	}
+	if (!LoadSfxForPlayback(pSFX, /*stream=*/false))
+		return;
 #else
 	if (pSFX->pSnd == nullptr)
 		pSFX->pSnd = sound_file_load(pSFX->pszName.c_str());
@@ -302,6 +254,7 @@ void LoadEffectsData()
 	sgSFX.shrink_to_fit();
 #ifdef __DREAMCAST__
 	SfxLoadRetryAfterMs.fill(0);
+	SfxLastUsedMs.fill(0);
 #endif
 }
 
@@ -314,17 +267,17 @@ void PrivSoundInit(uint8_t bLoadMask)
 	if (sgSFX.empty()) LoadEffectsData();
 
 #ifdef __DREAMCAST__
-	// Free non-playing sounds during level transitions to reclaim RAM.
-	for (auto &sfx : sgSFX) {
-		if (sfx.pSnd != nullptr && !sfx.pSnd->isPlaying()) {
-			sfx.pSnd = nullptr;
-		}
-	}
-	// Keep high-frequency sounds resident to avoid CD reads in combat.
+	// A level change: speech goes, and the working set of effects shrinks to the recently
+	// used ones so the new level's sounds and graphics get the room.
+	EvictLeastRecentlyUsedSounds(nullptr, /*speech=*/true, 0);
+	EvictLeastRecentlyUsedSounds(nullptr, /*speech=*/false, DreamcastEffectsKeptOverLevelChange);
+	// The sounds heard all the time are always loaded, so they never cost a disc read in play.
 	for (const SfxID id : { SfxID::Walk, SfxID::Swing, SfxID::Swing2, SfxID::ShootBow, SfxID::CastSpell,
 	         SfxID::CastFire, SfxID::SpellFireHit, SfxID::ItemPotion, SfxID::ItemGold, SfxID::GrabItem,
 	         SfxID::DoorOpen, SfxID::DoorClose, SfxID::ChestOpen, SfxID::MenuMove, SfxID::MenuSelect }) {
-		PreloadDreamcastSfx(id);
+		const size_t index = static_cast<size_t>(id);
+		if (index < sgSFX.size() && (sgSFX[index].bFlags & sfx_STREAM) == 0)
+			LoadSfxForPlayback(&sgSFX[index], /*stream=*/false);
 	}
 	(void)bLoadMask;
 	return;

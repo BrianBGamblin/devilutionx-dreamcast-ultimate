@@ -20,7 +20,12 @@ set(DISABLE_EXCEPTIONS ON)
 
 # We do not need any of the audio formats except WAV and mp3:
 set(USE_DEC_DRWAV ON)
-set(USE_DEC_DRFLAC OFF)
+if(DREAMCAST)
+  # Speech is stored as FLAC on the Dreamcast disc (lossless, about half the size of the PCM).
+  set(USE_DEC_DRFLAC ON)
+else()
+  set(USE_DEC_DRFLAC OFF)
+endif()
 set(USE_DEC_OPENMPT OFF)
 set(USE_DEC_XMP OFF)
 set(USE_DEC_MODPLUG OFF)

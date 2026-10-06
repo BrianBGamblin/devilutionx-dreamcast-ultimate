@@ -325,6 +325,10 @@ void PumpInputScript()
 			FpsStartMs = LastPollMs;
 			FpsEndMs = LastPollMs + static_cast<uint32_t>(entry.code);
 			entry.done = true;
+		} else if (entry.type == 'v') {
+			const bool wasPlaying = TestPlaySfx(entry.code);
+			std::printf("SFX t=%u %d %s\n", static_cast<unsigned>(now), entry.code, wasPlaying ? "still playing" : "started");
+			entry.done = true;
 		} else if (entry.type == 'i') {
 			TestToughHero();
 			entry.done = true;
