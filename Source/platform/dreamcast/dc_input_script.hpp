@@ -1,0 +1,24 @@
+/**
+ * @file dc_input_script.hpp
+ * @brief Timed input script for unattended test runs
+ *
+ * If the disc has /cd/input.txt, its lines are replayed as input events:
+ *   <ms> k <SDLKey>     key tap
+ *   <ms> j <button>     controller button tap (SDL_DC_button numbers)
+ *   <ms> h <hat value>  d-pad tap (SDL_HAT_* bits)
+ *   <ms> m 0            print heap usage
+ * Times are milliseconds from the first event poll. Without the file this does nothing.
+ */
+#pragma once
+
+#ifdef __DREAMCAST__
+
+namespace devilution {
+namespace dc {
+
+void PumpInputScript();
+
+} // namespace dc
+} // namespace devilution
+
+#endif

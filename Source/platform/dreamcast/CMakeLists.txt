@@ -4,6 +4,7 @@ add_devilutionx_object_library(libdevilutionx_dreamcast
   posix_stubs.c
   dc_video.cpp
   dc_init.cpp
+  dc_input_script.cpp
   dc_save_codec.cpp
 )
 
