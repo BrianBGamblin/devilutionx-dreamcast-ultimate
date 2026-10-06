@@ -84,6 +84,16 @@ inline uint16_t RGB888toRGB565(uint8_t r, uint8_t g, uint8_t b)
  */
 bool IsInitialized();
 
+/**
+ * @brief Show an 8-bit 640x480 frame: palette-convert it straight into video memory
+ *
+ * Uses the palette tables kept by UpdatePaletteRange and the SH4 store queues; no intermediate
+ * 16-bit buffer.
+ *
+ * @return false if the surface is not the expected format (caller falls back to SDL_Flip)
+ */
+bool PresentDirect(const SDL_Surface *src);
+
 } // namespace dc
 } // namespace devilution
 

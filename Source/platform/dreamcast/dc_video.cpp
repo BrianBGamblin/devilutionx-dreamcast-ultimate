@@ -176,6 +176,40 @@ bool IsInitialized()
 	return initialized;
 }
 
+bool PresentDirect(const SDL_Surface *src)
+{
+	// Only the case the game uses: the full 640x480 8-bit frame, rows with no padding.
+	if (src == nullptr || src->pixels == nullptr || src->format->BitsPerPixel != 8
+	    || src->w != 640 || src->h != 480 || src->pitch != 640)
+		return false;
+
+	const auto *s = static_cast<const uint8_t *>(src->pixels);
+	const uint32_t *const first = palette565FirstWord;
+	const uint32_t *const second = palette565SecondWord;
+
+	// Not synchronised to the display, like the SDL path it replaces (which also showed frames
+	// as they finished). Waiting for vertical blank here was measured: it removes tearing but
+	// rounds every frame up to a multiple of 1/60 s, taking the dungeon from 38 fps to 27.
+	// The proper fix is to render into spare framebuffers and switch on the blank interrupt.
+	uint32_t *sq = sq_lock(vram_l);
+	for (int block = 0; block < 640 * 480 / 16; block++) {
+		__builtin_prefetch(s + 32);
+		sq[0] = first[s[0]] | second[s[1]];
+		sq[1] = first[s[2]] | second[s[3]];
+		sq[2] = first[s[4]] | second[s[5]];
+		sq[3] = first[s[6]] | second[s[7]];
+		sq[4] = first[s[8]] | second[s[9]];
+		sq[5] = first[s[10]] | second[s[11]];
+		sq[6] = first[s[12]] | second[s[13]];
+		sq[7] = first[s[14]] | second[s[15]];
+		sq_flush(sq);
+		sq += 8;
+		s += 16;
+	}
+	sq_unlock();
+	return true;
+}
+
 } // namespace dc
 } // namespace devilution
 

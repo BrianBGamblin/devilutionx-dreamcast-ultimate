@@ -300,6 +300,11 @@ void RenderPresent()
 		dc::ConvertAndUpload(PalSurface, surface);
 	}
 #endif
+#ifdef __DREAMCAST__
+	// Convert the 8-bit frame straight into video memory. SDL_Flip would do the same job through
+	// a generic 8->16 blit into a RAM buffer plus a DMA copy of that buffer (a fifth of a frame).
+	if (!dc::PresentDirect(surface))
+#endif
 	if (SDL_Flip(surface) <= -1) {
 		ErrSdl();
 	}
