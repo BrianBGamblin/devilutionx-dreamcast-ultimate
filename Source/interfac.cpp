@@ -25,6 +25,9 @@
 #include "control/control.hpp"
 #include "controls/input.h"
 #ifdef __DREAMCAST__
+#include <kos/thread.h>
+#endif
+#ifdef __DREAMCAST__
 #include "DiabloUI/diabloui.h"
 #include "engine/sound.h"
 #endif
@@ -707,27 +710,53 @@ void ShowProgress(interface_mode uMsg)
 #else
 	static interface_mode loadTarget;
 	loadTarget = uMsg;
+#ifdef __DREAMCAST__
+	// A KOS thread, not an SDL one: SDL threads get KOS's default 32 KB stack, and level
+	// generation overruns it (first seen entering dungeon level 1).
+	kthread_attr_t loadAttr {};
+	loadAttr.stack_size = 256 * 1024;
+	loadAttr.prio = PRIO_DEFAULT;
+	loadAttr.label = "loader";
+	kthread_t *loadThread = thd_create_ex(
+	    &loadAttr, [](void *) -> void * {
+		    const uint32_t start = SDL_GetTicks();
+		    DoLoad(loadTarget);
+		    LogInfo("LOADTIME load thread {} ms (started {} ms after ShowProgress)", SDL_GetTicks() - start,
+		        start - ProgressEventHandlerState.loadStartedAt);
+		    return nullptr;
+	    },
+	    nullptr);
+	if (loadThread == nullptr)
+		app_fatal("Unable to start the load thread");
+	while (HandleProgressBarUpdate()) {
+		// One CPU: without a pause this loop takes half of it away from the load thread.
+		SDL_Delay(10);
+	}
+	thd_join(loadThread, nullptr);
+	LogInfo("LOADTIME ShowProgress total {} ms", SDL_GetTicks() - ProgressEventHandlerState.loadStartedAt);
+#else
 	SdlThread loadThread = SdlThread([]() {
 		const uint32_t start = SDL_GetTicks();
 		DoLoad(loadTarget);
-#ifdef __DREAMCAST__
-		LogInfo("LOADTIME load thread {} ms (started {} ms after ShowProgress)", SDL_GetTicks() - start,
-		    start - ProgressEventHandlerState.loadStartedAt);
-#else
 		LogVerbose("Load thread finished in {}ms", SDL_GetTicks() - start);
-#endif
 	});
-	while (HandleProgressBarUpdate()) {
-#ifdef __DREAMCAST__
-		// One CPU: without a pause this loop takes half of it away from the load thread.
-		SDL_Delay(10);
-#endif
-	}
+	while (HandleProgressBarUpdate()) { }
 	loadThread.join();
-#ifdef __DREAMCAST__
-	LogInfo("LOADTIME ShowProgress total {} ms", SDL_GetTicks() - ProgressEventHandlerState.loadStartedAt);
 #endif
 #endif
 }
+
+#ifdef __DREAMCAST__
+namespace dc {
+
+void TestGotoLevel(int level)
+{
+	// Same call the stairs make.
+	if (MyPlayer != nullptr)
+		StartNewLvl(*MyPlayer, WM_DIABNEXTLVL, level);
+}
+
+} // namespace dc
+#endif
 
 } // namespace devilution

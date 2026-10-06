@@ -7,6 +7,7 @@
  *   <ms> j <button>     controller button tap (SDL_DC_button numbers)
  *   <ms> h <hat value>  d-pad tap (SDL_HAT_* bits)
  *   <ms> c <x> <y>      left mouse click at screen position (walks the hero there)
+ *   <ms> l <level>      go to dungeon level <level> (the call the stairs make)
  *   <ms> m 0            print heap usage
  *   <ms> t 0            print every thread with its program counter
  *   <ms> a 1 / a 0      start the disc access log / print it (tools/cdlog.py summarises it)
@@ -23,6 +24,9 @@ namespace devilution {
 namespace dc {
 
 void PumpInputScript();
+
+/** Test hook for the `l` script command; defined in interfac.cpp, next to the loading code. */
+void TestGotoLevel(int level);
 
 /** Starts the hang watchdog when the disc carries an input script. Call once at startup. */
 void StartHangWatchdog();

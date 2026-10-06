@@ -257,6 +257,11 @@ void PumpInputScript()
 			const struct mallinfo mi = mallinfo();
 			std::printf("MEM t=%u arena=%d used=%d free=%d\n", static_cast<unsigned>(now), mi.arena, mi.uordblks, mi.fordblks);
 			entry.done = true;
+		} else if (entry.type == 'l') {
+			// Same call the stairs make: change to dungeon level `code`.
+			std::printf("LEVEL t=%u -> %d\n", static_cast<unsigned>(now), entry.code);
+			TestGotoLevel(entry.code);
+			entry.done = true;
 		} else if (entry.type == 'a') {
 			std::printf("CDLOG %s t=%u\n", entry.code != 0 ? "start" : "dump", static_cast<unsigned>(now));
 			if (entry.code != 0)
