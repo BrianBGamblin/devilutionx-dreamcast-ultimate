@@ -38,13 +38,24 @@ constexpr size_t VmuBlockSize = 512;
 /** VMU package header (128 bytes) plus one 512-byte icon, see dc_save_codec.cpp; and its "DXZ1" header. */
 constexpr size_t VmuFileOverhead = 128 + 512 + 16;
 
-/** The two memory card files of a save slot. */
-enum CardFile : uint8_t {
-	HeroFile,
-	GameFile,
-	NumCardFiles,
+/**
+ * The memory card files of a save slot: the hero, the game state, then the visited levels in
+ * groups of four, and the quest levels. A card writes about ten blocks a second, so a save
+ * rewrites only the groups holding levels that changed since the last one: a few seconds
+ * however far the game has got, where one file for everything took 17 s by level 15.
+ */
+using CardFile = uint8_t;
+constexpr CardFile HeroFile = 0;
+constexpr CardFile GameFile = 1;
+constexpr CardFile FirstLevelFile = 2;
+constexpr CardFile NumLevelFiles = 8;
+constexpr CardFile FirstSetLevelFile = FirstLevelFile + NumLevelFiles;
+constexpr CardFile NumSetLevelFiles = 4;
+constexpr CardFile NumCardFiles = FirstSetLevelFile + NumSetLevelFiles;
+constexpr unsigned LevelsPerFile = 4;
+constexpr const char *CardFileSuffix[NumCardFiles] = {
+	".he", ".ga", ".l0", ".l1", ".l2", ".l3", ".l4", ".l5", ".l6", ".l7", ".s0", ".s1", ".s2", ".s3"
 };
-constexpr const char *CardFileSuffix[NumCardFiles] = { ".he", ".ga" };
 
 struct Entry {
 	std::string name;
@@ -58,13 +69,16 @@ struct Entry {
 struct Archive {
 	std::string dir;
 	std::vector<Entry> entries;
-	bool dirty[NumCardFiles] = { false, false };
+	bool dirty[NumCardFiles] = {};
 	/** Written to in this session: it is the game being played, so it stays in RAM. */
 	bool written = false;
 };
 
 std::vector<Archive> Archives;
 std::string LastProblem;
+/** Names of the files on the card, read once and kept current as we write and delete. */
+std::vector<std::string> CardDirectory;
+bool CardDirectoryKnown = false;
 int TestBlockLimit = -1;
 
 bool IsTemp(std::string_view name)
@@ -74,9 +88,37 @@ bool IsTemp(std::string_view name)
 
 CardFile CardFileOf(std::string_view name)
 {
-	if (name == "game" || name.substr(0, 4) == "perm" || name == "levelseeds" || name == "additionalMissiles")
+	if (name == "game" || name == "levelseeds" || name == "additionalMissiles")
+		return GameFile;
+	// "perml07": level 7; "perms02": quest level 2
+	if (name.size() == 7 && name.substr(0, 4) == "perm" && name[5] >= '0' && name[5] <= '9' && name[6] >= '0' && name[6] <= '9') {
+		const unsigned number = static_cast<unsigned>(name[5] - '0') * 10 + static_cast<unsigned>(name[6] - '0');
+		const unsigned group = number / LevelsPerFile;
+		if (name[4] == 'l')
+			return static_cast<CardFile>(FirstLevelFile + std::min<unsigned>(group, NumLevelFiles - 1));
+		return static_cast<CardFile>(FirstSetLevelFile + std::min<unsigned>(group, NumSetLevelFiles - 1));
+	}
+	if (name.substr(0, 4) == "perm")
 		return GameFile;
 	return HeroFile;
+}
+
+bool CardHasFile(const std::string &fileName)
+{
+	if (!CardDirectoryKnown) {
+		CardDirectory.clear();
+		std::string dir = GetVmuPath();
+		while (!dir.empty() && dir.back() == '/')
+			dir.pop_back();
+		const file_t fd = fs_open(dir.c_str(), O_RDONLY | O_DIR);
+		if (fd != FILEHND_INVALID) {
+			while (const dirent_t *entry = fs_readdir(fd))
+				CardDirectory.emplace_back(entry->name);
+			fs_close(fd);
+		}
+		CardDirectoryKnown = true;
+	}
+	return std::find(CardDirectory.begin(), CardDirectory.end(), fileName) != CardDirectory.end();
 }
 
 std::string CardFileName(const Archive &archive, CardFile file)
@@ -135,7 +177,7 @@ void LoadCardFile(Archive &archive, CardFile file)
 	if (!IsVmuAvailable())
 		return;
 	const std::string fileName = CardFileName(archive, file);
-	if (!VmuFileExists(GetVmuPath(), fileName.c_str()))
+	if (!CardHasFile(fileName))
 		return;
 	size_t size = 0;
 	const std::unique_ptr<std::byte[]> blob = ReadFromVmu(GetVmuPath(), fileName.c_str(), size);
@@ -166,6 +208,12 @@ void LoadCardFile(Archive &archive, CardFile file)
 		entry.best = true;
 		std::memcpy(entry.packed.get(), blob.get() + offset, entry.packedSize);
 		offset += entry.packedSize;
+		// An entry found in another file than the one it belongs to now (a save made before
+		// the levels got files of their own): rewrite both files at the next save.
+		if (const CardFile home = CardFileOf(entry.name); home != file) {
+			archive.dirty[home] = true;
+			archive.dirty[file] = true;
+		}
 		Erase(archive, entry.name);
 		archive.entries.push_back(std::move(entry));
 	}
@@ -185,22 +233,33 @@ Archive &GetArchive(std::string_view dir)
 	return archive;
 }
 
-/** Free blocks on the card, counting the blocks the file being replaced gives back. */
-size_t BlocksAvailableFor(const std::string &fileName)
+/** Blocks the file occupies on the card now (0 if it is not there). */
+size_t BlocksOnCard(const std::string &fileName)
+{
+	if (!CardHasFile(fileName))
+		return 0;
+	const std::string path = std::string(GetVmuPath()) + fileName;
+	const file_t fd = fs_open(path.c_str(), O_RDONLY);
+	if (fd == FILEHND_INVALID)
+		return 0;
+	const size_t total = fs_total(fd);
+	fs_close(fd);
+	return total != static_cast<size_t>(-1) ? (total + 128 + 512 + VmuBlockSize - 1) / VmuBlockSize : 0;
+}
+
+size_t FreeBlocksOnCard()
 {
 	maple_device_t *vmu = maple_enum_type(0, MAPLE_FUNC_MEMCARD);
 	if (vmu == nullptr)
 		return 0;
 	const int freeBlocks = vmufs_free_blocks(vmu);
-	size_t blocks = freeBlocks > 0 ? static_cast<size_t>(freeBlocks) : 0;
-	const std::string path = std::string(GetVmuPath()) + fileName;
-	const file_t fd = fs_open(path.c_str(), O_RDONLY);
-	if (fd != FILEHND_INVALID) {
-		const size_t total = fs_total(fd);
-		fs_close(fd);
-		if (total != static_cast<size_t>(-1))
-			blocks += (total + 128 + 512 + VmuBlockSize - 1) / VmuBlockSize;
-	}
+	return freeBlocks > 0 ? static_cast<size_t>(freeBlocks) : 0;
+}
+
+/** Free blocks on the card, counting the blocks the file being replaced gives back. */
+size_t BlocksAvailableFor(const std::string &fileName)
+{
+	size_t blocks = FreeBlocksOnCard() + BlocksOnCard(fileName);
 	if (TestBlockLimit >= 0 && blocks > static_cast<size_t>(TestBlockLimit))
 		blocks = static_cast<size_t>(TestBlockLimit);
 	return blocks;
@@ -233,10 +292,13 @@ std::unique_ptr<std::byte[]> Unpack(const Entry &entry)
 	return result;
 }
 
-bool CommitCardFile(Archive &archive, CardFile file)
+/**
+ * Gets the entries of a card file ready to be written and returns the size of the container
+ * (0 when the file has no entries and should not exist).
+ */
+size_t PrepareCardFile(Archive &archive, CardFile file, uint32_t &count)
 {
-	const std::string fileName = CardFileName(archive, file);
-	uint32_t count = 0;
+	count = 0;
 	size_t size = ContainerHeaderSize;
 	for (Entry &entry : archive.entries) {
 		if (IsTemp(entry.name) || CardFileOf(entry.name) != file)
@@ -250,15 +312,31 @@ bool CommitCardFile(Archive &archive, CardFile file)
 		count++;
 		size += ContainerEntrySize + entry.packedSize;
 	}
+	return count != 0 ? size : 0;
+}
+
+size_t BlocksFor(size_t containerSize)
+{
+	return containerSize != 0 ? (containerSize + VmuFileOverhead + VmuBlockSize - 1) / VmuBlockSize : 0;
+}
+
+bool CommitCardFile(Archive &archive, CardFile file)
+{
+	const std::string fileName = CardFileName(archive, file);
+	uint32_t count = 0;
+	const size_t size = PrepareCardFile(archive, file, count);
 	if (count == 0) {
-		const std::string path = std::string(GetVmuPath()) + fileName;
-		fs_unlink(path.c_str());
+		if (CardHasFile(fileName)) {
+			const std::string path = std::string(GetVmuPath()) + fileName;
+			fs_unlink(path.c_str());
+			CardDirectoryKnown = false;
+		}
 		return true;
 	}
 
 	// Check the space first: writing replaces the old file, and a failed write must not cost
 	// the player the save that was there.
-	const size_t blocksNeeded = (size + VmuFileOverhead + VmuBlockSize - 1) / VmuBlockSize;
+	const size_t blocksNeeded = BlocksFor(size);
 	const size_t blocksAvailable = BlocksAvailableFor(fileName);
 	if (blocksNeeded > blocksAvailable) {
 		LogError("[DC Save] memory card full: {} needs {} blocks, {} available", fileName, blocksNeeded, blocksAvailable);
@@ -283,6 +361,7 @@ bool CommitCardFile(Archive &archive, CardFile file)
 		std::memcpy(data, entry.packed.get(), entry.packedSize);
 		data += entry.packedSize;
 	}
+	CardDirectoryKnown = false;
 	if (!WriteToVmu(GetVmuPath(), fileName.c_str(), blob.get(), size)) {
 		LogError("[DC Save] writing {} to the memory card failed", fileName);
 		LastProblem = "Memory card error: not saved";
@@ -365,6 +444,26 @@ bool SaveStoreCommit(std::string_view archive)
 		if (target.dir != archive)
 			continue;
 		bool ok = true;
+		// All of it has to fit before any of it is written: half a save (new levels, old game
+		// state) would be worse than none.
+		if (IsVmuAvailable()) {
+			size_t needed = 0;
+			size_t available = FreeBlocksOnCard();
+			for (uint8_t file = 0; file < NumCardFiles; file++) {
+				if (!target.dirty[file])
+					continue;
+				uint32_t count = 0;
+				needed += BlocksFor(PrepareCardFile(target, file, count));
+				available += BlocksOnCard(CardFileName(target, file));
+			}
+			if (TestBlockLimit >= 0 && available > static_cast<size_t>(TestBlockLimit))
+				available = static_cast<size_t>(TestBlockLimit);
+			if (needed > available) {
+				LogError("[DC Save] memory card full: the save needs {} blocks, {} available", needed, available);
+				LastProblem = StrCat("Memory card full: not saved (", needed, " blocks needed, ", available, " free)");
+				return false;
+			}
+		}
 		for (uint8_t file = 0; file < NumCardFiles; file++) {
 			if (!target.dirty[file])
 				continue;
@@ -397,6 +496,7 @@ void SaveStoreTestLimitBlocks(int blocks)
 
 void SaveStoreDelete(std::string_view archive)
 {
+	CardDirectoryKnown = false;
 	for (size_t i = 0; i < Archives.size(); i++) {
 		if (Archives[i].dir != archive)
 			continue;

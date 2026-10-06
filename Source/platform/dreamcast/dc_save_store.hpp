@@ -1,6 +1,6 @@
 /**
  * @file dc_save_store.hpp
- * @brief Dreamcast save storage: compressed entries in RAM, written to the memory card as two files per slot
+ * @brief Dreamcast save storage: compressed entries in RAM, written to the memory card as a few small files per slot
  *
  * The engine treats a save as a folder of small files (hero, game, one file per visited level,
  * temporary copies of the levels visited since the last save). Here every such file is an entry
@@ -8,7 +8,9 @@
  * RAM disk used), and the memory card gets two files per save slot, written only when their
  * contents changed:
  *   <slot>.he  the hero (small; rewritten whenever the engine stores the hero)
- *   <slot>.ga  the saved game and its levels (rewritten on Save Game)
+ *   <slot>.ga  the saved game state (rewritten on Save Game)
+ *   <slot>.l0 .. .l7, .s0 .. .s3  the visited levels, four to a file, and the quest levels;
+ *              a save rewrites only the files whose levels changed
  * Temporary level copies ("temp...") never reach the card.
  *
  * An archive is named by the engine's save path prefix, e.g. "/ram/dvx_s0_".
