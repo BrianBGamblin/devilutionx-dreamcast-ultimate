@@ -2,6 +2,8 @@
 
 #include "dc_input_script.hpp"
 
+#include "dc_init.hpp"
+
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -17,6 +19,8 @@ extern "C" {
 // kos_fs_iso9660.c
 void dc_cdlog_start(void);
 void dc_cdlog_dump(void);
+// dc_memtrack.c
+void dc_memtrack_dump(void);
 }
 
 namespace devilution {
@@ -39,6 +43,7 @@ std::vector<ScriptEntry> Script;
 bool Loaded = false;
 Uint32 StartTicks = 0;
 volatile uint64_t LastPollMs = 0;
+uint32_t TestSeed = 0;
 
 // Prints every thread (with its program counter) and the heap whenever the main loop has not
 // polled events for a while. The input script cannot report a hang: it runs from that loop.
@@ -217,8 +222,8 @@ void Load()
 		unsigned hold = TapMs;
 		char type;
 		int code;
-		// "0 p <ms>" and "0 a 1" already ran at startup (StartHangWatchdog).
-		if (std::sscanf(line, "%u %c %i %u", &ms, &type, &code, &hold) >= 3 && !(ms == 0 && (type == 'p' || type == 'a')))
+		// "0 p <ms>", "0 a 1" and "0 s <seed>" already ran at startup (StartHangWatchdog).
+		if (std::sscanf(line, "%u %c %i %u", &ms, &type, &code, &hold) >= 3 && !(ms == 0 && (type == 'p' || type == 'a' || type == 's')))
 			Script.push_back({ ms, type, code, hold, false, false });
 	}
 	std::fclose(f);
@@ -227,6 +232,11 @@ void Load()
 }
 
 } // namespace
+
+uint32_t TestGameSeed()
+{
+	return TestSeed;
+}
 
 void StartHangWatchdog()
 {
@@ -248,6 +258,9 @@ void StartHangWatchdog()
 		} else if (type == 'a' && code != 0) {
 			std::printf("CDLOG start at boot\n");
 			dc_cdlog_start();
+		} else if (type == 's') {
+			std::printf("SEED fixed game seed %d\n", code);
+			TestSeed = static_cast<uint32_t>(code);
 		}
 	}
 	std::fclose(f);
@@ -273,7 +286,10 @@ void PumpInputScript()
 			continue;
 		if (entry.type == 'm') {
 			const struct mallinfo mi = mallinfo();
-			std::printf("MEM t=%u arena=%d used=%d free=%d\n", static_cast<unsigned>(now), mi.arena, mi.uordblks, mi.fordblks);
+			std::printf("MEM t=%u arena=%d used=%d free=%d game_stack_peak=%u\n", static_cast<unsigned>(now), mi.arena, mi.uordblks, mi.fordblks,
+			    static_cast<unsigned>(GameStackPeak()));
+			if (entry.code != 0)
+				dc_memtrack_dump();
 			entry.done = true;
 		} else if (entry.type == 'l') {
 			// Same call the stairs make: change to dungeon level `code`.

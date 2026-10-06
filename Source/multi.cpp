@@ -47,6 +47,10 @@
 #include "utils/log.hpp"
 #include "utils/str_cat.hpp"
 
+#ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_input_script.hpp"
+#endif
+
 namespace devilution {
 
 bool gbSomebodyWonGameKludge;
@@ -557,6 +561,13 @@ void InitGameInfo()
 {
 	const xoshiro128plusplus gameGenerator = ReserveSeedSequence();
 	gameGenerator.save(sgGameInitInfo.gameSeed);
+#ifdef __DREAMCAST__
+	// Test scripts can fix the seed so every run generates the same levels.
+	if (const uint32_t seed = dc::TestGameSeed(); seed != 0) {
+		for (uint32_t i = 0; i < 4; i++)
+			sgGameInitInfo.gameSeed[i] = seed + i;
+	}
+#endif
 
 	sgGameInitInfo.size = sizeof(sgGameInitInfo);
 	sgGameInitInfo.programid = GAME_ID;

@@ -22,6 +22,12 @@ else()
   set(UNPACKED_MPQS ON)
 endif()
 
+# Diagnostic build: record who owns every live heap block (dc_memtrack.c, script command `m 1`).
+option(DC_MEMTRACK "Track heap allocations by call site" OFF)
+if(DC_MEMTRACK)
+  add_link_options(-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=memalign,--wrap=free)
+endif()
+
 # CD reads via MPQ are too slow for real-time audio
 set(DISABLE_STREAMING_SOUNDS ON)
 set(DEFAULT_AUDIO_BUFFER_SIZE 2048)

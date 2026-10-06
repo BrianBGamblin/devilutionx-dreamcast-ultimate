@@ -4,6 +4,8 @@
  */
 #pragma once
 
+#include <cstddef>
+
 #ifdef __DREAMCAST__
 
 namespace devilution {
@@ -44,6 +46,9 @@ const char *GetVmuPath();
  *
  * @return The value returned by fn
  */
+/** Deepest the game thread's stack has been so far, in bytes (0 if unknown). */
+size_t GameStackPeak();
+
 int RunWithGameStack(int (*fn)(int, char **), int argc, char **argv);
 
 } // namespace dc

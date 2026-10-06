@@ -89,7 +89,10 @@ void ShutdownDreamcast()
 
 namespace {
 
-constexpr size_t GameStackSize = 512 * 1024;
+// Measured peak through boot, menus, town, a dungeon level and a save: see the MEM line of the input script.
+constexpr size_t GameStackSize = 192 * 1024;
+constexpr uint32_t StackFill = 0xA5A5A5A5;
+uint32_t *GameStack = nullptr;
 
 struct GameMainArgs {
 	int (*fn)(int, char **);
@@ -107,11 +110,28 @@ void *GameMainThread(void *param)
 
 } // namespace
 
+size_t GameStackPeak()
+{
+	if (GameStack == nullptr)
+		return 0;
+	size_t untouched = 0;
+	while (untouched < GameStackSize / 4 && GameStack[untouched] == StackFill)
+		untouched++;
+	return GameStackSize - untouched * 4;
+}
+
 int RunWithGameStack(int (*fn)(int, char **), int argc, char **argv)
 {
 	GameMainArgs args { fn, argc, argv, 1 };
 	kthread_attr_t attr {};
 	attr.stack_size = GameStackSize;
+	// Our own block, filled with a pattern, so GameStackPeak can see how deep the stack ever got.
+	GameStack = static_cast<uint32_t *>(malloc(GameStackSize));
+	if (GameStack != nullptr) {
+		for (size_t i = 0; i < GameStackSize / 4; i++)
+			GameStack[i] = StackFill;
+		attr.stack_ptr = GameStack;
+	}
 	attr.prio = PRIO_DEFAULT;
 	attr.label = "game";
 	kthread_t *thread = thd_create_ex(&attr, GameMainThread, &args);

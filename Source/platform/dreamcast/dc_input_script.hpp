@@ -8,18 +8,22 @@
  *   <ms> h <hat value>  d-pad tap (SDL_HAT_* bits)
  *   <ms> c <x> <y>      left mouse click at screen position (walks the hero there)
  *   <ms> l <level>      go to dungeon level <level> (the call the stairs make)
- *   <ms> m 0            print heap usage
+ *   <ms> m 0            print heap usage; `m 1` also prints the allocation table of a
+ *                       DC_MEMTRACK build (tools/memtrack.py names the call sites)
  *   <ms> t 0            print every thread with its program counter
  *   <ms> a 1 / a 0      start the disc access log / print it (tools/cdlog.py summarises it)
  *   <ms> p <duration>   sample every thread each 10 ms for <duration> ms, then print the samples
  *                       (tools/profile.py turns them into a per-function breakdown)
  * "0 p <duration>" and "0 a 1" start at power-on, before the game initialises (boot profiling).
+ * "0 s <seed>" fixes the game seed, so every run generates the same dungeon levels (benchmarks).
  * k, j and h take an optional fourth number: how long to hold, in ms (default 120).
  * Times are milliseconds from the first event poll. Without the file this does nothing.
  */
 #pragma once
 
 #ifdef __DREAMCAST__
+
+#include <cstdint>
 
 namespace devilution {
 namespace dc {
@@ -28,6 +32,9 @@ void PumpInputScript();
 
 /** Test hook for the `l` script command; defined in interfac.cpp, next to the loading code. */
 void TestGotoLevel(int level);
+
+/** Game seed from the script's `0 s <seed>` line, or 0 for a random game. */
+uint32_t TestGameSeed();
 
 /** Starts the hang watchdog when the disc carries an input script. Call once at startup. */
 void StartHangWatchdog();

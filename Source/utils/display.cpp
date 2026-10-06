@@ -493,6 +493,9 @@ void SetVideoModeToPrimary(bool fullscreen, int width, int height)
 #ifdef __DREAMCAST__
 	SDL_DC_SetVideoDriver(SDL_DC_DMA_VIDEO);
 	SDL_DC_VerticalWait(SDL_FALSE);
+	// dc::PresentDirect writes frames to video memory itself, so SDL's 600 KB 16-bit back buffer
+	// would never be read; let SDL use video memory for it.
+	SDL_DC_DoubleBufferInVideoRam(SDL_TRUE);
 	SDL_DC_ShowAskHz(SDL_FALSE);
 	SDL_DC_EmulateKeyboard(SDL_FALSE);
 	SDL_DC_EmulateMouse(SDL_FALSE);
