@@ -126,7 +126,7 @@ extern LitTileCacheStats LitTileStats;
 /** Forget every cached lit tile. Call when the tile graphics or the light tables change. */
 void ClearLitTileCache();
 
-const uint8_t *GetLitTile(TileType tile, const uint8_t *src, const uint8_t *tbl);
+const uint8_t *GetLitTile(TileType tile, const uint8_t *src, const uint8_t *tbl, int_fast16_t height);
 #endif
 
 /**

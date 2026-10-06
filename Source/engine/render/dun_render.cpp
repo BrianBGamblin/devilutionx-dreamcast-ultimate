@@ -1052,14 +1052,18 @@ std::string_view MaskTypeToString(MaskType maskType)
 // table) pair is run through its table once and kept; after that it draws with plain row copies
 // like a fully lit tile. Two-way set associative, 1024 entries of one 32x32 tile each (1 MB;
 // 512 entries missed 15-20% of the time on cathedral levels, 1024 miss 2%;
-// allocated the first time a partly lit tile is drawn). Transparent squares are not cached:
-// their data mixes pixels with run lengths.
+// allocated the first time a partly lit tile is drawn). Transparent squares (wall pieces with
+// holes) store each row as runs: a count byte, negative for a gap, positive followed by that
+// many pixels. Their cached copy keeps the count bytes and converts only the pixels.
 namespace {
+
+/** A 32x32 square is 1024 bytes; a transparent square with a count byte or two per row a little more. */
+constexpr size_t LitTileCapacity = DunFrameWidth * DunFrameHeight + 2 * DunFrameHeight;
 
 struct LitTileSlot {
 	const uint8_t *src;
 	const uint8_t *tbl;
-	uint8_t pixels[DunFrameWidth * DunFrameHeight];
+	uint8_t pixels[LitTileCapacity];
 };
 
 constexpr size_t LitTileSlots = 1024;
@@ -1079,7 +1083,7 @@ void ClearLitTileCache()
 		LitTiles[i].src = nullptr;
 }
 
-DVL_ATTRIBUTE_HOT const uint8_t *GetLitTile(TileType tile, const uint8_t *src, const uint8_t *tbl)
+DVL_ATTRIBUTE_HOT const uint8_t *GetLitTile(TileType tile, const uint8_t *src, const uint8_t *tbl, int_fast16_t height)
 {
 	if (LitTiles == nullptr) {
 		if (LitTileCacheFailed)
@@ -1111,6 +1115,32 @@ DVL_ATTRIBUTE_HOT const uint8_t *GetLitTile(TileType tile, const uint8_t *src, c
 		victim ^= 1;
 	}
 	LitTileStats.misses++;
+	if (tile == TileType::TransparentSquare) {
+		size_t in = 0;
+		size_t out = 0;
+		for (int_fast16_t row = 0; row < height; row++) {
+			int width = DunFrameWidth;
+			while (width > 0) {
+				auto run = static_cast<int8_t>(src[in]);
+				if (out + 1 + (run > 0 ? static_cast<size_t>(run) : 0) > LitTileCapacity) {
+					// does not fit a slot: draw it the slow way
+					slot->src = nullptr;
+					return nullptr;
+				}
+				slot->pixels[out++] = src[in++];
+				if (run > 0) {
+					for (int i = 0; i < run; i++)
+						slot->pixels[out++] = tbl[src[in++]];
+				} else {
+					run = static_cast<int8_t>(-run);
+				}
+				width -= run;
+			}
+		}
+		slot->src = src;
+		slot->tbl = tbl;
+		return slot->pixels;
+	}
 	size_t size = DunFrameWidth * DunFrameHeight;
 	if (tile == TileType::LeftTriangle || tile == TileType::RightTriangle)
 		size = ReencodedTriangleFrameSize;
@@ -1145,9 +1175,8 @@ DVL_ATTRIBUTE_HOT void RenderTileFrame(const Surface &out, const Lightmap &light
 
 	bool forceLit = false;
 #ifdef DEVILUTIONX_LIT_TILE_CACHE
-	if (tile != TileType::TransparentSquare && !lightmap.isFullyDarkLightTable(tbl) && !lightmap.isFullyLitLightTable(tbl)
-	    && !*GetOptions().Graphics.perPixelLighting) {
-		if (const uint8_t *lit = GetLitTile(tile, src, tbl); lit != nullptr) {
+	if (!lightmap.isFullyDarkLightTable(tbl) && !lightmap.isFullyLitLightTable(tbl) && !*GetOptions().Graphics.perPixelLighting) {
+		if (const uint8_t *lit = GetLitTile(tile, src, tbl, height); lit != nullptr) {
 			src = lit;
 			forceLit = true;
 		}
