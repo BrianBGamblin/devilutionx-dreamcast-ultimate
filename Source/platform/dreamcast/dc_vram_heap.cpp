@@ -19,7 +19,7 @@ namespace {
 
 // Video RAM through the cached address range, so repeated reads cost a cache line fill each
 // instead of a bus access per byte.
-constexpr uintptr_t HeapBase = 0x85200000;
+constexpr uintptr_t HeapBase = 0x85260000;
 constexpr uintptr_t HeapEnd = 0x85780000;
 constexpr size_t Alignment = 32; // one cache line: no block shares a line with its neighbour
 constexpr size_t MaxBlocks = 768;

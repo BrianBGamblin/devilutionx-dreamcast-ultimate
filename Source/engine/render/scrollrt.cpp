@@ -33,6 +33,9 @@
 #include "engine/point.hpp"
 #include "engine/render/clx_render.hpp"
 #include "engine/render/dun_render.hpp"
+#ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_video.h"
+#endif
 #include "engine/render/light_render.hpp"
 #include "engine/render/text_render.hpp"
 #include "engine/trn.hpp"
@@ -1490,6 +1493,14 @@ void DoBlitScreen(Rectangle area)
 	DrawVerticalLine(out, area.position, area.size.height, debugColor);
 	DrawVerticalLine(out, area.position + Displacement { area.size.width - 1, 0 }, area.size.height, debugColor);
 #endif
+#ifdef __DREAMCAST__
+	// The frame is drawn straight into the output surface; the present step only has to
+	// convert the rows that changed.
+	if (RenderDirectlyToOutputSurface) {
+		dc::MarkRowsForPresent(area.position.y, area.position.y + area.size.height);
+		return;
+	}
+#endif
 	SDL_Rect srcRect = MakeSdlRect(area);
 	SDL_Rect dstRect = MakeSdlRect(area);
 	BltFast(&srcRect, &dstRect);
@@ -1507,9 +1518,16 @@ void DoBlitScreen(Rectangle area)
  */
 void DrawMain(int dwHgt, bool drawDesc, bool drawHp, bool drawMana, bool drawSbar, bool drawBtn)
 {
+#ifdef __DREAMCAST__
+	if (!gbActive)
+		return;
+	if (RenderDirectlyToOutputSurface)
+		dc::BeginPartialPresent();
+#else
 	if (!gbActive || RenderDirectlyToOutputSurface) {
 		return;
 	}
+#endif
 
 	assert(dwHgt >= 0 && dwHgt <= gnScreenHeight);
 

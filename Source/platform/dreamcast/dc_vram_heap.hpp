@@ -7,8 +7,9 @@
  * slower to read than main RAM, which makes it the right home for data that is read rarely or
  * slowly: sound samples (a few KB per second while playing), animations seen once.
  *
- * Layout of the 8 MB: [0, 2 MB) frame buffers, [2 MB, 7.5 MB) this heap, [7.5 MB, 8 MB) the
- * allocation tracker's tables in DC_MEMTRACK builds.
+ * Layout of the 8 MB: [0, 1.76 MB) three frame buffers (dc_video.cpp), then 0.6 MB that SDL
+ * believes is its screen surface, [2.375 MB, 7.5 MB) this heap, [7.5 MB, 8 MB) the allocation
+ * tracker's tables in DC_MEMTRACK builds.
  *
  * Not for anything the PVR renders from: nothing here is a texture.
  */

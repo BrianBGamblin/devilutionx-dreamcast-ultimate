@@ -303,7 +303,12 @@ void RenderPresent()
 #ifdef __DREAMCAST__
 	// Convert the 8-bit frame straight into video memory. SDL_Flip would do the same job through
 	// a generic 8->16 blit into a RAM buffer plus a DMA copy of that buffer (a fifth of a frame).
-	if (!dc::PresentDirect(surface))
+	// It also paces the game to the display's vertical blank, so no frame limiter after it.
+	if (dc::PresentDirect(surface)) {
+		if (RenderDirectlyToOutputSurface)
+			PalSurface = GetOutputSurface();
+		return;
+	}
 #endif
 	if (SDL_Flip(surface) <= -1) {
 		ErrSdl();

@@ -94,6 +94,13 @@ bool IsInitialized();
  */
 bool PresentDirect(const SDL_Surface *src);
 
+/**
+ * The next PresentDirect converts only the rows marked with MarkRowsForPresent after this call
+ * (rows top up to, not including, bottom). Without it a present converts the whole screen.
+ */
+void BeginPartialPresent();
+void MarkRowsForPresent(int top, int bottom);
+
 /** Frames shown since power-on (the `f` script command measures frame rate with it). */
 extern uint32_t FramesPresented;
 

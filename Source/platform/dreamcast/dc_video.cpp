@@ -14,6 +14,8 @@
 
 #include "dc_video.h"
 
+#include <cstring>
+
 #include <kos.h>
 
 namespace devilution {
@@ -30,8 +32,53 @@ alignas(32) uint32_t palette565SecondWord[256];
 
 bool initialized = false;
 
+// Three frame buffers in video memory: one on screen, one finished and waiting for the vertical
+// blank, one free to receive the next frame. The blank interrupt switches the display to the
+// waiting buffer, so nothing tears. The game only waits when it finishes a second frame before
+// the first was shown, i.e. when it runs faster than the display: that is the frame rate cap.
+// (With two buffers the game stalled whenever the waiting frame had not been shown yet:
+// level 1 fell from 56 to 50 fps.)
+constexpr int ScreenRows = 480;
+constexpr uint32_t FrameBufferBytes = 640 * ScreenRows * 2;
+constexpr int NumFrameBuffers = 3;
+
+// Rows each buffer still has to receive. The game marks what it redrew (the play area every
+// frame, parts of the bottom panel only when they change); everything else that presents a
+// frame - menus, loading screens, fades - marks nothing and gets the whole screen. A row has to
+// reach both buffers, so each keeps its own list.
+bool PartialPresent = false;
+bool PaletteChanged = true;
+uint8_t RowDirty[NumFrameBuffers][ScreenRows];
+
+/** Buffer on screen. */
+volatile int FrontBuffer = 0;
+/** Buffer holding a finished frame that waits for the vertical blank, or -1. */
+volatile int PendingBuffer = -1;
+bool FlipHandlerInstalled = false;
+
+void ShowFrameBuffer(int buffer)
+{
+	const uint32_t base = static_cast<uint32_t>(buffer) * FrameBufferBytes;
+	PVR_SET(PVR_FB_ADDR, base);
+	// interlaced modes read the odd field one line further down
+	if ((vid_mode->flags & VID_INTERLACE) != 0)
+		PVR_SET(PVR_FB_IL_ADDR, base + 640 * 2);
+}
+
+void VblankFlip(uint32_t, void *)
+{
+	if (PendingBuffer < 0)
+		return;
+	FrontBuffer = PendingBuffer;
+	ShowFrameBuffer(FrontBuffer);
+	PendingBuffer = -1;
+	genwait_wake_all(const_cast<int *>(&PendingBuffer));
+}
+
 inline void UpdatePaletteEntry(int index, uint16_t rgb565)
 {
+	if (palette565[index] != rgb565)
+		PaletteChanged = true;
 	palette565[index] = rgb565;
 #if SDL_BYTEORDER == SDL_LIL_ENDIAN
 	palette565FirstWord[index] = rgb565;
@@ -178,6 +225,23 @@ bool IsInitialized()
 
 uint32_t FramesPresented = 0;
 
+void BeginPartialPresent()
+{
+	PartialPresent = true;
+}
+
+void MarkRowsForPresent(int top, int bottom)
+{
+	if (top < 0)
+		top = 0;
+	if (bottom > ScreenRows)
+		bottom = ScreenRows;
+	if (top >= bottom)
+		return;
+	for (auto &rows : RowDirty)
+		std::memset(rows + top, 1, static_cast<size_t>(bottom - top));
+}
+
 bool PresentDirect(const SDL_Surface *src)
 {
 	FramesPresented++;
@@ -186,30 +250,80 @@ bool PresentDirect(const SDL_Surface *src)
 	    || src->w != 640 || src->h != 480 || src->pitch != 640)
 		return false;
 
-	const auto *s = static_cast<const uint8_t *>(src->pixels);
+	if (!FlipHandlerInstalled) {
+		FlipHandlerInstalled = true;
+		vblank_handler_add(VblankFlip, nullptr);
+	}
+
+	// A palette change recolours every pixel. One frame in 64 is converted whole regardless,
+	// so a panel update the game did not announce cannot stay wrong for more than a second.
+	if (!PartialPresent || PaletteChanged || (FramesPresented & 63) == 0)
+		std::memset(RowDirty, 1, sizeof(RowDirty));
+	PartialPresent = false;
+	PaletteChanged = false;
+
+	// Emulators only redraw a CPU-written frame buffer when they see a write into the buffer
+	// that is on screen, and with page flipping nothing ever writes there. Rewriting one word
+	// of it with its own value makes Flycast pick up the frame shown at the last blank. It
+	// costs a real console nothing.
+	{
+		auto *firstWord = reinterpret_cast<volatile uint32_t *>(0xa5000000 + static_cast<uint32_t>(FrontBuffer) * FrameBufferBytes);
+		*firstWord = *firstWord;
+	}
+
+	// The buffer that is neither on screen nor waiting to be.
+	int target = 0;
+	{
+		const int irq = irq_disable();
+		while (target == FrontBuffer || target == PendingBuffer)
+			target++;
+		irq_restore(irq);
+	}
+	uint8_t *const dirty = RowDirty[target];
+	const auto *pixels = static_cast<const uint8_t *>(src->pixels);
 	const uint32_t *const first = palette565FirstWord;
 	const uint32_t *const second = palette565SecondWord;
+	// video memory through the uncached range, where the store queues write
+	auto *const frameBuffer = reinterpret_cast<uint32_t *>(0xa5000000 + static_cast<uint32_t>(target) * FrameBufferBytes);
 
-	// Not synchronised to the display, like the SDL path it replaces (which also showed frames
-	// as they finished). Waiting for vertical blank here was measured: it removes tearing but
-	// rounds every frame up to a multiple of 1/60 s, taking the dungeon from 38 fps to 27.
-	// The proper fix is to render into spare framebuffers and switch on the blank interrupt.
-	uint32_t *sq = sq_lock(vram_l);
-	for (int block = 0; block < 640 * 480 / 16; block++) {
-		__builtin_prefetch(s + 32);
-		sq[0] = first[s[0]] | second[s[1]];
-		sq[1] = first[s[2]] | second[s[3]];
-		sq[2] = first[s[4]] | second[s[5]];
-		sq[3] = first[s[6]] | second[s[7]];
-		sq[4] = first[s[8]] | second[s[9]];
-		sq[5] = first[s[10]] | second[s[11]];
-		sq[6] = first[s[12]] | second[s[13]];
-		sq[7] = first[s[14]] | second[s[15]];
-		sq_flush(sq);
-		sq += 8;
-		s += 16;
+	for (int y = 0; y < ScreenRows;) {
+		if (dirty[y] == 0) {
+			y++;
+			continue;
+		}
+		int end = y + 1;
+		while (end < ScreenRows && dirty[end] != 0)
+			end++;
+		// one row is 640 pixels: 40 blocks of 16 in, 320 words of two 16-bit pixels out
+		const uint8_t *s = pixels + y * 640;
+		uint32_t *sq = sq_lock(frameBuffer + y * 320);
+		for (int block = (end - y) * 40; block > 0; block--) {
+			__builtin_prefetch(s + 32);
+			sq[0] = first[s[0]] | second[s[1]];
+			sq[1] = first[s[2]] | second[s[3]];
+			sq[2] = first[s[4]] | second[s[5]];
+			sq[3] = first[s[6]] | second[s[7]];
+			sq[4] = first[s[8]] | second[s[9]];
+			sq[5] = first[s[10]] | second[s[11]];
+			sq[6] = first[s[12]] | second[s[13]];
+			sq[7] = first[s[14]] | second[s[15]];
+			sq_flush(sq);
+			sq += 8;
+			s += 16;
+		}
+		sq_unlock();
+		y = end;
 	}
-	sq_unlock();
+	std::memset(dirty, 0, ScreenRows);
+	{
+		// If the previous frame is still waiting for its blank, the game is ahead of the
+		// display: wait for it to be shown, then queue this one.
+		const int irq = irq_disable();
+		if (PendingBuffer >= 0)
+			genwait_wait(const_cast<int *>(&PendingBuffer), "flip", 100, nullptr);
+		PendingBuffer = target;
+		irq_restore(irq);
+	}
 	return true;
 }
 
