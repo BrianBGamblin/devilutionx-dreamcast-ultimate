@@ -37,6 +37,10 @@
 #include "utils/str_cat.hpp"
 #include "utils/stubs.h"
 
+#ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_vram_heap.hpp"
+#endif
+
 namespace devilution {
 
 bool gbSndInited;
@@ -102,7 +106,17 @@ tl::expected<void, std::string> LoadAudioFile(const char *path, bool stream, Sou
 		if (!handle.ok()) {
 			return tl::make_unexpected(StrCat("Failed to load audio file\n", foundPath, "\n", SDL_GetError(), "\n" __FILE__ ":", __LINE__));
 		}
+#ifdef __DREAMCAST__
+		// Samples live in spare video memory when it has room: they are read a few KB per
+		// second while playing, and a level's sounds are 1 MB or more of the 16 MB main RAM.
+		ArraySharedPtr<std::uint8_t> waveFile;
+		if (void *vram = dc::VramAlloc(size); vram != nullptr)
+			waveFile = ArraySharedPtr<std::uint8_t>(static_cast<std::uint8_t *>(vram), dc::VramFree);
+		else
+			waveFile = MakeArraySharedPtr<std::uint8_t>(size);
+#else
 		auto waveFile = MakeArraySharedPtr<std::uint8_t>(size);
+#endif
 		if (!handle.read(waveFile.get(), size)) {
 			return tl::make_unexpected(StrCat("Failed to read file\n", foundPath, ": ", SDL_GetError(), __FILE__ ":", __LINE__));
 		}

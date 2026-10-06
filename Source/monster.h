@@ -179,12 +179,36 @@ enum class MonsterSound : uint8_t {
 
 struct MonsterSpritesData {
 	static constexpr size_t MaxAnims = 6;
-	std::unique_ptr<std::byte[]> data;
-	std::array<uint32_t, MaxAnims + 1> offsets;
+	/**
+	 * One block per animation, indexed like CMonster::anims; null where the monster has no such
+	 * animation. Separate blocks (rather than one block per monster, up to 3.4 MB for Diablo) fit
+	 * into the holes of a fragmented heap, which matters on 16 MB machines.
+	 */
+	std::array<std::shared_ptr<std::byte[]>, MaxAnims> data;
+	std::array<uint32_t, MaxAnims> sizes {};
+
+	[[nodiscard]] bool loaded() const
+	{
+		for (const std::shared_ptr<std::byte[]> &anim : data) {
+			if (anim != nullptr)
+				return true;
+		}
+		return false;
+	}
+
+	[[nodiscard]] size_t totalSize() const
+	{
+		size_t result = 0;
+		for (size_t i = 0; i < MaxAnims; ++i) {
+			if (data[i] != nullptr)
+				result += sizes[i];
+		}
+		return result;
+	}
 };
 
 struct CMonster {
-	std::unique_ptr<std::byte[]> animData;
+	MonsterSpritesData animData;
 	AnimStruct anims[6];
 	std::unique_ptr<TSnd> sounds[4][2];
 

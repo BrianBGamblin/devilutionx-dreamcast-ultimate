@@ -7,7 +7,7 @@
  * addresses on the stack (the callers). Blocks are summed per call site; the input-script command
  * `m 1` prints the table and tools/memtrack.py names the addresses from the linker map.
  *
- * The tables (about 450 KB) live in video memory the game does not use, 4 MB into the 8 MB, so
+ * The tables (about 450 KB) live in the top 512 KB of video memory (see dc_vram_heap.hpp), so
  * the tracker does not change how much main RAM the game has. Built only with DC_MEMTRACK=1.
  */
 #ifdef DC_MEMTRACK
@@ -41,7 +41,7 @@ typedef struct {
 	uint32_t count;
 } MtSite;
 
-#define MT_VRAM 0xa5400000u
+#define MT_VRAM 0xa5780000u
 static uint32_t *const SlotPtr = (uint32_t *)MT_VRAM;
 static uint32_t *const SlotSize = (uint32_t *)(MT_VRAM + MT_SLOTS * 4);
 static uint16_t *const SlotSite = (uint16_t *)(MT_VRAM + MT_SLOTS * 8);

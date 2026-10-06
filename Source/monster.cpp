@@ -157,19 +157,6 @@ size_t GetNumAnims(const MonsterData &monsterData)
 	return monsterData.hasSpecial ? 6 : 5;
 }
 
-size_t GetNumAnimsWithGraphics(const MonsterData &monsterData)
-{
-	// Monster graphics can be missing for certain actions,
-	// e.g. Golem has no standing graphics.
-	const size_t numAnims = GetNumAnims(monsterData);
-	size_t result = 0;
-	for (size_t i = 0; i < numAnims; ++i) {
-		if (monsterData.hasAnim(i))
-			++result;
-	}
-	return result;
-}
-
 void InitMonsterTRN(CMonster &monst)
 {
 	char path[64];
@@ -3213,35 +3200,23 @@ MonsterSpritesData LoadMonsterSpritesData(const MonsterData &monsterData)
 	const size_t numAnims = GetNumAnims(monsterData);
 
 	MonsterSpritesData result;
-	result.data = MultiFileLoader<MonsterSpritesData::MaxAnims> {}(
-	    numAnims,
-	    FileNameWithCharAffixGenerator({ "monsters\\", monsterData.spritePath() }, DEVILUTIONX_CL2_EXT, Animletter),
-	    result.offsets.data(),
-	    [&monsterData](size_t index) { return monsterData.hasAnim(index); });
-
-#ifndef UNPACKED_MPQS
-	// Convert CL2 to CLX:
-	std::vector<std::vector<uint8_t>> clxData;
-	size_t accumulatedSize = 0;
-	for (size_t i = 0, j = 0; i < numAnims; ++i) {
+	const FileNameWithCharAffixGenerator pathGenerator({ "monsters\\", monsterData.spritePath() }, DEVILUTIONX_CL2_EXT, Animletter);
+	for (size_t i = 0; i < numAnims; ++i) {
 		if (!monsterData.hasAnim(i))
 			continue;
-		const uint32_t begin = result.offsets[j];
-		const uint32_t end = result.offsets[j + 1];
-		clxData.emplace_back();
-		Cl2ToClx(reinterpret_cast<uint8_t *>(&result.data[begin]), end - begin,
-		    PointerOrValue<uint16_t> { monsterData.width }, clxData.back());
-		result.offsets[j] = static_cast<uint32_t>(accumulatedSize);
-		accumulatedSize += clxData.back().size();
-		++j;
-	}
-	result.offsets[clxData.size()] = static_cast<uint32_t>(accumulatedSize);
-	result.data = nullptr;
-	result.data = std::unique_ptr<std::byte[]>(new std::byte[accumulatedSize]);
-	for (size_t i = 0; i < clxData.size(); ++i) {
-		memcpy(&result.data[result.offsets[i]], clxData[i].data(), clxData[i].size());
-	}
+		size_t size = 0;
+		std::unique_ptr<std::byte[]> data = LoadFileInMem<std::byte>(pathGenerator(i), &size);
+#ifndef UNPACKED_MPQS
+		// Convert CL2 to CLX:
+		std::vector<uint8_t> clxData;
+		Cl2ToClx(reinterpret_cast<uint8_t *>(data.get()), size, PointerOrValue<uint16_t> { monsterData.width }, clxData);
+		size = clxData.size();
+		data.reset(new std::byte[size]);
+		memcpy(data.get(), clxData.data(), size);
 #endif
+		result.data[i] = std::move(data);
+		result.sizes[i] = static_cast<uint32_t>(size);
+	}
 
 	return result;
 }
@@ -3552,22 +3527,19 @@ tl::expected<void, std::string> InitMonsterGFX(CMonster &monsterType, MonsterSpr
 
 	const _monster_id mtype = monsterType.type;
 	const MonsterData &monsterData = MonstersData[mtype];
-	if (spritesData.data == nullptr)
+	if (!spritesData.loaded())
 		spritesData = LoadMonsterSpritesData(monsterData);
-	monsterType.animData = std::move(spritesData.data);
+	monsterType.animData = std::move(spritesData);
 
 	const size_t numAnims = GetNumAnims(monsterData);
-	for (size_t i = 0, j = 0; i < numAnims; ++i) {
-		if (!monsterData.hasAnim(i)) {
+	for (size_t i = 0; i < numAnims; ++i) {
+		if (!monsterData.hasAnim(i) || monsterType.animData.data[i] == nullptr) {
 			monsterType.anims[i].sprites = std::nullopt;
 			continue;
 		}
-		const uint32_t begin = spritesData.offsets[j];
-		const uint32_t end = spritesData.offsets[j + 1];
-		auto *animSpritesData = reinterpret_cast<uint8_t *>(&monsterType.animData[begin]);
-		const uint16_t numLists = GetNumListsFromClxListOrSheetBuffer(animSpritesData, end - begin);
+		auto *animSpritesData = reinterpret_cast<uint8_t *>(monsterType.animData.data[i].get());
+		const uint16_t numLists = GetNumListsFromClxListOrSheetBuffer(animSpritesData, monsterType.animData.sizes[i]);
 		monsterType.anims[i].sprites = ClxSpriteListOrSheet { animSpritesData, numLists };
-		++j;
 	}
 
 	if (!monsterData.trnFile.empty()) {
@@ -3635,13 +3607,19 @@ tl::expected<void, std::string> InitAllMonsterGFX()
 		if (monsterTypes.empty())
 			continue;
 		CMonster &firstMonster = LevelMonsterTypes[monsterTypes[0]];
-		if (firstMonster.animData != nullptr)
+		if (firstMonster.animData.loaded())
 			continue;
 		MonsterSpritesData spritesData = LoadMonsterSpritesData(firstMonster.data());
-		const size_t spritesDataSize = spritesData.offsets[GetNumAnimsWithGraphics(firstMonster.data())];
+		const size_t spritesDataSize = spritesData.totalSize();
 		for (size_t i = 1; i < monsterTypes.size(); ++i) {
-			MonsterSpritesData spritesDataCopy { std::unique_ptr<std::byte[]> { new std::byte[spritesDataSize] }, spritesData.offsets };
-			memcpy(spritesDataCopy.data.get(), spritesData.data.get(), spritesDataSize);
+			MonsterSpritesData spritesDataCopy;
+			spritesDataCopy.sizes = spritesData.sizes;
+			for (size_t anim = 0; anim < MonsterSpritesData::MaxAnims; ++anim) {
+				if (spritesData.data[anim] == nullptr)
+					continue;
+				spritesDataCopy.data[anim] = std::shared_ptr<std::byte[]> { new std::byte[spritesData.sizes[anim]] };
+				memcpy(spritesDataCopy.data[anim].get(), spritesData.data[anim].get(), spritesData.sizes[anim]);
+			}
 			RETURN_IF_ERROR(InitMonsterGFX(LevelMonsterTypes[monsterTypes[i]], std::move(spritesDataCopy)));
 		}
 		LogVerbose("Loaded monster graphics: {:15s} {:>4d} KiB   x{:d}", firstMonster.data().spritePath(), spritesDataSize / 1024, monsterTypes.size());
@@ -4339,7 +4317,7 @@ void ProcessMonsters()
 void FreeMonsters()
 {
 	for (CMonster &monsterType : LevelMonsterTypes) {
-		monsterType.animData = nullptr;
+		monsterType.animData = {};
 		monsterType.corpseId = 0;
 		for (AnimStruct &animData : monsterType.anims) {
 			animData.sprites = std::nullopt;

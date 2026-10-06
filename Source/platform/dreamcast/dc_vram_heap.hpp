@@ -1,0 +1,42 @@
+/**
+ * @file dc_vram_heap.hpp
+ * @brief A second heap in the video memory the software renderer does not use
+ *
+ * The Dreamcast has 16 MB of main RAM and 8 MB of video RAM. This port draws in software into a
+ * 640x480 frame buffer, so most of the video RAM is idle. It is ordinary memory to the CPU, only
+ * slower to read than main RAM, which makes it the right home for data that is read rarely or
+ * slowly: sound samples (a few KB per second while playing), animations seen once.
+ *
+ * Layout of the 8 MB: [0, 2 MB) frame buffers, [2 MB, 7.5 MB) this heap, [7.5 MB, 8 MB) the
+ * allocation tracker's tables in DC_MEMTRACK builds.
+ *
+ * Not for anything the PVR renders from: nothing here is a texture.
+ */
+#pragma once
+
+#ifdef __DREAMCAST__
+
+#include <cstddef>
+
+namespace devilution {
+namespace dc {
+
+/** Returns nullptr when there is no block of that size; callers fall back to main RAM. */
+void *VramAlloc(size_t size);
+
+/** Accepts only pointers from VramAlloc. */
+void VramFree(void *ptr);
+
+bool IsVramPointer(const void *ptr);
+
+struct VramHeapStats {
+	size_t used;
+	size_t free;
+	size_t largestFree;
+};
+VramHeapStats GetVramHeapStats();
+
+} // namespace dc
+} // namespace devilution
+
+#endif

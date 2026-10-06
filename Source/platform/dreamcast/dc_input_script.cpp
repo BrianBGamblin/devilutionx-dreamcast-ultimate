@@ -3,6 +3,7 @@
 #include "dc_input_script.hpp"
 
 #include "dc_init.hpp"
+#include "dc_vram_heap.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -287,8 +288,9 @@ void PumpInputScript()
 			continue;
 		if (entry.type == 'm') {
 			const struct mallinfo mi = mallinfo();
-			std::printf("MEM t=%u arena=%d used=%d free=%d game_stack_peak=%u\n", static_cast<unsigned>(now), mi.arena, mi.uordblks, mi.fordblks,
-			    static_cast<unsigned>(GameStackPeak()));
+			const VramHeapStats vram = GetVramHeapStats();
+			std::printf("MEM t=%u arena=%d used=%d free=%d game_stack_peak=%u vram_used=%u vram_free=%u\n", static_cast<unsigned>(now), mi.arena, mi.uordblks, mi.fordblks,
+			    static_cast<unsigned>(GameStackPeak()), static_cast<unsigned>(vram.used), static_cast<unsigned>(vram.free));
 			if (entry.code != 0)
 				dc_memtrack_dump();
 			entry.done = true;

@@ -966,7 +966,9 @@ read_loop:
         /* If we're on a sector boundary and we have more than one
            full sector to read, then short-circuit the cache here
            and use the multi-sector reads from the CD unit. */
-        if(thissect == 2048 && toread >= 2048 && __is_aligned(outbuf, 32)) {
+        /* Only into main RAM: the drive's DMA cannot target video memory (dc_vram_heap). */
+        if(thissect == 2048 && toread >= 2048 && __is_aligned(outbuf, 32)
+           && ((uintptr_t)outbuf & 0x1f000000) == 0x0c000000) {
             /* Round it off to an even sector count. */
             thissect = toread / 2048;
             toread = thissect * 2048;
