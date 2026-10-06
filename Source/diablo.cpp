@@ -1303,12 +1303,6 @@ void DiabloSplash()
 	if (!gbShowIntro)
 		return;
 
-#ifdef __DREAMCAST__
-	// Skip movies on Dreamcast (they render with wrong palette)
-	UiTitleDialog();
-	return;
-#endif
-
 	if (*GetOptions().StartUp.splash == StartUpSplash::LogoAndTitleDialog)
 		play_movie("gendata\\logo.smk", true);
 
@@ -3502,5 +3496,14 @@ void PrintScreen(SDL_Keycode vkey)
 {
 	ReleaseKey(vkey);
 }
+
+#ifdef __DREAMCAST__
+namespace dc {
+void TestSetShowIntro(bool show)
+{
+	gbShowIntro = show;
+}
+} // namespace dc
+#endif
 
 } // namespace devilution

@@ -36,6 +36,12 @@
 #include "utils/sdl_compat.h"
 #include "utils/sdl_wrap.h"
 
+#ifdef __DREAMCAST__
+#include <cstring>
+
+#include "platform/dreamcast/dc_video.h"
+#endif
+
 namespace devilution {
 namespace {
 
@@ -195,6 +201,10 @@ void UpdatePalette()
 #endif
 	}
 
+#ifdef __DREAMCAST__
+	// The present step converts through its own colour table (dc_video.cpp).
+	dc::UpdatePaletteRange(colors, 0, NumColors);
+#endif
 #ifdef USE_SDL1
 #if SDL1_VIDEO_MODE_BPP == 8
 	// When the video surface is 8bit, we need to set the output palette.
@@ -219,6 +229,38 @@ void UpdatePalette()
 
 bool BlitFrame()
 {
+#ifdef __DREAMCAST__
+	{
+		// The frame is drawn doubled and centred into the 8-bit 640x480 frame (the videos are
+		// 320 wide), with no video mode change. SDL cannot scale into an 8-bit surface.
+		SDL_Surface *out = GetOutputSurface();
+		const int width = static_cast<int>(SVidWidth);
+		const int height = static_cast<int>(SVidHeight);
+		const int scale = (width * 2 <= out->w && height * 2 <= out->h) ? 2 : 1;
+		if (width * scale <= out->w && height * scale <= out->h) {
+			auto *dstRow = static_cast<uint8_t *>(out->pixels) + ((out->h - height * scale) / 2) * out->pitch + (out->w - width * scale) / 2;
+			const uint8_t *src = SVidFrameBuffer.get();
+			for (int y = 0; y < height; y++) {
+				if (scale == 2) {
+					uint8_t *dst = dstRow;
+					for (int x = 0; x < width; x++) {
+						const uint8_t pixel = src[x];
+						dst[0] = pixel;
+						dst[1] = pixel;
+						dst += 2;
+					}
+					memcpy(dstRow + out->pitch, dstRow, static_cast<size_t>(width) * 2);
+				} else {
+					memcpy(dstRow, src, static_cast<size_t>(width));
+				}
+				src += width;
+				dstRow += out->pitch * scale;
+			}
+			RenderPresent();
+			return true;
+		}
+	}
+#endif
 #ifndef USE_SDL1
 	if (renderer != nullptr) {
 		if (

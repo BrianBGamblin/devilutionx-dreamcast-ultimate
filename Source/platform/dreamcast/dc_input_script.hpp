@@ -22,6 +22,7 @@
  *   <ms> p <duration>   sample every thread each 10 ms for <duration> ms, then print the samples
  *                       (tools/profile.py turns them into a per-function breakdown)
  * "0 p <duration>" and "0 a 1" start at power-on, before the game initialises (boot profiling).
+ * "0 y 1" plays the intro videos at start-up; scripted runs skip them otherwise.
  * "0 s <seed>" fixes the game seed, so every run generates the same dungeon levels (benchmarks).
  * k, j and h take an optional fourth number: how long to hold, in ms (default 120).
  * Times are milliseconds from the first event poll. Without the file this does nothing.
@@ -44,6 +45,8 @@ void TestSpawnMonsters(int count);
 void TestKillMonsters(bool wholeLevel);
 void TestToughHero();
 bool TestPlaySfx(int id);
+/** Whether the intro videos play at start-up; defined in diablo.cpp. */
+void TestSetShowIntro(bool show);
 
 /** Game seed from the script's `0 s <seed>` line, or 0 for a random game. */
 uint32_t TestGameSeed();
