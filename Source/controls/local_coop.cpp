@@ -291,6 +291,11 @@ void LocalCoopFollow(const Player &leader)
 		}
 		ClrPlrPath(player);
 		player.destAction = ACTION_NONE;
+		if (player.hasNoLife()) {
+			// A fallen hero gets back up when the party moves on, at half life.
+			SetPlayerHitPoints(player, std::max(player._pMaxHP / 2, 64));
+			CalcPlrInv(player, false);
+		}
 		player.plrlevel = leader.plrlevel;
 		player.plrIsOnSetLevel = leader.plrIsOnSetLevel;
 		player._pLvlChanging = true;
