@@ -22,6 +22,10 @@
 #include "control/control.hpp"
 #include "cursor.h"
 #include "engine/backbuffer_state.hpp"
+#include "engine/palette.h"
+#include "engine/render/primitive_render.hpp"
+#include "engine/render/text_render.hpp"
+#include "engine/surface.hpp"
 #include "lighting.h"
 #include "menu.h"
 #include "msg.h"
@@ -349,6 +353,34 @@ bool LocalCoopSaveNumber(const Player &player, uint32_t &saveNumber)
 		return false;
 	saveNumber = SaveNumbers[pnum];
 	return true;
+}
+
+void LocalCoopDrawHud(const Surface &out)
+{
+	if (JoinedCount == 0)
+		return;
+	constexpr int BoxWidth = 124;
+	constexpr int BoxHeight = 30;
+	constexpr int BarWidth = BoxWidth - 8;
+	int y = 6;
+	for (const Player &player : Players) {
+		if (!player.plractive || &player == MyPlayer || !IsLocalPlayer(player))
+			continue;
+		const int x = out.w() - BoxWidth - 6;
+		DrawHalfTransparentRectTo(out, x, y, BoxWidth, BoxHeight);
+		const bool dead = player.hasNoLife();
+		DrawString(out, StrCat(player.getId() + 1, " ", player._pName), Rectangle { { x + 4, y + 2 }, { BoxWidth - 8, 14 } },
+		    { .flags = dead ? UiFlags::ColorRed : UiFlags::ColorWhite });
+		const int life = player._pMaxHP > 0 ? std::clamp(BarWidth * std::max(player._pHitPoints, 0) / player._pMaxHP, 0, BarWidth) : 0;
+		const int mana = player._pMaxMana > 0 ? std::clamp(BarWidth * std::max(player._pMana, 0) / player._pMaxMana, 0, BarWidth) : 0;
+		FillRect(out, x + 4, y + 17, BarWidth, 4, PAL16_GRAY + 13);
+		FillRect(out, x + 4, y + 23, BarWidth, 4, PAL16_GRAY + 13);
+		if (life > 0)
+			FillRect(out, x + 4, y + 17, life, 4, PAL8_RED + 2);
+		if (mana > 0)
+			FillRect(out, x + 4, y + 23, mana, 4, PAL8_BLUE + 2);
+		y += BoxHeight + 4;
+	}
 }
 
 bool LocalCoopAllDead()

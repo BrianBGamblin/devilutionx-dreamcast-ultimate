@@ -19,6 +19,7 @@
 namespace devilution {
 
 struct Player;
+struct Surface;
 
 #ifdef __DREAMCAST__
 #define DEVILUTIONX_LOCAL_COOP 1
@@ -89,6 +90,12 @@ void LocalCoopRequestPanel(const Player &player);
  */
 bool LocalCoopSaveNumber(const Player &player, uint32_t &saveNumber);
 
+/**
+ * Name, life and mana of the local heroes who do not hold the main panel (its globes show
+ * the holder's), in the top right corner of the view.
+ */
+void LocalCoopDrawHud(const Surface &out);
+
 /** Call when a session starts or ends: nobody but MyPlayer is local. */
 void LocalCoopReset();
 
@@ -108,6 +115,7 @@ inline bool LocalCoopMayStep(const Player &, Point) { return true; }
 inline void LocalCoopFollow(const Player &) { }
 inline void LocalCoopArrive() { }
 inline void LocalCoopRequestPanel(const Player &) { }
+inline void LocalCoopDrawHud(const Surface &) { }
 inline bool LocalCoopSaveNumber(const Player &, uint32_t &) { return false; }
 class LocalPlayerScope {
 public:

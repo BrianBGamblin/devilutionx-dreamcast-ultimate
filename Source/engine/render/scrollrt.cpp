@@ -1992,6 +1992,7 @@ void DrawAndBlit()
 	DrawCursor(out);
 
 	DrawFPS(out);
+	LocalCoopDrawHud(out);
 #ifdef __DREAMCAST__
 	dc::DrawPerfMeter(out);
 #endif
