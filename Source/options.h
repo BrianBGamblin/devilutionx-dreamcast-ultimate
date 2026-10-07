@@ -874,6 +874,8 @@ struct DreamcastOptions : OptionCategoryBase {
 	OptionEntryBoolean pageFlipping;
 	/** Show the hardware report (dc_diag.hpp) at every start. */
 	OptionEntryBoolean hardwareReport;
+	/** Each frame stays up for two display refreshes: an even 30 instead of a varying 45-60. */
+	OptionEntryBoolean steady30;
 };
 #endif
 

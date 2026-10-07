@@ -780,12 +780,14 @@ DreamcastOptions::DreamcastOptions()
     , videoMemory("Video Memory", OptionEntryFlags::CantChangeInGame, N_("Use Video Memory"), N_("Keeps sounds and death animations in spare video memory. Turn off only if sounds or corpses look or sound wrong; deep levels will then run out of memory. Takes effect at the next start."), true)
     , pageFlipping("Page Flipping", OptionEntryFlags::CantChangeInGame, N_("Page Flipping"), N_("Draws without tearing. Turn off only if the picture is wrong. Takes effect at the next start."), true)
     , hardwareReport("Hardware Report", OptionEntryFlags::CantChangeInGame, N_("Hardware Report"), N_("Shows a report about your console and memory card every time the game starts."), false)
+    , steady30("Steady 30 FPS", OptionEntryFlags::None, N_("Steady 30 FPS"), N_("Shows every frame for the same length of time, 30 a second, instead of as many as the console manages. Smoother when it cannot hold 60. Needs Page Flipping."), false)
 {
 }
 std::vector<OptionEntryBase *> DreamcastOptions::GetEntries()
 {
 	return {
 		&handPointer,
+		&steady30,
 		&rumble,
 		&vmuScreen,
 		&videoMemory,

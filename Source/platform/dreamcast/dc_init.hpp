@@ -59,6 +59,8 @@ extern bool StartupReportShown;
 extern bool SafeDefaultsRequested;
 /** Test scripts: turn the Hand Pointer setting on for this run. */
 extern bool TestHandPointerOn;
+/** Test scripts: turn the Steady 30 FPS setting on for this run. */
+extern bool TestSteady30On;
 
 /** Deepest the game thread's stack has been so far, in bytes (0 if unknown). */
 size_t GameStackPeak();

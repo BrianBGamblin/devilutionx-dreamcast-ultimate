@@ -279,6 +279,7 @@ void StartHangWatchdog()
 			DisablePageFlip = (code & 2) != 0;
 			ShowHardwareReport = (code & 4) != 0;
 			TestHandPointerOn = (code & 8) != 0;
+			TestSteady30On = (code & 16) != 0;
 			std::printf("SAFE MODE from script: vram heap %s, page flip %s\n", DisableVramHeap ? "off" : "on", DisablePageFlip ? "off" : "on");
 		}
 		if (type == 'p') {

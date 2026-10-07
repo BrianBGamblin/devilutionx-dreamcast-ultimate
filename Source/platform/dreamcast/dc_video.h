@@ -101,6 +101,13 @@ bool PresentDirect(const SDL_Surface *src);
 void BeginPartialPresent();
 void MarkRowsForPresent(int top, int bottom);
 
+/**
+ * How many display refreshes each frame stays on screen at least: 1 (up to 60 frames a second)
+ * or 2 (a steady 30, for when 60 cannot be held and an even pace feels better than a varying one).
+ * Only with page flipping.
+ */
+extern volatile int MinRefreshesPerFrame;
+
 /** Microseconds the last PresentDirect spent converting the frame, and waiting for the display. */
 extern uint32_t LastConvertUs;
 extern uint32_t LastWaitUs;

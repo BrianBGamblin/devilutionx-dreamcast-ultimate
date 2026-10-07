@@ -31,7 +31,7 @@
  * "0 p <duration>" and "0 a 1" start at power-on, before the game initialises (boot profiling).
  * "0 n <mask>" turns hardware tricks off as holding X/Y at start-up does (dc_init.hpp):
  * 1 = no heap in video memory, 2 = no page flipping, 4 = show the hardware report for 6 s,
- * 8 = turn the Hand Pointer setting on.
+ * 8 = turn the Hand Pointer setting on, 16 = turn the Steady 30 FPS setting on.
  * "0 y 1" plays the intro videos at start-up; scripted runs skip them otherwise.
  * "0 s <seed>" fixes the game seed, so every run generates the same dungeon levels (benchmarks).
  * k, j and h take an optional fourth number: how long to hold, in ms (default 120).

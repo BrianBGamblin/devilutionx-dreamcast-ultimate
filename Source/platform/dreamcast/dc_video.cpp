@@ -67,10 +67,16 @@ void ShowFrameBuffer(int buffer)
 		PVR_SET(PVR_FB_IL_ADDR, base + 640 * 2);
 }
 
+/** Display refreshes since the picture last changed. */
+volatile int RefreshesSinceFlip = 0;
+
 void VblankFlip(uint32_t, void *)
 {
-	if (PendingBuffer < 0)
+	if (RefreshesSinceFlip < 100)
+		RefreshesSinceFlip = RefreshesSinceFlip + 1;
+	if (PendingBuffer < 0 || RefreshesSinceFlip < MinRefreshesPerFrame)
 		return;
+	RefreshesSinceFlip = 0;
 	FrontBuffer = PendingBuffer;
 	ShowFrameBuffer(FrontBuffer);
 	PendingBuffer = -1;
@@ -226,6 +232,7 @@ bool IsInitialized()
 }
 
 uint32_t FramesPresented = 0;
+volatile int MinRefreshesPerFrame = 1;
 uint32_t LastConvertUs = 0;
 uint32_t LastWaitUs = 0;
 

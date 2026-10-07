@@ -80,6 +80,7 @@ bool ShowHardwareReport = false;
 bool StartupReportShown = false;
 bool SafeDefaultsRequested = false;
 bool TestHandPointerOn = false;
+bool TestSteady30On = false;
 
 static bool g_vmuAvailable = false;
 static char g_vmuPath[32] = "/vmu/a1/";

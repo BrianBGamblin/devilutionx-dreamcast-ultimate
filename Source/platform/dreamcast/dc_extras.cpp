@@ -18,6 +18,7 @@
 
 #include "dc_diag.hpp"
 #include "dc_init.hpp"
+#include "dc_video.h"
 #include "options.h"
 #include "player.h"
 
@@ -84,10 +85,13 @@ void ApplyStartupOptions()
 		options.Dreamcast.videoMemory.SetValue(true);
 		options.Dreamcast.pageFlipping.SetValue(true);
 		options.Dreamcast.hardwareReport.SetValue(false);
+		options.Dreamcast.steady30.SetValue(false);
 		SaveOptions();
 	}
 	if (TestHandPointerOn)
 		options.Dreamcast.handPointer.SetValue(true);
+	if (TestSteady30On)
+		options.Dreamcast.steady30.SetValue(true);
 	// The buttons held at start-up (X, Y) have already had their say; the settings add to them.
 	// Nothing has been allocated in video memory or shown through the page flip yet.
 	if (!*options.Dreamcast.videoMemory)
@@ -123,6 +127,8 @@ void RumbleForDamage(int damage, int maxLife)
 
 void UpdateVmuScreen()
 {
+	// (also the once-a-frame place for the frame pacing setting)
+	MinRefreshesPerFrame = *GetOptions().Dreamcast.steady30 ? 2 : 1;
 	const uint64_t now = timer_ms_gettime64();
 	if (now - LastLcdMs < 250)
 		return;
