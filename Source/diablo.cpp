@@ -840,8 +840,14 @@ void GameEventHandler(const SDL_Event &event, uint16_t modState)
 #endif
 	default:
 		if (IsCustomEvent(event.type)) {
+#ifdef __DREAMCAST__
+			// See pfile_update: on the way into town only (the level is already set).
+			if (gbIsMultiplayer && MyPlayer->plrlevel == 0 && !MyPlayer->plrIsOnSetLevel)
+				pfile_write_hero();
+#else
 			if (gbIsMultiplayer)
 				pfile_write_hero();
+#endif
 			nthread_ignore_mutex(true);
 			PaletteFadeOut(8);
 			sound_stop();

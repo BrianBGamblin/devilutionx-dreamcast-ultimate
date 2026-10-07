@@ -28,6 +28,7 @@
 #include "engine/surface.hpp"
 #include "lighting.h"
 #include "menu.h"
+#include "options.h"
 #include "pfile.h"
 #include "tables/playerdat.hpp"
 #include "msg.h"
@@ -152,6 +153,12 @@ void BuildChoices()
 	for (size_t i = 0; i < savedCount; i++)
 		Choices[ChoiceCount++] = { false, saved[i] };
 	for (size_t i = 0; i < GetNumPlayerClasses() && ChoiceCount < std::size(Choices); i++) {
+		// The same classes the hero menu offers.
+		const auto heroClass = static_cast<HeroClass>(i);
+		if (heroClass == HeroClass::Bard && !*GetOptions().Gameplay.testBard)
+			continue;
+		if (heroClass == HeroClass::Barbarian && !*GetOptions().Gameplay.testBarbarian)
+			continue;
 		HeroChoice &choice = Choices[ChoiceCount++];
 		choice = {};
 		choice.isNew = true;

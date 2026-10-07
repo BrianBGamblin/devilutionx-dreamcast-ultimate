@@ -961,6 +961,14 @@ void pfile_update(bool forceSave)
 	if (!gbIsMultiplayer)
 		return;
 
+#ifdef __DREAMCAST__
+	// A memory card write takes seconds and wears the card: multiplayer heroes are written
+	// when the party enters town and when the game is left (diablo.cpp), not on a timer or
+	// after every dropped item.
+	(void)forceSave;
+	return;
+#endif
+
 	const Uint32 tick = SDL_GetTicks();
 	if (!forceSave && tick - prevTick <= 60000)
 		return;
