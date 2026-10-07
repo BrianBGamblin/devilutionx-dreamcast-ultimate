@@ -205,6 +205,30 @@ void DcLinkJoin()
 	selgame_Password_Select(2);
 }
 
+/** The action list of a link provider, in place of upstream's create and join entries. */
+void DcLinkAddActions()
+{
+	if (provider == SELCONN_DC_ETHERNET) {
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Host a game"), 1, UiFlags::ColorUiGold));
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Join by address"), 2, UiFlags::ColorUiGold));
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(std::string_view {}, -1, UiFlags::ElementDisabled));
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Games on this network"), -1, UiFlags::ElementDisabled | UiFlags::ColorWhitegold));
+		// The search never stops, so there is no moment to say "none".
+		if (Gamelist.empty())
+			vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Searching..."), -1, UiFlags::ElementDisabled | UiFlags::ColorUiSilver));
+		for (unsigned i = 0; i < Gamelist.size(); i++)
+			vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(std::string_view(Gamelist[i].name), i + 3, UiFlags::ColorUiGold));
+	} else if (provider == SELCONN_DC_SERIAL) {
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Host a game"), 1, UiFlags::ColorUiGold));
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Join the other console"), 2, UiFlags::ColorUiGold));
+	} else {
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Host: wait for a call"), 1, UiFlags::ColorUiGold));
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Host: direct cable"), DcLinkHostDirect, UiFlags::ColorUiGold));
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Join: dial a number"), 2, UiFlags::ColorUiGold));
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Join: direct cable"), DcLinkJoinDirect, UiFlags::ColorUiGold));
+	}
+}
+
 /** @return true if the entry was one of ours and has been dealt with */
 bool DcLinkSelect(int value)
 {
@@ -285,33 +309,18 @@ void UiInitGameSelectionList(std::string_view search)
 	vecSelGameDialog.push_back(std::make_unique<UiArtText>(_("Select Action").data(), rect4, UiFlags::AlignCenter | UiFlags::FontSize30 | UiFlags::ColorUiSilver, 3));
 
 #ifdef DC_LINK
-	if (provider == SELCONN_DC_ETHERNET) {
-		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Host a game"), 1, UiFlags::ColorUiGold));
-		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Join by address"), 2, UiFlags::ColorUiGold));
-		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(std::string_view {}, -1, UiFlags::ElementDisabled));
-		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Games on this network"), -1, UiFlags::ElementDisabled | UiFlags::ColorWhitegold));
-		// The search never stops, so there is no moment to say "none".
-		if (Gamelist.empty())
-			vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Searching..."), -1, UiFlags::ElementDisabled | UiFlags::ColorUiSilver));
-		for (unsigned i = 0; i < Gamelist.size(); i++)
-			vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(std::string_view(Gamelist[i].name), i + 3, UiFlags::ColorUiGold));
-	} else if (provider == SELCONN_DC_SERIAL) {
-		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Host a game"), 1, UiFlags::ColorUiGold));
-		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Join the other console"), 2, UiFlags::ColorUiGold));
-	} else if (provider == SELCONN_DC_MODEM) {
-		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Host: wait for a call"), 1, UiFlags::ColorUiGold));
-		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Host: direct cable"), DcLinkHostDirect, UiFlags::ColorUiGold));
-		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Join: dial a number"), 2, UiFlags::ColorUiGold));
-		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Join: direct cable"), DcLinkJoinDirect, UiFlags::ColorUiGold));
-	} else
+	if (IsDcLinkProvider(provider)) {
+		DcLinkAddActions();
+	} else {
 #endif
-	{
 #ifdef PACKET_ENCRYPTION
-		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Create Game"), 0, UiFlags::ColorUiGold));
+	vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Create Game"), 0, UiFlags::ColorUiGold));
 #endif
-		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Create Public Game"), 1, UiFlags::ColorUiGold));
-		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Join Game"), 2, UiFlags::ColorUiGold));
+	vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Create Public Game"), 1, UiFlags::ColorUiGold));
+	vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Join Game"), 2, UiFlags::ColorUiGold));
+#ifdef DC_LINK
 	}
+#endif
 
 	if (provider == SELCONN_ZT) {
 		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(std::string_view {}, -1, UiFlags::ElementDisabled));
@@ -897,6 +906,19 @@ void selgame_Password_Esc()
 		selgame_GameSpeedSelection();
 }
 
+// How often the game list asks for games, how often it is rebuilt, and how much of the rebuild
+// interval is skipped after asking. Macros so that upstream's numbers stay as they were.
+#ifdef DC_LINK
+// A search on the local network costs one small packet and is answered at once.
+#define GAMELIST_REQUEST_MS (DcLinkListsGames() ? 2000U : 30000U)
+#define GAMELIST_UPDATE_MS (DcLinkListsGames() ? 2500U : 5000U)
+#define GAMELIST_HEAD_START_MS (DcLinkListsGames() ? 1500U : 3000U)
+#else
+#define GAMELIST_REQUEST_MS 30000
+#define GAMELIST_UPDATE_MS 5000
+#define GAMELIST_HEAD_START_MS 3000
+#endif
+
 void RefreshGameList()
 {
 	static uint32_t lastRequest = 0;
@@ -907,25 +929,14 @@ void RefreshGameList()
 
 	const uint32_t currentTime = SDL_GetTicks();
 
-#ifdef DC_LINK
-	// A search on the local network costs one small packet and is answered at once.
-	const uint32_t requestInterval = DcLinkListsGames() ? 2000 : 30000;
-	const uint32_t updateInterval = DcLinkListsGames() ? 2500 : 5000;
-	const uint32_t answerTime = DcLinkListsGames() ? 1000 : 2000;
-#else
-	const uint32_t requestInterval = 30000;
-	const uint32_t updateInterval = 5000;
-	const uint32_t answerTime = 2000;
-#endif
-
-	if ((lastRequest == 0 || currentTime - lastRequest > requestInterval) && DvlNet_SendInfoRequest()) {
+	if ((lastRequest == 0 || currentTime - lastRequest > GAMELIST_REQUEST_MS) && DvlNet_SendInfoRequest()) {
 		lastRequest = currentTime;
-		lastUpdate = currentTime - (updateInterval - answerTime); // Give 2 sec for responses, but don't wait 5
+		lastUpdate = currentTime - GAMELIST_HEAD_START_MS; // Give 2 sec for responses, but don't wait 5
 		if (firstPublicGameInfoRequestSend == 0)
 			firstPublicGameInfoRequestSend = currentTime;
 	}
 
-	if (lastUpdate == 0 || currentTime - lastUpdate > updateInterval) {
+	if (lastUpdate == 0 || currentTime - lastUpdate > GAMELIST_UPDATE_MS) {
 		const int gameIndex = vecSelGameDlgItems[HighlightedItem]->m_value - 3;
 		const std::string gameSearch = gameIndex >= 0 ? Gamelist[gameIndex].name : "";
 		std::vector<GameInfo> gamelist = DvlNet_GetGamelist();
