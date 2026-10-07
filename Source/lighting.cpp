@@ -232,7 +232,9 @@ tl::expected<void, std::string> LoadTrns()
 void MakeLightTable()
 {
 #ifdef DEVILUTIONX_LIT_TILE_CACHE
-	ClearLitTileCache();
+	// Half the cache on the levels with the largest monster sets (Hellfire's nest and crypt,
+	// Diablo's own level): the 0.55 MB matters more there than a few frames per second.
+	ClearLitTileCache(IsAnyOf(leveltype, DTYPE_NEST, DTYPE_CRYPT) || currlevel == 16 ? 512 : 1024);
 #endif
 	// Generate 16 gradually darker translation tables for doing lighting
 	uint8_t shade = 0;

@@ -1066,17 +1066,25 @@ struct LitTileSlot {
 	uint8_t pixels[LitTileCapacity];
 };
 
-constexpr size_t LitTileSlots = 1024;
+constexpr size_t MaxLitTileSlots = 1024;
+/** Entries in use: 1024, or 512 on the levels that have the least memory to spare. */
+size_t LitTileSlots = MaxLitTileSlots;
 LitTileSlot *LitTiles = nullptr;
-uint8_t LitTileVictim[LitTileSlots / 2];
+uint8_t LitTileVictim[MaxLitTileSlots / 2];
 bool LitTileCacheFailed = false;
 
 } // namespace
 
 LitTileCacheStats LitTileStats;
 
-void ClearLitTileCache()
+void ClearLitTileCache(size_t slots)
 {
+	if (slots != 0 && slots != LitTileSlots) {
+		std::free(LitTiles);
+		LitTiles = nullptr;
+		LitTileCacheFailed = false;
+		LitTileSlots = slots;
+	}
 	if (LitTiles == nullptr)
 		return;
 	for (size_t i = 0; i < LitTileSlots; i++)
@@ -1093,7 +1101,7 @@ DVL_ATTRIBUTE_HOT const uint8_t *GetLitTile(TileType tile, const uint8_t *src, c
 			LitTileCacheFailed = true;
 			return nullptr;
 		}
-		ClearLitTileCache();
+		ClearLitTileCache(0);
 	}
 	const auto key = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(src)) * 2654435761U
 	    ^ static_cast<uint32_t>(reinterpret_cast<uintptr_t>(tbl)) * 40503U;

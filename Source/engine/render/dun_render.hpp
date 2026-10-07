@@ -123,8 +123,11 @@ struct LitTileCacheStats {
 /** Counters since power-on (see the lit tile cache in dun_render.cpp). */
 extern LitTileCacheStats LitTileStats;
 
-/** Forget every cached lit tile. Call when the tile graphics or the light tables change. */
-void ClearLitTileCache();
+/**
+ * Forget every cached lit tile. Call when the tile graphics or the light tables change.
+ * @param slots new size of the cache (512 or 1024 entries of about 1.1 KB); 0 keeps the size
+ */
+void ClearLitTileCache(size_t slots = 0);
 
 const uint8_t *GetLitTile(TileType tile, const uint8_t *src, const uint8_t *tbl, int_fast16_t height);
 #endif
