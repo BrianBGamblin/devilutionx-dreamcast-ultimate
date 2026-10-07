@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <queue>
 #include <string>
+#include <utility>
 
 #include "dvlnet/abstract_net.h"
 
@@ -10,7 +11,8 @@ namespace devilution::net {
 
 class loopback : public abstract_net {
 private:
-	std::queue<buffer_t> message_queue;
+	/** Messages with their sender: in local co-op several players send through this provider. */
+	std::queue<std::pair<uint8_t, buffer_t>> message_queue;
 	buffer_t message_last;
 	uint8_t plr_single = 0;
 

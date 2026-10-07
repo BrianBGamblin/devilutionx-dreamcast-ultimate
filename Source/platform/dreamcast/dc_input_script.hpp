@@ -61,6 +61,12 @@ void TestSetShowIntro(bool show);
 /** Game seed from the script's `0 s <seed>` line, or 0 for a random game. */
 uint32_t TestGameSeed();
 
+/**
+ * Buttons and stick a test script is holding on controller `pad` (1 or 2), OR-ed into the
+ * arguments. Returns whether the script uses that controller at all.
+ */
+bool TestPadState(int pad, uint32_t &buttons, int &stickX, int &stickY, bool &leftTrigger, bool &rightTrigger);
+
 /** Starts the hang watchdog when the disc carries an input script. Call once at startup. */
 void StartHangWatchdog();
 

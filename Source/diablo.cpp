@@ -36,6 +36,7 @@
 #include "DiabloUI/diabloui.h"
 #include "controls/control_mode.hpp"
 #include "controls/keymapper.hpp"
+#include "controls/local_coop.hpp"
 #include "controls/plrctrls.h"
 #include "controls/remap_keyboard.h"
 #include "diablo.h"
@@ -1563,6 +1564,7 @@ void GameLogic()
 	pfile_update(false);
 
 	plrctrls_after_game_logic();
+	LocalCoopProcessInput();
 }
 
 void TimeoutCursor(bool bTimeout)

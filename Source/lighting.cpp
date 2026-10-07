@@ -14,6 +14,7 @@
 #include <expected.hpp>
 
 #include "automap.h"
+#include "controls/local_coop.hpp"
 #include "engine/displacement.hpp"
 #include "engine/lighting_defs.hpp"
 #include "engine/load_file.hpp"
@@ -561,7 +562,7 @@ void ProcessVisionList()
 		if (!VisionActive[id])
 			continue;
 		Light &vision = VisionList[id];
-		if (!player.plractive || !player.isOnActiveLevel() || (player._pLvlChanging && &player != MyPlayer)) {
+		if (!player.plractive || !player.isOnActiveLevel() || (player._pLvlChanging && !IsLocalPlayer(player))) {
 			DoUnVision(vision.position.tile, vision.radius);
 			VisionActive[id] = false;
 			continue;
@@ -577,13 +578,13 @@ void ProcessVisionList()
 			continue;
 		const Light &vision = VisionList[id];
 		MapExplorationType doautomap = MAP_EXP_SELF;
-		if (&player != MyPlayer)
+		if (!IsLocalPlayer(player))
 			doautomap = player.friendlyMode ? MAP_EXP_OTHERS : MAP_EXP_NONE;
 		DoVision(
 		    vision.position.tile,
 		    vision.radius,
 		    doautomap,
-		    &player == MyPlayer);
+		    IsLocalPlayer(player));
 	}
 
 	UpdateVision = false;

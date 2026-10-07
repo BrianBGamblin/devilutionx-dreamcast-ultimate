@@ -22,6 +22,7 @@
 #include <fmt/format.h>
 
 #include "DiabloUI/diabloui.h"
+#include "controls/local_coop.hpp"
 #include "diablo.h"
 #include "engine/demomode.h"
 #include "engine/point.hpp"
@@ -725,7 +726,8 @@ void ProcessGameMessagePackets()
 		}
 		const Point syncPosition = { pkt->px, pkt->py };
 		player.position.last = syncPosition;
-		if (&player != MyPlayer) {
+		// A local co-op hero's own state is the truth; the header is an older copy of it.
+		if (!IsLocalPlayer(player)) {
 			assert(gbBufferMsgs != 2);
 			player._pHitPoints = Swap32LE(pkt->php);
 			player._pMaxHP = Swap32LE(pkt->pmhp);
@@ -764,7 +766,13 @@ void ProcessGameMessagePackets()
 				}
 			}
 		}
-		HandleAllPackets(playerId, (const std::byte *)(pkt + 1), dwMsgSize - sizeof(TPktHdr));
+		// Messages a local co-op hero sent are handled as that hero's own.
+		if (IsLocalPlayer(player)) {
+			const LocalPlayerScope scope(player);
+			HandleAllPackets(playerId, (const std::byte *)(pkt + 1), dwMsgSize - sizeof(TPktHdr));
+		} else {
+			HandleAllPackets(playerId, (const std::byte *)(pkt + 1), dwMsgSize - sizeof(TPktHdr));
+		}
 	}
 	CheckPlayerInfoTimeouts();
 }
@@ -834,6 +842,7 @@ bool NetInit(bool bSinglePlayer)
 		memset(sgbSendDeltaTbl, 0, sizeof(sgbSendDeltaTbl));
 		Players.clear();
 		MyPlayer = nullptr;
+		LocalCoopReset();
 		memset(sgwPackPlrOffsetTbl, 0, sizeof(sgwPackPlrOffsetTbl));
 		SNetSetBasePlayer(0);
 		if (bSinglePlayer) {

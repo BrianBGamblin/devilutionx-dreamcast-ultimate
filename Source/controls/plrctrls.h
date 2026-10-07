@@ -52,6 +52,9 @@ void ProcessGameAction(const GameAction &action);
 
 void UseBeltItem(BeltItemType type);
 
+/** Walks a local co-op hero one step in the direction its controller holds. */
+void CoopWalkInDir(Player &player, AxisDirection dir);
+
 // Talk to towners, click on inv items, attack, etc.
 void PerformPrimaryAction();
 

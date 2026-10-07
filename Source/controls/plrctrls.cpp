@@ -1737,6 +1737,11 @@ void LogGamepadChange(GamepadLayout newGamepad)
 
 } // namespace
 
+void CoopWalkInDir(Player &player, AxisDirection dir)
+{
+	WalkInDir(player, dir);
+}
+
 void DetectInputMethod(const SDL_Event &event, const ControllerButtonEvent &gamepadEvent)
 {
 	ControlTypes inputType = GetInputTypeFromEvent(event);

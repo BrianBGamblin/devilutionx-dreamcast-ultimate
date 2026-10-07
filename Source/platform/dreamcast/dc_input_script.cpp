@@ -3,6 +3,7 @@
 #include "dc_input_script.hpp"
 
 #include "dc_extras.hpp"
+#include "controls/local_coop.hpp"
 #include "dc_init.hpp"
 #include "dc_video.h"
 #include "dc_save_store.hpp"
@@ -254,6 +255,35 @@ uint32_t TestGameSeed()
 	return TestSeed;
 }
 
+bool TestPadState(int pad, uint32_t &buttons, int &stickX, int &stickY, bool &leftTrigger, bool &rightTrigger)
+{
+	// `Q` and `U` are `P` and `T` for the second controller, `W` and `V` for the third.
+	const char buttonsType = pad == 1 ? 'Q' : (pad == 2 ? 'W' : '\0');
+	const char analogType = pad == 1 ? 'U' : (pad == 2 ? 'V' : '\0');
+	bool any = false;
+	for (const ScriptEntry &entry : Script) {
+		if (buttonsType == '\0' || (entry.type != buttonsType && entry.type != analogType))
+			continue;
+		any = true;
+		if (!entry.pressed || entry.done)
+			continue;
+		if (entry.type == buttonsType) {
+			buttons |= static_cast<uint32_t>(entry.code);
+		} else {
+			switch (entry.code) {
+			case 0: leftTrigger = true; break;
+			case 1: rightTrigger = true; break;
+			case 2: stickX = 127; break;
+			case 3: stickX = -128; break;
+			case 4: stickY = 127; break;
+			case 5: stickY = -128; break;
+			default: break;
+			}
+		}
+	}
+	return any;
+}
+
 void StartHangWatchdog()
 {
 	FILE *f = std::fopen("/cd/input.txt", "r");
@@ -331,6 +361,7 @@ void PumpInputScript()
 			std::printf("LITTILES hits=%u misses=%u\n", static_cast<unsigned>(LitTileStats.hits), static_cast<unsigned>(LitTileStats.misses));
 			LitTileStats = {};
 			std::printf("RUMBLES %u\n", RumblesSent);
+			LocalCoopTestDump();
 			dc_aligncheck_dump();
 			if (entry.code != 0)
 				dc_memtrack_dump();
