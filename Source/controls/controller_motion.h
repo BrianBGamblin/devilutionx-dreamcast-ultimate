@@ -16,6 +16,11 @@ namespace devilution {
 // Whether we're currently simulating the mouse with SELECT + D-Pad.
 extern bool SimulatingMouseWithPadmapper;
 
+#ifdef __DREAMCAST__
+/** Hand Pointer setting: routes the stick to the pointer while Start is held. Call once a frame. */
+void UpdateDreamcastHandPointer();
+#endif
+
 // Raw axis values.
 extern float leftStickXUnscaled, leftStickYUnscaled, rightStickXUnscaled, rightStickYUnscaled;
 

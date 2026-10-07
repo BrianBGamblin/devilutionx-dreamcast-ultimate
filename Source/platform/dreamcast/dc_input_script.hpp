@@ -6,6 +6,10 @@
  *   <ms> k <SDLKey>     key tap
  *   <ms> j <button>     controller button tap (SDL_DC_button numbers)
  *   <ms> h <hat value>  d-pad tap (SDL_HAT_* bits)
+ *   <ms> P <mask> [hold] hold real pad buttons (KOS CONT_ bits: C 1, B 2, A 4, START 8, UP 16,
+ *                       DOWN 32, LEFT 64, RIGHT 128, Y 512, X 1024); goes through the pad driver,
+ *                       unlike j and h
+ *   <ms> T <0|1> [hold] hold the left (0) or right (1) trigger
  *   <ms> c <x> <y>      left mouse click at screen position (walks the hero there)
  *   <ms> r <x> <y>      right mouse click at screen position (casts the readied spell there)
  *   <ms> l <level>      go to dungeon level <level> (the call the stairs make)

@@ -53,6 +53,9 @@
 #include "engine/random.hpp"
 #include "engine/render/clx_render.hpp"
 #include "engine/render/dun_render.hpp"
+#ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_extras.hpp"
+#endif
 #include "engine/sound.h"
 #include "game_mode.hpp"
 #include "gamemenu.h"
@@ -2406,7 +2409,12 @@ void InitPadmapActions()
 	    "LeftMouseClick1",
 	    N_("Left mouse click"),
 	    N_("Simulates the left mouse button."),
+#ifdef __DREAMCAST__
+	    // no stick buttons on this pad: with Start held (see the Hand Pointer setting)
+	    { ControllerButton_BUTTON_START, ControllerButton_BUTTON_B },
+#else
 	    ControllerButton_BUTTON_RIGHTSTICK,
+#endif
 	    leftMouseDown,
 	    leftMouseUp);
 	options.Padmapper.AddAction(
@@ -2431,7 +2439,11 @@ void InitPadmapActions()
 	    "RightMouseClick1",
 	    N_("Right mouse click"),
 	    N_("Simulates the right mouse button."),
+#ifdef __DREAMCAST__
+	    { ControllerButton_BUTTON_START, ControllerButton_BUTTON_Y },
+#else
 	    { ControllerButton_BUTTON_BACK, ControllerButton_BUTTON_RIGHTSTICK },
+#endif
 	    rightMouseDown,
 	    rightMouseUp);
 	options.Padmapper.AddAction(
@@ -2734,6 +2746,9 @@ int DiabloMain(int argc, char **argv)
 
 	// Read settings including translation next. This will use the presence of fonts.mpq and look for assets in devilutionx.mpq
 	LoadOptions();
+#ifdef __DREAMCAST__
+	dc::ApplyStartupOptions();
+#endif
 	if (demo::IsRunning()) demo::OverrideOptions();
 
 	// Then look for a voice pack file based on the selected translation

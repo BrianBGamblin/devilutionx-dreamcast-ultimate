@@ -77,6 +77,8 @@ namespace dc {
 bool DisableVramHeap = false;
 bool DisablePageFlip = false;
 bool ShowHardwareReport = false;
+bool StartupReportShown = false;
+bool SafeDefaultsRequested = false;
 
 static bool g_vmuAvailable = false;
 static char g_vmuPath[32] = "/vmu/a1/";
@@ -121,6 +123,7 @@ bool InitDreamcast()
 			DisableVramHeap = (state->buttons & CONT_X) != 0;
 			DisablePageFlip = (state->buttons & CONT_Y) != 0;
 			reportFromPad = (state->buttons & CONT_B) != 0;
+			SafeDefaultsRequested = (state->buttons & CONT_START) != 0 && state->ltrig > 128 && state->rtrig > 128;
 		}
 	}
 	if (DisableVramHeap)
@@ -139,8 +142,10 @@ bool InitDreamcast()
 	const bool failed = !test.ok && !DisableVramHeap;
 	if (failed)
 		DisableVramHeap = true;
-	if (reportFromPad || ShowHardwareReport || failed)
+	if (reportFromPad || ShowHardwareReport || failed) {
 		ShowStartupReport(test, /*wait=*/reportFromPad);
+		StartupReportShown = true;
+	}
 
 	return true;
 }

@@ -241,9 +241,36 @@ AxisDirection GetAnalogStickDirection(float stickX, float stickY)
 	return result;
 }
 
+#ifdef __DREAMCAST__
+namespace {
+bool HandPointerActive = false;
+} // namespace
+
+void UpdateDreamcastHandPointer()
+{
+	// One stick on this pad: while Start is held it stands in for the right stick, which is
+	// what moves the hand in the PC game's controller support.
+	const bool active = *GetOptions().Dreamcast.handPointer && IsControllerButtonPressed(ControllerButton_BUTTON_START);
+	if (active) {
+		rightStickX = leftStickX;
+		rightStickY = leftStickY;
+	} else if (HandPointerActive) {
+		rightStickX = 0;
+		rightStickY = 0;
+	}
+	HandPointerActive = active;
+}
+#endif
+
 AxisDirection GetLeftStickOrDpadDirection(bool usePadmapper)
 {
+#ifdef __DREAMCAST__
+	AxisDirection result = HandPointerActive
+	    ? AxisDirection { AxisDirectionX_NONE, AxisDirectionY_NONE }
+	    : GetAnalogStickDirection(leftStickX, leftStickY);
+#else
 	AxisDirection result = GetAnalogStickDirection(leftStickX, leftStickY);
+#endif
 
 	bool isUpPressed = false;
 	bool isDownPressed = false;

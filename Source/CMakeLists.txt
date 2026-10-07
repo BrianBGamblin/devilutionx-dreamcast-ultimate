@@ -840,6 +840,11 @@ if(IOS)
   list(APPEND libdevilutionx_SRCS platform/ios/ios_paths.m)
 endif()
 
+if(DREAMCAST)
+  # Uses the game's settings and player state, so it is built with the game, not with the platform library.
+  list(APPEND libdevilutionx_SRCS platform/dreamcast/dc_extras.cpp)
+endif()
+
 if(NOT DISABLE_DEMOMODE)
   list(APPEND libdevilutionx_SRCS engine/demomode.cpp)
 endif()

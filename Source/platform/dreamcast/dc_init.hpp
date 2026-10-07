@@ -53,6 +53,10 @@ extern bool DisablePageFlip;
  * itself, for six seconds, when the video-memory test fails and the heap there is turned off.
  */
 extern bool ShowHardwareReport;
+/** The report was on screen during this start-up (so the setting need not show it again). */
+extern bool StartupReportShown;
+/** L+R+Start held at start-up: put the Dreamcast settings back to their defaults (dc_extras.hpp). */
+extern bool SafeDefaultsRequested;
 
 /** Deepest the game thread's stack has been so far, in bytes (0 if unknown). */
 size_t GameStackPeak();

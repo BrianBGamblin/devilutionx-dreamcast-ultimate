@@ -19,6 +19,7 @@
 #include <dc/maple/controller.h>
 #include <dc/pvr.h>
 #include <dc/video.h>
+#include <dc/vmufs.h>
 #include <kos/thread.h>
 
 #include "dc_init.hpp"
@@ -142,10 +143,14 @@ void ShowStartupReport(const VideoMemoryTest &test, bool wait)
 	ScreenReportLine("Heap in video memory: %s", DisableVramHeap ? "OFF" : "on");
 	ScreenReportLine("Page flipping:        %s", DisablePageFlip ? "OFF" : "on");
 	ScreenReportLine("Display: %s", (vid_mode->flags & VID_INTERLACE) != 0 ? "interlaced (TV cable)" : "progressive (VGA)");
-	ScreenReportLine("Memory card: %s", IsVmuAvailable() ? "found" : "none in controller A");
+	if (maple_device_t *card = maple_enum_type(0, MAPLE_FUNC_MEMCARD); card != nullptr)
+		ScreenReportLine("Memory card: %d of 200 blocks free", vmufs_free_blocks(card));
+	else
+		ScreenReportLine("Memory card: none in controller A");
 	ScreenReportLine(" ");
 	ScreenReportLine("At start-up hold: X = no video-memory heap");
 	ScreenReportLine("  Y = no page flipping, B = this report");
+	ScreenReportLine("  L+R+Start = default Dreamcast settings");
 	if (wait) {
 		ScreenReportLine(" ");
 		ScreenReportLine("Press A to continue");

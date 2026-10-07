@@ -2,6 +2,7 @@
 
 #include "dc_input_script.hpp"
 
+#include "dc_extras.hpp"
 #include "dc_init.hpp"
 #include "dc_video.h"
 #include "dc_save_store.hpp"
@@ -20,6 +21,8 @@
 #include <SDL.h>
 #include <arch/timer.h>
 #include <kos/thread.h>
+#include <dc/maple.h>
+#include <dc/maple/controller.h>
 
 extern "C" {
 // kos_fs_iso9660.c
@@ -300,6 +303,8 @@ void StartHangWatchdog()
 
 void PumpInputScript()
 {
+	// once per event poll, i.e. at least once a frame, with or without a script
+	UpdateVmuScreen();
 	LastPollMs = timer_ms_gettime64();
 	if (!Loaded)
 		Load();
@@ -392,6 +397,32 @@ void PumpInputScript()
 		} else if (now >= entry.ms + (entry.type == 'c' || entry.type == 'r' ? TapMs : entry.hold)) {
 			Push(entry, false);
 			entry.done = true;
+		}
+	}
+
+	// `P` and `T` hold real controller state rather than posting events: the bits are set in the
+	// controller's status as the pad driver is about to read it (SDL polls right after this), so
+	// the driver's button table and the game's mapping are exercised as with a real pad.
+	uint32_t padButtons = 0;
+	bool leftTrigger = false;
+	bool rightTrigger = false;
+	for (const ScriptEntry &entry : Script) {
+		if (!entry.pressed || entry.done)
+			continue;
+		if (entry.type == 'P')
+			padButtons |= static_cast<uint32_t>(entry.code);
+		else if (entry.type == 'T')
+			(entry.code == 0 ? leftTrigger : rightTrigger) = true;
+	}
+	if (padButtons != 0 || leftTrigger || rightTrigger) {
+		if (maple_device_t *pad = maple_enum_type(0, MAPLE_FUNC_CONTROLLER); pad != nullptr) {
+			if (auto *state = static_cast<cont_state_t *>(maple_dev_status(pad)); state != nullptr) {
+				state->buttons |= padButtons;
+				if (leftTrigger)
+					state->ltrig = 255;
+				if (rightTrigger)
+					state->rtrig = 255;
+			}
 		}
 	}
 }

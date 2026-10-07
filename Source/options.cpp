@@ -771,6 +771,30 @@ SDL_AudioDeviceID OptionEntryAudioDevice::id() const
 }
 #endif
 
+#ifdef __DREAMCAST__
+DreamcastOptions::DreamcastOptions()
+    : OptionCategoryBase("Dreamcast", N_("Dreamcast"), N_("Dreamcast Settings"))
+    , handPointer("Hand Pointer", OptionEntryFlags::None, N_("Hand Pointer"), N_("Hold Start and move the stick to steer the hand. Start+B clicks, Start+Y right-clicks."), false)
+    , rumble("Rumble", OptionEntryFlags::None, N_("Rumble"), N_("A Jump Pack shakes when your hero is hurt."), true)
+    , vmuScreen("VMU Screen", OptionEntryFlags::None, N_("VMU Screen"), N_("Shows your life and mana on the memory card's screen."), true)
+    , videoMemory("Video Memory", OptionEntryFlags::CantChangeInGame, N_("Use Video Memory"), N_("Keeps sounds and death animations in spare video memory. Turn off only if sounds or corpses look or sound wrong; deep levels will then run out of memory. Takes effect at the next start."), true)
+    , pageFlipping("Page Flipping", OptionEntryFlags::CantChangeInGame, N_("Page Flipping"), N_("Draws without tearing. Turn off only if the picture is wrong. Takes effect at the next start."), true)
+    , hardwareReport("Hardware Report", OptionEntryFlags::CantChangeInGame, N_("Hardware Report"), N_("Shows a report about your console and memory card every time the game starts."), false)
+{
+}
+std::vector<OptionEntryBase *> DreamcastOptions::GetEntries()
+{
+	return {
+		&handPointer,
+		&rumble,
+		&vmuScreen,
+		&videoMemory,
+		&pageFlipping,
+		&hardwareReport,
+	};
+}
+#endif
+
 GraphicsOptions::GraphicsOptions()
     : OptionCategoryBase("Graphics", N_("Graphics"), N_("Graphics Settings"))
     , fullscreen("Fullscreen", OnlyIfSupportsWindowed | OptionEntryFlags::CantChangeInGame | OptionEntryFlags::RecreateUI, N_("Fullscreen"), N_("Display the game in windowed or fullscreen mode."), true)

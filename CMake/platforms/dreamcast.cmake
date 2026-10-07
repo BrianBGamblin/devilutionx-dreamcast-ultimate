@@ -63,9 +63,14 @@ set(DEVILUTIONX_GAMEPAD_TYPE Generic)
 # GPF SDL button IDs (from SDL_dreamcast.h SDL_DC_button enum)
 set(JOY_BUTTON_A 2)
 set(JOY_BUTTON_B 1)
-set(JOY_BUTTON_X 5)
-set(JOY_BUTTON_Y 6)
+# The SDL driver reports the pad's Y as button 5 and its X as button 6 (the order of the
+# sdl_buttons table in SDL_sysjoystick.c; the SDL_DC_button names say the opposite).
+set(JOY_BUTTON_X 6)
+set(JOY_BUTTON_Y 5)
 set(JOY_BUTTON_START 3)
+# The triggers, which our SDL patch also reports as buttons: health and mana potion by default.
+set(JOY_BUTTON_LEFTSHOULDER 8)
+set(JOY_BUTTON_RIGHTSHOULDER 9)
 
 set(JOY_HAT_DPAD_UP_HAT 0)
 set(JOY_HAT_DPAD_DOWN_HAT 0)

@@ -49,6 +49,9 @@
 #include "objects.h"
 #include "options.h"
 #include "player.h"
+#ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_extras.hpp"
+#endif
 #include "qol/autopickup.h"
 #include "qol/stash.h"
 #include "spells.h"
@@ -2837,6 +2840,10 @@ void ApplyPlrDamage(DamageType damageType, Player &player, int dam, int minHP /*
 	int totalDamage = (dam << 6) + frac;
 	if (&player == MyPlayer && !player.hasNoLife()) {
 		LuaEvent("OnPlayerTakeDamage", &player, totalDamage, static_cast<int>(damageType));
+#ifdef __DREAMCAST__
+		if (totalDamage > 0 && player._pMaxHP > 0)
+			dc::RumbleForDamage(totalDamage, player._pMaxHP);
+#endif
 	}
 	if (totalDamage > 0 && player.pManaShield && HasNoneOf(player._pIFlags, ItemSpecialEffect::NoMana)) {
 		const uint8_t manaShieldLevel = player._pSplLvl[static_cast<int8_t>(SpellID::ManaShield)];

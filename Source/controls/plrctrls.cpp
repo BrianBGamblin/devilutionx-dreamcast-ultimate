@@ -1869,6 +1869,9 @@ void ProcessGameAction(const GameAction &action)
 
 void HandleRightStickMotion()
 {
+#ifdef __DREAMCAST__
+	UpdateDreamcastHandPointer();
+#endif
 	static RightStickAccumulator acc;
 	// deadzone is handled in ScaleJoystickAxes() already
 	if (rightStickX == 0 && rightStickY == 0) {

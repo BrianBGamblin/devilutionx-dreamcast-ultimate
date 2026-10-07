@@ -856,6 +856,27 @@ private:
 	std::optional<std::forward_list<ModEntry>> modEntries;
 };
 
+#ifdef __DREAMCAST__
+/** Settings that only exist on the Dreamcast; shown as their own section of the settings menu. */
+struct DreamcastOptions : OptionCategoryBase {
+	DreamcastOptions();
+	std::vector<OptionEntryBase *> GetEntries() override;
+
+	/** Hold Start and move the stick to steer the hand; Start+B and Start+Y click. */
+	OptionEntryBoolean handPointer;
+	/** Jump pack kicks when the hero is hurt. */
+	OptionEntryBoolean rumble;
+	/** Life and mana bars on the memory card's screen. */
+	OptionEntryBoolean vmuScreen;
+	/** Sounds and death animations in spare video memory (dc_vram_heap.hpp). Next start. */
+	OptionEntryBoolean videoMemory;
+	/** Tear-free picture through three frame buffers (dc_video.cpp). Next start. */
+	OptionEntryBoolean pageFlipping;
+	/** Show the hardware report (dc_diag.hpp) at every start. */
+	OptionEntryBoolean hardwareReport;
+};
+#endif
+
 struct Options {
 	GameModeOptions GameMode;
 	StartUpOptions StartUp;
@@ -871,6 +892,9 @@ struct Options {
 	KeymapperOptions Keymapper;
 	PadmapperOptions Padmapper;
 	ModOptions Mods;
+#ifdef __DREAMCAST__
+	DreamcastOptions Dreamcast;
+#endif
 
 	[[nodiscard]] std::vector<OptionCategoryBase *> GetCategories()
 	{
@@ -879,6 +903,9 @@ struct Options {
 			&Mods,
 			&GameMode,
 			&StartUp,
+#ifdef __DREAMCAST__
+			&Dreamcast,
+#endif
 			&Graphics,
 			&Audio,
 			&Diablo,
