@@ -148,6 +148,27 @@ uint32_t pfile_ui_get_first_unused_save_num();
 bool pfile_ui_save_create(_uiheroinfo *heroinfo);
 bool pfile_delete_save(_uiheroinfo *heroInfo);
 void pfile_read_player_from_save(uint32_t saveNum, Player &player);
+
+/** A saved hero as the co-op join box lists it. */
+struct CoopSavedHero {
+	uint32_t saveNumber;
+	char name[PlayerNameLength];
+	HeroClass heroClass;
+	uint8_t level;
+};
+
+/**
+ * The heroes saved for the current kind of game (multiplayer), read without touching
+ * Players[]: the menu's own listing uses Players[0] as scratch space, which a running game
+ * cannot afford. Returns how many were written to `heroes`.
+ */
+size_t pfile_coop_list_heroes(CoopSavedHero *heroes, size_t max);
+
+/** Loads a saved hero into a player slot of a running game. False if it cannot be read. */
+bool pfile_coop_read_hero(uint32_t saveNum, Player &player);
+
+/** Saves a new hero to the first free slot. False if there is none or the card is full. */
+bool pfile_coop_create_hero(Player &player, uint32_t &saveNum);
 void pfile_save_level();
 tl::expected<void, std::string> pfile_convert_levels();
 void pfile_remove_temp_files();

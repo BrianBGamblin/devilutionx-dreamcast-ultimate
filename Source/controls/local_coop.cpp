@@ -28,6 +28,8 @@
 #include "engine/surface.hpp"
 #include "lighting.h"
 #include "menu.h"
+#include "pfile.h"
+#include "tables/playerdat.hpp"
 #include "msg.h"
 #include "multi.h"
 #include "platform/dreamcast/dc_input_script.hpp"
@@ -116,16 +118,95 @@ AxisDirection PadDirection(const PadState &pad)
 	return dir;
 }
 
-/** A new hero for the controller in port `pnum`, standing next to player 1. */
-void Join(uint8_t pnum)
+/** What a controller that has pressed Start, but not joined yet, can pick from. */
+struct HeroChoice {
+	bool isNew;
+	CoopSavedHero hero; // for a new hero only the class is meaningful
+};
+
+constexpr size_t MaxSavedChoices = 8;
+HeroChoice Choices[MaxSavedChoices + 6];
+size_t ChoiceCount = 0;
+
+/** Index into Choices of each controller that is choosing, or -1. */
+int Choosing[MAX_PLRS] = { -1, -1, -1, -1 };
+
+bool ChoiceIsTaken(const HeroChoice &choice)
+{
+	if (choice.isNew || JoinedCount == 0) {
+		// Before anybody joined, only the hero who started the session is in play.
+		return !choice.isNew && choice.hero.saveNumber == gSaveNumber;
+	}
+	for (size_t i = 0; i < MAX_PLRS; i++) {
+		if (HasSave[i] && Players[i].plractive && SaveNumbers[i] == choice.hero.saveNumber)
+			return true;
+	}
+	return false;
+}
+
+void BuildChoices()
+{
+	CoopSavedHero saved[MaxSavedChoices];
+	const size_t savedCount = pfile_coop_list_heroes(saved, MaxSavedChoices);
+	ChoiceCount = 0;
+	for (size_t i = 0; i < savedCount; i++)
+		Choices[ChoiceCount++] = { false, saved[i] };
+	for (size_t i = 0; i < GetNumPlayerClasses() && ChoiceCount < std::size(Choices); i++) {
+		HeroChoice &choice = Choices[ChoiceCount++];
+		choice = {};
+		choice.isNew = true;
+		choice.hero.heroClass = static_cast<HeroClass>(i);
+		choice.hero.level = 1;
+	}
+}
+
+/** The next choice in direction `step` that no other hero in play has. */
+int NextChoice(int from, int step)
+{
+	int index = from;
+	for (size_t tries = 0; tries < ChoiceCount; tries++) {
+		index = (index + step + static_cast<int>(ChoiceCount)) % static_cast<int>(ChoiceCount);
+		if (!ChoiceIsTaken(Choices[index]))
+			return index;
+	}
+	return from;
+}
+
+const char *NewHeroName(HeroClass heroClass, uint8_t pnum)
+{
+	static const char *const Names[6][3] = {
+		{ "Aidan", "Vane", "Born" },       // Warrior
+		{ "Moreina", "Akara", "Flavie" },  // Rogue
+		{ "Jazreth", "Valthek", "Horazon" }, // Sorcerer
+		{ "Akyev", "Dvorak", "Kagan" },    // Monk
+		{ "Mahala", "Lita", "Devak" },     // Bard
+		{ "Korlic", "Talic", "Madawc" },   // Barbarian
+	};
+	const size_t row = std::min<size_t>(static_cast<size_t>(heroClass), 5);
+	return Names[row][(pnum + SDL_GetTicks()) % 3];
+}
+
+/** The chosen hero for the controller in port `pnum`, standing next to the panel holder. */
+void Join(uint8_t pnum, const HeroChoice &choice)
 {
 	Player &player = Players[pnum];
 	const Player &host = *MyPlayer;
 
-	// Until heroes can be picked from the memory card: a fresh one, a class per port.
-	const HeroClass heroClass = pnum == 1 ? HeroClass::Rogue : (pnum == 2 ? HeroClass::Sorcerer : HeroClass::Warrior);
-	CreatePlayer(player, heroClass);
-	CopyUtf8(player._pName, StrCat("Player ", pnum + 1), sizeof(player._pName));
+	uint32_t saveNumber = choice.hero.saveNumber;
+	bool hasSave = false;
+	if (!choice.isNew) {
+		if (!pfile_coop_read_hero(saveNumber, player)) {
+			EventPlrMsg("That hero could not be read from the memory card", UiFlags::ColorRed);
+			return;
+		}
+		hasSave = true;
+	} else {
+		CreatePlayer(player, choice.hero.heroClass);
+		CopyUtf8(player._pName, NewHeroName(choice.hero.heroClass, pnum), sizeof(player._pName));
+		hasSave = pfile_coop_create_hero(player, saveNumber);
+		if (!hasSave)
+			EventPlrMsg(StrCat("No room on the memory card: ", player._pName, " will not be saved"), UiFlags::ColorRed);
+	}
 
 	player.plrlevel = host.plrlevel;
 	player.plrIsOnSetLevel = host.plrIsOnSetLevel;
@@ -146,7 +227,8 @@ void Join(uint8_t pnum)
 		HasSave[MyPlayerId] = true;
 	}
 	Joined[pnum] = true;
-	HasSave[pnum] = false;
+	HasSave[pnum] = hasSave;
+	SaveNumbers[pnum] = saveNumber;
 	JoinedCount++;
 
 	InitPlayer(player, true);
@@ -156,7 +238,9 @@ void Join(uint8_t pnum)
 	ChangeVisionXY(player.getId(), player.position.tile);
 	StartStand(player, Direction::South);
 
-	std::printf("COOP join player %d at %d,%d level %d\n", pnum + 1, player.position.tile.x, player.position.tile.y, player.plrlevel);
+	EventPlrMsg(StrCat(player._pName, " joins the party"), UiFlags::ColorWhite);
+	std::printf("COOP join player %d %s class %d level %d slot %d at %d,%d dungeon level %d\n", pnum + 1, player._pName, static_cast<int>(player._pClass),
+	    static_cast<int>(player.getCharacterLevel()), hasSave ? static_cast<int>(saveNumber) : -1, player.position.tile.x, player.position.tile.y, player.plrlevel);
 }
 
 } // namespace
@@ -362,16 +446,30 @@ bool LocalCoopSaveNumber(const Player &player, uint32_t &saveNumber)
 
 void LocalCoopDrawHud(const Surface &out)
 {
-	if (JoinedCount == 0)
-		return;
 	constexpr int BoxWidth = 124;
 	constexpr int BoxHeight = 30;
 	constexpr int BarWidth = BoxWidth - 8;
 	int y = 6;
-	for (const Player &player : Players) {
-		if (!player.plractive || &player == MyPlayer || !IsLocalPlayer(player))
-			continue;
+	for (size_t pnum = 0; pnum < Players.size() && pnum < MAX_PLRS; pnum++) {
+		const Player &player = Players[pnum];
 		const int x = out.w() - BoxWidth - 6;
+		if (Choosing[pnum] >= 0 && !Joined[pnum]) {
+			constexpr int ChoiceWidth = 196;
+			constexpr int ChoiceHeight = 44;
+			const int cx = out.w() - ChoiceWidth - 6;
+			const HeroChoice &choice = Choices[Choosing[pnum]];
+			const std::string_view className = GetPlayerDataForClass(choice.hero.heroClass).className;
+			DrawHalfTransparentRectTo(out, cx, y, ChoiceWidth, ChoiceHeight);
+			DrawString(out, StrCat(pnum + 1, "  < ", choice.isNew ? "New hero" : choice.hero.name, " >"), Rectangle { { cx + 4, y + 2 }, { ChoiceWidth - 8, 14 } },
+			    { .flags = UiFlags::ColorWhitegold });
+			DrawString(out, choice.isNew ? std::string(className) : StrCat(className, ", level ", static_cast<int>(choice.hero.level)),
+			    Rectangle { { cx + 4, y + 15 }, { ChoiceWidth - 8, 14 } }, { .flags = UiFlags::ColorWhite });
+			DrawString(out, "A join   B back", Rectangle { { cx + 4, y + 28 }, { ChoiceWidth - 8, 14 } }, { .flags = UiFlags::ColorWhite });
+			y += ChoiceHeight + 4;
+			continue;
+		}
+		if (JoinedCount == 0 || !player.plractive || &player == MyPlayer || !IsLocalPlayer(player))
+			continue;
 		DrawHalfTransparentRectTo(out, x, y, BoxWidth, BoxHeight);
 		const bool dead = player.hasNoLife();
 		DrawString(out, StrCat(player.getId() + 1, " ", player._pName), Rectangle { { x + 4, y + 2 }, { BoxWidth - 8, 14 } },
@@ -442,6 +540,8 @@ void LocalCoopReset()
 	SDL_DC_SetPrimaryPad(0);
 	for (bool &hasSave : HasSave)
 		hasSave = false;
+	for (int &choosing : Choosing)
+		choosing = -1;
 	for (bool &joined : Joined)
 		joined = false;
 	JoinedCount = 0;
@@ -467,8 +567,26 @@ void LocalCoopProcessInput()
 
 		Player &player = Players[pnum];
 		if (!Joined[pnum]) {
-			if ((pressed & CONT_START) != 0 && !player.plractive && !MyPlayer->_pLvlChanging)
-				Join(pnum);
+			// Start opens the join box; left and right pick a hero; A joins, B closes it.
+			if (player.plractive || MyPlayer->_pLvlChanging) {
+				Choosing[pnum] = -1;
+			} else if (Choosing[pnum] < 0) {
+				if ((pressed & CONT_START) != 0) {
+					BuildChoices();
+					Choosing[pnum] = NextChoice(static_cast<int>(ChoiceCount) - 1, 1);
+				}
+			} else if ((pressed & CONT_DPAD_LEFT) != 0) {
+				Choosing[pnum] = NextChoice(Choosing[pnum], -1);
+			} else if ((pressed & CONT_DPAD_RIGHT) != 0) {
+				Choosing[pnum] = NextChoice(Choosing[pnum], 1);
+			} else if ((pressed & CONT_B) != 0) {
+				Choosing[pnum] = -1;
+			} else if ((pressed & (CONT_A | CONT_START)) != 0) {
+				const HeroChoice choice = Choices[Choosing[pnum]];
+				Choosing[pnum] = -1;
+				if (!ChoiceIsTaken(choice))
+					Join(pnum, choice);
+			}
 			continue;
 		}
 		if ((pressed & CONT_START) != 0)

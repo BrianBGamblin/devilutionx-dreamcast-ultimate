@@ -873,6 +873,66 @@ void pfile_read_player_from_save(uint32_t saveNum, Player &player)
 	CalcPlrInv(player, false);
 }
 
+size_t pfile_coop_list_heroes(CoopSavedHero *heroes, size_t max)
+{
+	size_t count = 0;
+	for (uint32_t i = 0; i < GetPlatformSaveSlotCount() && count < max; i++) {
+		std::optional<SaveReader> archive = OpenSaveArchive(i);
+		if (!archive)
+			continue;
+		PlayerPack pkplr;
+		if (!ReadHero(*archive, &pkplr))
+			continue;
+		CoopSavedHero &hero = heroes[count++];
+		hero.saveNumber = i;
+		CopyUtf8(hero.name, pkplr.pName, sizeof(hero.name));
+		hero.heroClass = static_cast<HeroClass>(pkplr.pClass);
+		hero.level = pkplr.pLevel;
+	}
+	return count;
+}
+
+bool pfile_coop_read_hero(uint32_t saveNum, Player &player)
+{
+	PlayerPack pkplr;
+	{
+		std::optional<SaveReader> archive = OpenSaveArchive(saveNum);
+		if (!archive || !ReadHero(*archive, &pkplr))
+			return false;
+	}
+	UnPackPlayer(pkplr, player);
+	// The item loader reads from "the" save slot.
+	const uint32_t savedSaveNumber = gSaveNumber;
+	gSaveNumber = saveNum;
+	LoadHeroItems(player);
+	gSaveNumber = savedSaveNumber;
+	RemoveAllInvalidItems(player);
+	CalcPlrInv(player, false);
+	return true;
+}
+
+bool pfile_coop_create_hero(Player &player, uint32_t &saveNum)
+{
+	const uint32_t slots = GetPlatformSaveSlotCount();
+	for (saveNum = 0; saveNum < slots; saveNum++) {
+		if (!OpenSaveArchive(saveNum))
+			break;
+	}
+	if (saveNum >= slots)
+		return false;
+
+	SaveWriter saveWriter = GetSaveWriter(saveNum);
+	saveWriter.RemoveHashEntries(GetFileName);
+	PlayerPack pkplr;
+	PackPlayer(pkplr, player);
+	EncodeHero(saveWriter, &pkplr);
+	if (!gbVanilla) {
+		SaveHotkeys(saveWriter, player);
+		SaveHeroItems(saveWriter, player);
+	}
+	return true;
+}
+
 void pfile_save_level()
 {
 	SaveWriter saveWriter = GetSaveWriter(gSaveNumber);
