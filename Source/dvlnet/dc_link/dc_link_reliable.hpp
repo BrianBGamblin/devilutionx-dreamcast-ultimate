@@ -129,6 +129,9 @@ public:
 	/** Tells the other side and stops. Bytes still queued are discarded. */
 	void Close(uint32_t now);
 
+	/** The line under the link is gone (the modem lost its carrier). */
+	void Abort(const char *problem);
+
 	/** Bytes that arrived on the line. */
 	void Input(const uint8_t *data, size_t size, uint32_t now);
 

@@ -311,6 +311,18 @@ void ReliableLink::Close(uint32_t now)
 	lastSent_ = now;
 }
 
+void ReliableLink::Abort(const char *problem)
+{
+	if (state_ == State::Closed || state_ == State::Lost)
+		return;
+	if (state_ == State::Hello) {
+		state_ = State::Closed;
+		return;
+	}
+	closesOwed_ = 0;
+	Lose(problem);
+}
+
 uint32_t ReliableLink::SessionKey() const
 {
 	// Frames of another session (a console that was restarted, a failed rate switch) fail the

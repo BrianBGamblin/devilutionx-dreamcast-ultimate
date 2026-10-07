@@ -1,28 +1,38 @@
 /**
  * @file dvlnet/dc_link/dc_link_tcp.cpp
- * @brief System-link transport over Ethernet: TCP on KallistiOS sockets
+ * @brief System-link transport over Ethernet: TCP on KallistiOS sockets, with LAN discovery
  *
- * DRAFT. Never compiled, never run. Not in any CMake file; see DESIGN.md in this folder.
- * Every "TODO(unverified)" marks something taken from reading KallistiOS, not from a test.
+ * Never run. Every "TODO(hardware)" marks something taken from reading KallistiOS, not from a
+ * test; the Ethernet path can be tried on two emulators first (DESIGN.md, "Testing").
  *
  * Lessons carried over from the HoMM3 netplay work (HoMM3-Ultimate\goda\net.c, NETPLAY.md):
  *  - The adapter drivers are started here, on demand, not with INIT_NET at boot: a console with
  *    no adapter, or no router, must not wait for an address every time the game starts.
  *  - The receive buffer is raised before the connection is made. KallistiOS's default window is
  *    8 KB; it shut during bursts and the emulator's stack then lost a segment for good.
- *  - This file assumes the patched TCP (HoMM3's kos_net_tcp.c) is linked in place of the stock
- *    net_tcp.o. Stock KallistiOS appends out-of-order segments to the stream: with it, a single
- *    lost packet corrupts the game stream silently.
+ *  - This file needs the patched TCP (platform/dreamcast/kos_net_tcp.c) linked in place of the
+ *    stock net_tcp.o. Stock KallistiOS appends out-of-order segments to the stream: with it, a
+ *    single lost packet corrupts the game stream silently.
+ *
+ * Addresses. Two consoles on one cable have no router to hand out addresses, and KallistiOS
+ * would wait a minute for one. So the adapter is first given a link-local address made from
+ * its hardware address (169.254.x.y), which lets the stack start at once; then a router is
+ * asked in the background and, if one answers within a few seconds, its address replaces the
+ * first. Hosts are found by broadcast either way, so nobody has to know which case applies.
+ *
+ * The same code runs unchanged over a dial-up internet connection (PPP): if a network device
+ * with an address is already up when Prepare() is called, it is used as it is.
  */
 #ifdef __DREAMCAST__
 
 #include "dvlnet/dc_link/dc_link_transport.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
-#include <vector>
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -32,102 +42,181 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-#include <arch/timer.h>
 #include <dc/net/broadband_adapter.h>
 #include <dc/net/lan_adapter.h>
 #include <kos/net.h>
+#include <kos/thread.h>
+#include <kos/timer.h>
+
+extern "C" {
+/** KallistiOS, kernel/net/net_dhcp.h (not installed): asks for an address, waits up to 60 s. */
+int net_dhcp_request(uint32_t required_address);
+}
 
 namespace devilution::net::dc_link {
 
 namespace {
 
 /**
- * Receive buffer per connection, allocated by KallistiOS from the heap (range 256 to 65535,
- * net_tcp.c SO_RCVBUF). HoMM3 used 64 KB. Here a host holds up to three of them.
- * TODO(unverified): measure the largest burst a joiner receives (the level deltas, msg.cpp
- * DeltaExportData) and choose from that.
+ * Receive buffer per connection, allocated by KallistiOS from the heap (256 to 65535). The
+ * largest thing that arrives at once is the level state sent to a joiner; with the window
+ * update in our TCP a full buffer only slows the sender down, it loses nothing.
  */
-constexpr uint32_t ReceiveBufferSize = 32 * 1024;
+constexpr uint32_t ReceiveBufferSize = 16 * 1024;
+/** Send buffer per connection inside KallistiOS; what does not fit waits in our own queue. */
+constexpr uint32_t SendBufferSize = 8 * 1024;
 
 /**
  * Bytes that may wait for one connection before it is given up as dead. The largest honest
- * backlog is the level deltas sent to a joiner in one game tick.
- * TODO(unverified): 256 KB is a guess that covers uncompressed deltas of a 24-level game; it is
- * also a quarter of the spare heap. Lower it once delta compression is on (DESIGN.md section 4).
+ * backlog is the level state sent to a joiner in one game tick (DESIGN.md, "Bandwidth").
  */
 constexpr size_t MaxQueuedBytes = 256 * 1024;
 
-/** Stop compacting the queue below this many sent bytes: not worth the copy. */
-constexpr size_t CompactThreshold = 4096;
+/** How long Prepare() waits for a router before going on with the link-local address. */
+constexpr uint32_t RouterWaitMs = 6000;
+constexpr uint32_t ConnectTimeoutMs = 8000;
+
+// Discovery: one UDP datagram each way on the game's port number.
+constexpr uint8_t SearchMagic[4] = { 'D', 'V', 'L', '?' };
+constexpr uint8_t AnswerMagic[4] = { 'D', 'V', 'L', '!' };
+constexpr uint8_t DiscoveryVersion = 1;
+/** magic, version, size of what follows */
+constexpr size_t DiscoveryHeader = 6;
+constexpr int MaxFound = 6;
+/** A host that has not answered for this long is off the list. */
+constexpr uint32_t FoundLifetimeMs = 7000;
+
+uint32_t Now()
+{
+	return static_cast<uint32_t>(timer_ms_gettime64());
+}
 
 bool WouldBlock(int error)
 {
 	return error == EWOULDBLOCK || error == EAGAIN;
 }
 
+/** Set once the background request to the router has returned. */
+volatile bool RouterAnswered;
+volatile bool RouterAsked;
+
+void *AskRouter(void * /*unused*/)
+{
+	// TODO(hardware): asks with a link-local address already set. Read from net_dhcp.c: the
+	// request does not use the current address, and on success net_dhcp_bind() overwrites
+	// address, mask, gateway and broadcast. On failure they are left alone.
+	net_dhcp_request(0);
+	RouterAnswered = true;
+	return nullptr;
+}
+
+/** Output that the socket did not take at once: a plain block, grown on demand. */
+struct OutputQueue {
+	uint8_t *data = nullptr;
+	size_t capacity = 0;
+	size_t size = 0;
+	size_t sent = 0;
+
+	bool Append(const uint8_t *bytes, size_t count)
+	{
+		if (size - sent + count > MaxQueuedBytes)
+			return false;
+		if (sent != 0) {
+			std::memmove(data, data + sent, size - sent);
+			size -= sent;
+			sent = 0;
+		}
+		if (size + count > capacity) {
+			size_t wanted = capacity != 0 ? capacity : 4096;
+			while (wanted < size + count)
+				wanted *= 2;
+			auto *grown = static_cast<uint8_t *>(std::realloc(data, wanted));
+			if (grown == nullptr)
+				return false;
+			data = grown;
+			capacity = wanted;
+		}
+		std::memcpy(data + size, bytes, count);
+		size += count;
+		return true;
+	}
+
+	void Free()
+	{
+		std::free(data);
+		data = nullptr;
+		capacity = size = sent = 0;
+	}
+};
+
 class TcpTransport final : public Transport {
 public:
 	~TcpTransport() override
 	{
 		Shutdown();
+		CloseSocket(searchFd_);
 	}
 
-	bool Start() override
+	[[nodiscard]] const char *Name() const override
+	{
+		return "Ethernet";
+	}
+
+	bool Prepare(Progress &progress) override
 	{
 		if (started_)
 			return true;
 
-		// Both calls only register a driver; they fail quietly when the adapter is absent.
-		bba_init();
-		la_init();
+		if (net_default_dev == nullptr || net_default_dev->ip_addr[0] == 0) {
+			progress.Say("Looking for the network adapter...");
+			// Both calls only register a driver; they fail quietly when the adapter is absent.
+			bba_init();
+			la_init();
 
-		// TODO(unverified): net_init(0) asks a router for an address and waits up to 60 seconds
-		// (net_dhcp.c) when nobody answers, as on a direct cable between two consoles. Before
-		// this ships: run it on a thread with a "Looking for the network..." screen, and give
-		// the direct-cable case fixed addresses (net_core.c skips the request if the device
-		// already has one).
-		if (net_init(0) < 0 || net_default_dev == nullptr) {
-			error_ = "No network adapter found.";
-			return false;
+			netif_t *device = nullptr;
+			netif_t *each;
+			LIST_FOREACH(each, net_get_if_list(), if_list)
+			{
+				if ((each->flags & NETIF_REGISTERED) != 0)
+					device = each;
+			}
+			if (device == nullptr) {
+				error_ = "No Broadband Adapter or LAN adapter found.";
+				return false;
+			}
+			// With an address already set, net_init() does not wait for a router (net_core.c).
+			if (device->ip_addr[0] == 0)
+				SetLinkLocalAddress(*device);
+			if (net_init(0) < 0 || net_default_dev == nullptr) {
+				error_ = "The network adapter did not start.";
+				return false;
+			}
+
+			if (!RouterAsked) {
+				RouterAsked = true;
+				// Detached and never stopped: the wait inside is up to a minute and cannot
+				// be interrupted, and it touches nothing of ours.
+				if (thd_create(true, &AskRouter, nullptr) == nullptr)
+					RouterAnswered = true;
+			}
+			progress.Say("Asking the router for an address...");
+			const uint32_t start = Now();
+			while (!RouterAnswered && Now() - start < RouterWaitMs && !progress.cancel)
+				thd_sleep(50);
 		}
+
 		if (net_default_dev->ip_addr[0] == 0) {
 			error_ = "The network gave this console no address.";
 			return false;
 		}
 		started_ = true;
+		OpenSearchSocket();
 		return true;
 	}
 
-	void Shutdown() override
+	bool Host(std::string_view /*option*/, Progress &progress) override
 	{
-		for (link_t i = 0; i < MaxLinks; i++)
-			Close(i);
-		if (listenFd_ >= 0) {
-			close(listenFd_);
-			listenFd_ = -1;
-		}
-		// The network stack is left running: stopping and restarting it is untested, and the
-		// drivers' memory is static anyway.
-	}
-
-	[[nodiscard]] std::string_view LastError() const override
-	{
-		return error_;
-	}
-
-	[[nodiscard]] std::string LocalAddress() const override
-	{
-		if (!started_ || net_default_dev == nullptr)
-			return {};
-		const uint8_t *ip = net_default_dev->ip_addr;
-		char text[16];
-		std::snprintf(text, sizeof(text), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
-		return text;
-	}
-
-	bool Listen(uint16_t port) override
-	{
-		if (!Start())
+		if (!Prepare(progress))
 			return false;
 		if (listenFd_ >= 0)
 			return true;
@@ -138,18 +227,14 @@ public:
 			return false;
 		}
 
-		// Accepted connections copy the listening socket's buffer sizes (net_tcp.c, accept), so
-		// the size is set here, and before listen(): the socket keeps its buffers and its
-		// waiting-connections list in one union, and setting the size afterwards would hand
-		// realloc() a pointer that is not a buffer.
-		// TODO(unverified): for the same reason the buffer allocated by this call appears to be
-		// lost when listen() takes the union over (32 KB leaked per hosted game). Check, and if
-		// so set rcvbuf_sz without allocating in our copy of net_tcp.c.
-		SetReceiveBuffer(fd);
+		// Accepted connections copy the listening socket's buffer sizes (net_tcp.c, accept),
+		// so they are set here, and before listen(): a socket keeps its buffers and its list of
+		// waiting connections in the same memory.
+		SetBufferSizes(fd);
 
 		sockaddr_in address {};
 		address.sin_family = AF_INET;
-		address.sin_port = htons(port);
+		address.sin_port = htons(DefaultPort);
 		address.sin_addr.s_addr = htonl(INADDR_ANY);
 		if (bind(fd, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) < 0
 		    || listen(fd, MaxLinks) < 0
@@ -160,6 +245,110 @@ public:
 		}
 		listenFd_ = fd;
 		return true;
+	}
+
+	link_t Join(std::string_view address, Progress &progress) override
+	{
+		if (!Prepare(progress))
+			return NoLink;
+
+		const link_t link = FreeLink();
+		if (link == NoLink) {
+			error_ = "Too many connections.";
+			return NoLink;
+		}
+
+		sockaddr_in target {};
+		target.sin_family = AF_INET;
+		target.sin_port = htons(DefaultPort);
+		char addressText[32];
+		std::snprintf(addressText, sizeof(addressText), "%.*s", static_cast<int>(address.size()), address.data());
+		if (inet_pton(AF_INET, addressText, &target.sin_addr) != 1) {
+			// Names are not looked up: a pad cannot type one, and it keeps the resolver out.
+			error_ = "That is not an address. It has four numbers, like 192.168.1.23.";
+			return NoLink;
+		}
+
+		const int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+		if (fd < 0) {
+			error_ = "Could not open a network socket.";
+			return NoLink;
+		}
+		SetBufferSizes(fd);
+
+		// TODO(hardware): HoMM3 connected with a blocking connect() on its own thread. The
+		// non-blocking form is read from net_tcp.c (it returns -1 with EINPROGRESS, and poll()
+		// reports the socket writable once the handshake is done) but has not been run. It is
+		// used because the blocking call cannot be cancelled and waits 30 s on a wrong address.
+		if (!SetNonBlocking(fd)) {
+			error_ = "Could not open a network socket.";
+			close(fd);
+			return NoLink;
+		}
+		char message[sizeof(progress.text)];
+		std::snprintf(message, sizeof(message), "Connecting to %s...", addressText);
+		progress.Say(message);
+		if (connect(fd, reinterpret_cast<const sockaddr *>(&target), sizeof(target)) < 0
+		    && errno != EINPROGRESS) {
+			error_ = "Could not reach the other console. Check the address and the cable.";
+			close(fd);
+			return NoLink;
+		}
+
+		const uint32_t start = Now();
+		while (true) {
+			pollfd waiting {};
+			waiting.fd = fd;
+			waiting.events = POLLOUT;
+			const int ready = poll(&waiting, 1, 50);
+			if (ready > 0 && (waiting.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
+				error_ = "The other console refused the connection. Is it hosting a game?";
+				close(fd);
+				return NoLink;
+			}
+			if (ready > 0 && (waiting.revents & POLLOUT) != 0)
+				break;
+			if (progress.cancel) {
+				error_ = "Cancelled.";
+				close(fd);
+				return NoLink;
+			}
+			if (Now() - start >= ConnectTimeoutMs) {
+				error_ = "No answer from the other console. Check the address and the cable.";
+				close(fd);
+				return NoLink;
+			}
+		}
+
+		SetNoDelay(fd);
+		links_[link].fd = fd;
+		return link;
+	}
+
+	void Shutdown() override
+	{
+		for (link_t i = 0; i < MaxLinks; i++)
+			Close(i);
+		CloseSocket(listenFd_);
+		announceSize_ = 0;
+		// The network stack is left running: stopping and restarting it is untested, and the
+		// drivers' memory is static anyway. The search socket stays for the next visit to the menu.
+	}
+
+	[[nodiscard]] const char *LastError() const override
+	{
+		return error_;
+	}
+
+	void LocalAddress(char *text, size_t size) const override
+	{
+		if (size == 0)
+			return;
+		text[0] = '\0';
+		if (!started_ || net_default_dev == nullptr)
+			return;
+		const uint8_t *ip = net_default_dev->ip_addr;
+		std::snprintf(text, size, "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
 	}
 
 	link_t Accept() override
@@ -179,76 +368,7 @@ public:
 			return NoLink;
 		}
 		SetNoDelay(fd);
-		Open(link, fd);
-		return link;
-	}
-
-	link_t Connect(std::string_view address, uint16_t port, uint32_t timeoutMs) override
-	{
-		if (!Start())
-			return NoLink;
-
-		const link_t link = FreeLink();
-		if (link == NoLink) {
-			error_ = "Too many connections.";
-			return NoLink;
-		}
-
-		sockaddr_in target {};
-		target.sin_family = AF_INET;
-		target.sin_port = htons(port);
-		const std::string addressText(address); // inet_pton wants a terminated string
-		if (inet_pton(AF_INET, addressText.c_str(), &target.sin_addr) != 1) {
-			// Names are not looked up: a pad cannot type one, and it keeps getaddrinfo out.
-			error_ = "That is not an address. It has four numbers, like 192.168.1.23.";
-			return NoLink;
-		}
-
-		const int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-		if (fd < 0) {
-			error_ = "Could not open a network socket.";
-			return NoLink;
-		}
-		SetReceiveBuffer(fd);
-
-		// TODO(unverified): HoMM3 connected with a blocking connect() on its own thread. A
-		// non-blocking connect() is read from net_tcp.c (it returns -1 with EINPROGRESS, and
-		// poll() reports the socket writable once the handshake is done) but has not been run.
-		// The blocking call would freeze the menu for 30 seconds on a wrong address.
-		if (!SetNonBlocking(fd)) {
-			error_ = "Could not open a network socket.";
-			close(fd);
-			return NoLink;
-		}
-		if (connect(fd, reinterpret_cast<const sockaddr *>(&target), sizeof(target)) < 0
-		    && errno != EINPROGRESS) {
-			error_ = "Could not reach the other console.";
-			close(fd);
-			return NoLink;
-		}
-
-		const uint64_t deadline = timer_ms_gettime64() + timeoutMs;
-		while (true) {
-			pollfd waiting {};
-			waiting.fd = fd;
-			waiting.events = POLLOUT;
-			const int ready = poll(&waiting, 1, 50);
-			if (ready > 0 && (waiting.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
-				error_ = "The other console refused the connection. Is it hosting a game?";
-				close(fd);
-				return NoLink;
-			}
-			if (ready > 0 && (waiting.revents & POLLOUT) != 0)
-				break;
-			if (timer_ms_gettime64() >= deadline) {
-				error_ = "No answer from the other console. Check the address and the cable.";
-				close(fd);
-				return NoLink;
-			}
-		}
-
-		SetNoDelay(fd);
-		Open(link, fd);
+		links_[link].fd = fd;
 		return link;
 	}
 
@@ -259,7 +379,7 @@ public:
 		Link &l = links_[link];
 
 		// Nothing waiting: try the wire first and queue only what did not fit.
-		if (l.queue.empty()) {
+		if (l.queue.size == l.queue.sent) {
 			const ssize_t sent = send(l.fd, data, size, MSG_DONTWAIT);
 			if (sent < 0 && !WouldBlock(errno)) {
 				Drop(link);
@@ -273,13 +393,12 @@ public:
 				return true;
 		}
 
-		if (l.queue.size() - l.sent + size > MaxQueuedBytes) {
-			// The other side has stopped reading. Better a clean "player dropped" than a game
-			// that eats the heap.
+		if (!l.queue.Append(data, size)) {
+			// The other side has stopped reading (or memory ran out). Better a clean "player
+			// dropped" than a game that eats the heap.
 			Drop(link);
 			return false;
 		}
-		l.queue.insert(l.queue.end(), data, data + size);
 		return true;
 	}
 
@@ -307,6 +426,7 @@ public:
 			if (IsOpen(i))
 				Flush(i);
 		}
+		PollSearchSocket();
 	}
 
 	[[nodiscard]] bool IsOpen(link_t link) const override
@@ -319,25 +439,87 @@ public:
 		if (!IsOpen(link))
 			return;
 		// One last push, so a "you were dropped" or "leaving" packet has a chance to go out.
-		// TODO(unverified): whether close() on a KallistiOS socket still delivers what is in
-		// its send buffer has not been checked. tcp_client polls once before closing for the
-		// same reason (tcp_client.cpp, SNetLeaveGame).
+		// TODO(hardware): whether close() on a KallistiOS socket still delivers what is in its
+		// send buffer has not been checked. tcp_client polls once before closing for the same
+		// reason (tcp_client.cpp, SNetLeaveGame).
 		Flush(link);
 		Drop(link);
+	}
+
+	[[nodiscard]] int MaxPlayers() const override
+	{
+		return 4;
+	}
+
+	[[nodiscard]] uint32_t BytesPerSecond() const override
+	{
+		return 0;
+	}
+
+	void Announce(const uint8_t *info, size_t size) override
+	{
+		announceSize_ = static_cast<uint8_t>(std::min(size, sizeof(announce_)));
+		std::memcpy(announce_, info, announceSize_);
+	}
+
+	void Search() override
+	{
+		if (searchFd_ < 0)
+			return;
+		uint8_t packet[DiscoveryHeader];
+		std::memcpy(packet, SearchMagic, 4);
+		packet[4] = DiscoveryVersion;
+		packet[5] = 0;
+		Broadcast(packet, sizeof(packet));
+	}
+
+	int Found(FoundHost *hosts, int max) override
+	{
+		PollSearchSocket();
+		const uint32_t now = Now();
+		int count = 0;
+		for (const FoundEntry &entry : found_) {
+			if (entry.host.address[0] == '\0' || now - entry.heard > FoundLifetimeMs)
+				continue;
+			if (count < max)
+				hosts[count++] = entry.host;
+		}
+		return count;
 	}
 
 private:
 	struct Link {
 		int fd = -1;
-		/** Bytes accepted by Send() that the socket has not taken yet; the first `sent` are gone. */
-		std::vector<uint8_t> queue;
-		size_t sent = 0;
+		OutputQueue queue;
+	};
+	struct FoundEntry {
+		FoundHost host {};
+		uint32_t heard = 0;
 	};
 
 	std::array<Link, MaxLinks> links_;
 	int listenFd_ = -1;
+	int searchFd_ = -1;
 	bool started_ = false;
 	const char *error_ = "";
+	uint8_t announce_[sizeof(FoundHost::info)];
+	uint8_t announceSize_ = 0;
+	std::array<FoundEntry, MaxFound> found_;
+
+	/** 169.254.x.y from the adapter's hardware address (the last two of its six bytes). */
+	static void SetLinkLocalAddress(netif_t &device)
+	{
+		device.ip_addr[0] = 169;
+		device.ip_addr[1] = 254;
+		// 1 to 254: the first and last 256 addresses of the range are reserved.
+		device.ip_addr[2] = static_cast<uint8_t>(1 + device.mac_addr[4] % 254);
+		device.ip_addr[3] = device.mac_addr[5];
+		const uint8_t mask[4] = { 255, 255, 0, 0 };
+		const uint8_t broadcast[4] = { 169, 254, 255, 255 };
+		std::memcpy(device.netmask, mask, 4);
+		std::memcpy(device.broadcast, broadcast, 4);
+		std::memset(device.gateway, 0, 4);
+	}
 
 	[[nodiscard]] link_t FreeLink() const
 	{
@@ -348,31 +530,26 @@ private:
 		return NoLink;
 	}
 
-	void Open(link_t link, int fd)
+	static void CloseSocket(int &fd)
 	{
-		Link &l = links_[link];
-		l.fd = fd;
-		l.queue.clear();
-		l.sent = 0;
+		if (fd >= 0)
+			close(fd);
+		fd = -1;
 	}
 
 	/** Closes the socket and forgets the queue, without trying to send anything more. */
 	void Drop(link_t link)
 	{
 		Link &l = links_[link];
-		if (l.fd >= 0)
-			close(l.fd);
-		l.fd = -1;
-		l.sent = 0;
-		// Give the memory back, not just the length: a delta burst can leave this at 100 KB.
-		std::vector<uint8_t>().swap(l.queue);
+		CloseSocket(l.fd);
+		l.queue.Free();
 	}
 
 	void Flush(link_t link)
 	{
 		Link &l = links_[link];
-		while (l.sent < l.queue.size()) {
-			const ssize_t sent = send(l.fd, l.queue.data() + l.sent, l.queue.size() - l.sent, MSG_DONTWAIT);
+		while (l.queue.sent < l.queue.size) {
+			const ssize_t sent = send(l.fd, l.queue.data + l.queue.sent, l.queue.size - l.queue.sent, MSG_DONTWAIT);
 			if (sent < 0) {
 				if (!WouldBlock(errno))
 					Drop(link);
@@ -380,16 +557,13 @@ private:
 			}
 			if (sent == 0)
 				return;
-			l.sent += static_cast<size_t>(sent);
+			l.queue.sent += static_cast<size_t>(sent);
 		}
-
-		if (l.sent == l.queue.size()) {
-			l.queue.clear();
-			l.sent = 0;
-		} else if (l.sent >= CompactThreshold) {
-			l.queue.erase(l.queue.begin(), l.queue.begin() + static_cast<std::ptrdiff_t>(l.sent));
-			l.sent = 0;
-		}
+		// Empty again: give a burst's memory back, keep an ordinary block.
+		if (l.queue.capacity > 16 * 1024)
+			l.queue.Free();
+		else
+			l.queue.size = l.queue.sent = 0;
 	}
 
 	static bool SetNonBlocking(int fd)
@@ -401,11 +575,15 @@ private:
 		return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) >= 0;
 	}
 
-	static void SetReceiveBuffer(int fd)
+	static void SetBufferSizes(int fd)
 	{
-		// The option is exactly a uint32_t (net_tcp.c rejects any other size).
+		// Each option is exactly a uint32_t (net_tcp.c rejects any other size). Our copy of
+		// net_tcp.c only notes the sizes for a socket that is not connected yet; the stock one
+		// allocates here and again in connect(), losing the first block.
 		uint32_t size = ReceiveBufferSize;
 		setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, sizeof(size));
+		size = SendBufferSize;
+		setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, sizeof(size));
 	}
 
 	static void SetNoDelay(int fd)
@@ -414,6 +592,99 @@ private:
 		// segments. Set anyway, so the code stays right if this is ever built for another stack.
 		int on = 1;
 		setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
+	}
+
+	void OpenSearchSocket()
+	{
+		if (searchFd_ >= 0)
+			return;
+		const int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+		if (fd < 0)
+			return; // no discovery; the address can still be entered by hand
+		sockaddr_in address {};
+		address.sin_family = AF_INET;
+		address.sin_port = htons(DefaultPort);
+		address.sin_addr.s_addr = htonl(INADDR_ANY);
+		if (bind(fd, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) < 0 || !SetNonBlocking(fd)) {
+			close(fd);
+			return;
+		}
+		searchFd_ = fd;
+	}
+
+	void Broadcast(const uint8_t *packet, size_t size)
+	{
+		// To everybody on the cable, whatever their address: a console still on its
+		// link-local address and one that has the router's hear each other this way.
+		// KallistiOS sends 255.255.255.255 to the Ethernet broadcast address and does not ask
+		// for SO_BROADCAST (net_ipv4.c, net_udp.c). TODO(hardware): check on a real switch.
+		sockaddr_in everybody {};
+		everybody.sin_family = AF_INET;
+		everybody.sin_port = htons(DefaultPort);
+		everybody.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+		sendto(searchFd_, packet, size, MSG_DONTWAIT, reinterpret_cast<const sockaddr *>(&everybody), sizeof(everybody));
+	}
+
+	void PollSearchSocket()
+	{
+		if (searchFd_ < 0)
+			return;
+		// A few per call: enough for a full list of hosts, and a flood cannot hold the game up.
+		for (int i = 0; i < 8; i++) {
+			uint8_t packet[DiscoveryHeader + sizeof(FoundHost::info)];
+			sockaddr_in from {};
+			socklen_t fromSize = sizeof(from);
+			const ssize_t size = recvfrom(searchFd_, packet, sizeof(packet), MSG_DONTWAIT, reinterpret_cast<sockaddr *>(&from), &fromSize);
+			if (size < static_cast<ssize_t>(DiscoveryHeader))
+				return;
+			if (packet[4] != DiscoveryVersion)
+				continue;
+
+			if (std::memcmp(packet, SearchMagic, 4) == 0) {
+				if (listenFd_ < 0 || announceSize_ == 0)
+					continue;
+				uint8_t answer[DiscoveryHeader + sizeof(announce_)];
+				std::memcpy(answer, AnswerMagic, 4);
+				answer[4] = DiscoveryVersion;
+				answer[5] = announceSize_;
+				std::memcpy(answer + DiscoveryHeader, announce_, announceSize_);
+				// Broadcast too: a direct answer needs the asker's address to be reachable
+				// from ours, which it is not while one of the two is still link-local.
+				Broadcast(answer, DiscoveryHeader + announceSize_);
+			} else if (std::memcmp(packet, AnswerMagic, 4) == 0) {
+				const size_t infoSize = packet[5];
+				if (infoSize > sizeof(FoundHost::info) || static_cast<size_t>(size) < DiscoveryHeader + infoSize)
+					continue;
+				if (listenFd_ >= 0)
+					continue; // our own answer, or another host's: a host is not looking
+				Remember(from, packet + DiscoveryHeader, infoSize);
+			}
+		}
+	}
+
+	void Remember(const sockaddr_in &from, const uint8_t *info, size_t infoSize)
+	{
+		char address[sizeof(FoundHost::address)];
+		const auto *ip = reinterpret_cast<const uint8_t *>(&from.sin_addr.s_addr);
+		std::snprintf(address, sizeof(address), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+
+		const uint32_t now = Now();
+		FoundEntry *slot = nullptr;
+		for (FoundEntry &entry : found_) {
+			if (std::strcmp(entry.host.address, address) == 0) {
+				slot = &entry;
+				break;
+			}
+			// Otherwise the first free or expired place.
+			if (slot == nullptr && (entry.host.address[0] == '\0' || now - entry.heard > FoundLifetimeMs))
+				slot = &entry;
+		}
+		if (slot == nullptr)
+			return;
+		std::memcpy(slot->host.address, address, sizeof(address));
+		std::memcpy(slot->host.info, info, infoSize);
+		slot->host.infoSize = static_cast<uint8_t>(infoSize);
+		slot->heard = now;
 	}
 };
 
