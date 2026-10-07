@@ -330,6 +330,7 @@ void PumpInputScript()
 			    static_cast<unsigned>(GameStackPeak()), static_cast<unsigned>(vram.used), static_cast<unsigned>(vram.free));
 			std::printf("LITTILES hits=%u misses=%u\n", static_cast<unsigned>(LitTileStats.hits), static_cast<unsigned>(LitTileStats.misses));
 			LitTileStats = {};
+			std::printf("RUMBLES %u\n", RumblesSent);
 			dc_aligncheck_dump();
 			if (entry.code != 0)
 				dc_memtrack_dump();

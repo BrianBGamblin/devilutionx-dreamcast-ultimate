@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <string>
@@ -287,8 +288,60 @@ std::unique_ptr<std::byte[]> ReadCompressedFile(const char *path, size_t &outSiz
 	return DecodeSaveContainer(fileBytes.get(), fileSize, outSize, path);
 }
 
-// Blank 32x32 icon (4bpp = 512 bytes) for VMU file display.
-static uint8_t g_blankIcon[512] = { 0 };
+// 32x32 icon, 4 bits per pixel, for the console's memory card screen: a red pentagram in a
+// ring on black, drawn here rather than stored.
+static uint8_t g_icon[512];
+static bool g_iconDrawn = false;
+
+static void IconPixel(int x, int y, uint8_t color)
+{
+	if (x < 0 || y < 0 || x > 31 || y > 31)
+		return;
+	uint8_t &cell = g_icon[y * 16 + x / 2];
+	cell = (x % 2 == 0) ? static_cast<uint8_t>((cell & 0x0F) | (color << 4)) : static_cast<uint8_t>((cell & 0xF0) | color);
+}
+
+static void IconLine(int x0, int y0, int x1, int y1, uint8_t color)
+{
+	const int steps = std::max(std::abs(x1 - x0), std::abs(y1 - y0));
+	for (int i = 0; i <= steps; i++)
+		IconPixel(x0 + (x1 - x0) * i / std::max(steps, 1), y0 + (y1 - y0) * i / std::max(steps, 1), color);
+}
+
+static void DrawIcon()
+{
+	if (g_iconDrawn)
+		return;
+	g_iconDrawn = true;
+	// ring: points within half a pixel of radius 14.5 around the centre
+	for (int y = 0; y < 32; y++) {
+		for (int x = 0; x < 32; x++) {
+			const int dx = 2 * x - 31;
+			const int dy = 2 * y - 31;
+			const int d = dx * dx + dy * dy;
+			if (d >= 27 * 27 && d <= 30 * 30)
+				IconPixel(x, y, 1);
+		}
+	}
+	// pentagram, point down: five points on the ring, each joined to the second next
+	static const int8_t px[5] = { 15, 28, 23, 8, 3 };
+	static const int8_t py[5] = { 29, 20, 4, 4, 20 };
+	for (int i = 0; i < 5; i++)
+		IconLine(px[i], py[i], px[(i + 2) % 5], py[(i + 2) % 5], 2);
+}
+
+/** What the console's memory card screen says about one of our files, from its name. */
+static const char *DescribeFile(const char *filename)
+{
+	const char *dot = std::strrchr(filename, '.');
+	if (std::strstr(filename, "cfg") != nullptr)
+		return "Diablo: settings";
+	if (dot != nullptr && std::strcmp(dot, ".he") == 0)
+		return "Diablo: hero";
+	if (dot != nullptr && std::strcmp(dot, ".ga") == 0)
+		return "Diablo: saved game";
+	return "Diablo: dungeon levels";
+}
 
 bool WriteToVmu(const char *vmuPath, const char *filename,
     const std::byte *data, size_t size)
@@ -305,12 +358,17 @@ bool WriteToVmu(const char *vmuPath, const char *filename,
 
 	vmu_pkg_t pkg;
 	std::memset(&pkg, 0, sizeof(pkg));
-	std::strncpy(pkg.desc_short, "DevilutionX", sizeof(pkg.desc_short) - 1);
-	std::strncpy(pkg.desc_long, "DevilutionX Save Data", sizeof(pkg.desc_long) - 1);
+	DrawIcon();
+	std::strncpy(pkg.desc_short, "DIABLO", sizeof(pkg.desc_short) - 1);
+	std::strncpy(pkg.desc_long, DescribeFile(filename), sizeof(pkg.desc_long) - 1);
 	std::strncpy(pkg.app_id, "DevilutionX", sizeof(pkg.app_id) - 1);
+	// ARGB4444: black, dark red (ring), bright red (pentagram)
+	pkg.icon_pal[0] = 0xF000;
+	pkg.icon_pal[1] = 0xF700;
+	pkg.icon_pal[2] = 0xFE10;
 	pkg.icon_cnt = 1;
 	pkg.icon_anim_speed = 0;
-	pkg.icon_data = g_blankIcon;
+	pkg.icon_data = g_icon;
 	pkg.eyecatch_type = VMUPKG_EC_NONE;
 
 	const std::string fullPath = std::string(vmuPath) + filename;

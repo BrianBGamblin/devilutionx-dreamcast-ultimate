@@ -1050,7 +1050,7 @@ std::string_view MaskTypeToString(MaskType maskType)
 // Lit tile cache: a partly lit tile costs a table lookup per pixel, and the same few floor and
 // wall pieces at the same few light levels fill the screen frame after frame. Each (tile, light
 // table) pair is run through its table once and kept; after that it draws with plain row copies
-// like a fully lit tile. Two-way set associative, 1024 entries of one 32x32 tile each (1 MB;
+// like a fully lit tile. Four-way set associative, 1024 entries of one 32x32 tile each (1 MB;
 // 512 entries missed 15-20% of the time on cathedral levels, 1024 miss 2%;
 // allocated the first time a partly lit tile is drawn). Transparent squares (wall pieces with
 // holes) store each row as runs: a count byte, negative for a gap, positive followed by that
@@ -1070,7 +1070,8 @@ constexpr size_t MaxLitTileSlots = 1024;
 /** Entries in use: 1024, or 512 on the levels that have the least memory to spare. */
 size_t LitTileSlots = MaxLitTileSlots;
 LitTileSlot *LitTiles = nullptr;
-uint8_t LitTileVictim[MaxLitTileSlots / 2];
+constexpr size_t LitTileWays = 4;
+uint8_t LitTileVictim[MaxLitTileSlots / LitTileWays];
 bool LitTileCacheFailed = false;
 
 } // namespace
@@ -1105,22 +1106,22 @@ DVL_ATTRIBUTE_HOT const uint8_t *GetLitTile(TileType tile, const uint8_t *src, c
 	}
 	const auto key = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(src)) * 2654435761U
 	    ^ static_cast<uint32_t>(reinterpret_cast<uintptr_t>(tbl)) * 40503U;
-	const size_t index = (key >> 16) & (LitTileSlots - 2);
-	LitTileSlot *slot = &LitTiles[index];
-	if (slot->src == src && slot->tbl == tbl) {
-		LitTileStats.hits++;
-		return slot->pixels;
+	const size_t index = (key >> 16) & (LitTileSlots - LitTileWays);
+	LitTileSlot *const set = &LitTiles[index];
+	LitTileSlot *slot = nullptr;
+	for (size_t way = 0; way < LitTileWays; way++) {
+		if (set[way].src == src && set[way].tbl == tbl) {
+			LitTileStats.hits++;
+			return set[way].pixels;
+		}
+		if (slot == nullptr && set[way].src == nullptr)
+			slot = &set[way];
 	}
-	if (slot[1].src == src && slot[1].tbl == tbl) {
-		LitTileStats.hits++;
-		return slot[1].pixels;
-	}
-	// Fill the empty way, or else replace the two ways in turn.
-	if (slot->src != nullptr) {
-		uint8_t &victim = LitTileVictim[index / 2];
-		if (slot[1].src == nullptr || victim != 0)
-			slot = &slot[1];
-		victim ^= 1;
+	// No empty way: replace the four in turn.
+	if (slot == nullptr) {
+		uint8_t &victim = LitTileVictim[index / LitTileWays];
+		slot = &set[victim];
+		victim = static_cast<uint8_t>((victim + 1) % LitTileWays);
 	}
 	LitTileStats.misses++;
 	if (tile == TileType::TransparentSquare) {

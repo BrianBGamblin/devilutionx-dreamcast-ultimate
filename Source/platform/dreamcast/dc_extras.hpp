@@ -20,6 +20,9 @@ void ApplyStartupOptions();
 /** A hit on the local hero: shakes the Jump Pack, harder for a larger share of his life. */
 void RumbleForDamage(int damage, int maxLife);
 
+/** Rumble effects the Jump Pack accepted since power-on (test scripts print it). */
+extern unsigned RumblesSent;
+
 /** Keeps the life and mana bars on the memory card's screen current. Call every frame. */
 void UpdateVmuScreen();
 

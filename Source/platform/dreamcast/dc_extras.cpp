@@ -74,6 +74,8 @@ int BarColumns(int value, int maximum)
 
 } // namespace
 
+unsigned RumblesSent = 0;
+
 void ApplyStartupOptions()
 {
 	Options &options = GetOptions();
@@ -121,8 +123,10 @@ void RumbleForDamage(int damage, int maxLife)
 	effect.fpow = static_cast<uint32_t>(power);
 	effect.freq = 26;
 	effect.inc = power >= 5 ? 2 : 1;
-	if (purupuru_rumble(pack, &effect) == MAPLE_EOK)
+	if (purupuru_rumble(pack, &effect) == MAPLE_EOK) {
 		LastRumbleMs = now;
+		RumblesSent++;
+	}
 }
 
 void UpdateVmuScreen()
