@@ -16,6 +16,12 @@ enum conn_type : uint8_t {
 	SELCONN_ZT,
 	SELCONN_TCP,
 	SELCONN_LOOPBACK,
+#ifdef DC_LINK
+	// Dreamcast system link (dvlnet/dc_link): console to console, one hosts and the others join.
+	SELCONN_DC_ETHERNET,
+	SELCONN_DC_SERIAL,
+	SELCONN_DC_MODEM,
+#endif
 };
 
 enum event_type : uint8_t {

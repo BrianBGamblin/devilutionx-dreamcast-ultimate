@@ -29,7 +29,14 @@ int provider;
 const char *ConnectionNames[] {
 	"ZeroTier",
 	N_("Client-Server (TCP)"),
+#ifdef DC_LINK
+	N_("Same screen (this console)"),
+	N_("Link: Ethernet"),
+	N_("Link: serial cable"),
+	N_("Link: modem"),
+#else
 	N_("Offline"),
+#endif
 };
 
 namespace {
@@ -63,6 +70,11 @@ void SelconnLoad()
 #endif
 #endif
 	vecConnItems.push_back(std::make_unique<UiListItem>(_(ConnectionNames[SELCONN_LOOPBACK]), SELCONN_LOOPBACK));
+#ifdef DC_LINK
+	vecConnItems.push_back(std::make_unique<UiListItem>(_(ConnectionNames[SELCONN_DC_ETHERNET]), SELCONN_DC_ETHERNET));
+	vecConnItems.push_back(std::make_unique<UiListItem>(_(ConnectionNames[SELCONN_DC_SERIAL]), SELCONN_DC_SERIAL));
+	vecConnItems.push_back(std::make_unique<UiListItem>(_(ConnectionNames[SELCONN_DC_MODEM]), SELCONN_DC_MODEM));
+#endif
 
 	UiAddBackground(&vecSelConnDlg);
 	UiAddLogo(&vecSelConnDlg);
@@ -135,6 +147,20 @@ void SelconnFocus(size_t value)
 		CopyUtf8(selconn_Description, _("Play by yourself with no network exposure."), sizeof(selconn_Description));
 		players = 1;
 		break;
+#ifdef DC_LINK
+	case SELCONN_DC_ETHERNET:
+		CopyUtf8(selconn_Description, _("A Broadband Adapter or LAN adapter in every console, joined by a network or by one cable."), sizeof(selconn_Description));
+		players = MAX_PLRS;
+		break;
+	case SELCONN_DC_SERIAL:
+		CopyUtf8(selconn_Description, _("Two consoles joined by a serial link cable."), sizeof(selconn_Description));
+		players = 2;
+		break;
+	case SELCONN_DC_MODEM:
+		CopyUtf8(selconn_Description, _("Two consoles with modems. One calls the other over a phone line, or over one phone cable between them."), sizeof(selconn_Description));
+		players = 2;
+		break;
+#endif
 	}
 
 	CopyUtf8(selconn_MaxPlayers, fmt::format(fmt::runtime(_("Players Supported: {:d}")), players), sizeof(selconn_MaxPlayers));

@@ -301,7 +301,8 @@ else()
   add_subdirectory(3rdParty/magic_enum)
 endif()
 
-if(SUPPORTS_MPQ OR NOT NONET)
+# DC_LINK: the level state sent to a joining console is compressed (Source/msg.cpp).
+if(SUPPORTS_MPQ OR NOT NONET OR DC_LINK)
   add_subdirectory(3rdParty/PKWare)
 endif()
 

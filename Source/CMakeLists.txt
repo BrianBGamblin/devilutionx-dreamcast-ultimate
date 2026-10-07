@@ -636,7 +636,7 @@ target_link_dependencies(libdevilutionx_pathfinding PUBLIC
   libdevilutionx_direction
 )
 
-if(SUPPORTS_MPQ OR NOT NONET)
+if(SUPPORTS_MPQ OR NOT NONET OR DC_LINK)
   add_devilutionx_object_library(libdevilutionx_pkware_encrypt
     encrypt.cpp
   )
@@ -844,6 +844,19 @@ endif()
 if(DREAMCAST)
   # Uses the game's settings and player state, so it is built with the game, not with the platform library.
   list(APPEND libdevilutionx_SRCS platform/dreamcast/dc_extras.cpp platform/dreamcast/dc_perf.cpp)
+endif()
+
+if(DC_LINK)
+  # Dreamcast system link: its own provider on top of dvlnet/base, built with NONET still on.
+  list(APPEND libdevilutionx_SRCS
+    DiabloUI/multi/dc_link_menu.cpp
+    dvlnet/dc_link/dc_link.cpp
+    dvlnet/dc_link/dc_link_modem.cpp
+    dvlnet/dc_link/dc_link_reliable.cpp
+    dvlnet/dc_link/dc_link_serial.cpp
+    dvlnet/dc_link/dc_link_session.cpp
+    dvlnet/dc_link/dc_link_stream.cpp
+    dvlnet/dc_link/dc_link_tcp.cpp)
 endif()
 
 if(NOT DISABLE_DEMOMODE)

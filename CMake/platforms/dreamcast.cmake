@@ -37,6 +37,14 @@ if(DC_ALIGNCHECK)
   add_link_options(-fsanitize=alignment -fsanitize-recover=alignment)
 endif()
 
+# System link: multiplayer between consoles over Ethernet (Broadband Adapter / LAN adapter), the
+# serial link cable or the modem (Source/dvlnet/dc_link, see DESIGN.md there). NONET stays on:
+# the provider needs neither asio nor run-time type information. OFF leaves the build untouched.
+option(DC_LINK "Console-to-console multiplayer: Ethernet, serial cable, modem" OFF)
+if(DC_LINK)
+  add_compile_definitions(DC_LINK)
+endif()
+
 # CD reads via MPQ are too slow for real-time audio
 set(DISABLE_STREAMING_SOUNDS ON)
 set(DEFAULT_AUDIO_BUFFER_SIZE 2048)

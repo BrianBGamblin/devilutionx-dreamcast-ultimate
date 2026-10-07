@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <memory>
 
-#ifndef NONET
+#if !defined(NONET) || defined(DC_LINK)
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -28,14 +28,14 @@ namespace {
 std::unique_ptr<net::abstract_net> dvlnet_inst;
 bool GameIsPublic = {};
 
-#ifndef NONET
+#if !defined(NONET) || defined(DC_LINK)
 SdlMutex storm_net_mutex;
 #endif
 } // namespace
 
 bool SNetReceiveMessage(uint8_t *senderplayerid, void **data, size_t *databytes)
 {
-#ifndef NONET
+#if !defined(NONET) || defined(DC_LINK)
 	std::lock_guard<SdlMutex> lg(storm_net_mutex);
 #endif
 	return dvlnet_inst->SNetReceiveMessage(senderplayerid, data, databytes);
@@ -43,7 +43,7 @@ bool SNetReceiveMessage(uint8_t *senderplayerid, void **data, size_t *databytes)
 
 bool SNetSendMessage(uint8_t playerID, void *data, size_t databytes)
 {
-#ifndef NONET
+#if !defined(NONET) || defined(DC_LINK)
 	std::lock_guard<SdlMutex> lg(storm_net_mutex);
 #endif
 	return dvlnet_inst->SNetSendMessage(playerID, data, databytes);
@@ -51,7 +51,7 @@ bool SNetSendMessage(uint8_t playerID, void *data, size_t databytes)
 
 bool SNetReceiveTurns(int arraysize, char **arraydata, size_t *arraydatabytes, uint32_t *arrayplayerstatus)
 {
-#ifndef NONET
+#if !defined(NONET) || defined(DC_LINK)
 	std::lock_guard<SdlMutex> lg(storm_net_mutex);
 #endif
 	if (arraysize != MAX_PLRS)
@@ -61,7 +61,7 @@ bool SNetReceiveTurns(int arraysize, char **arraydata, size_t *arraydatabytes, u
 
 bool SNetSendTurn(char *data, size_t databytes)
 {
-#ifndef NONET
+#if !defined(NONET) || defined(DC_LINK)
 	std::lock_guard<SdlMutex> lg(storm_net_mutex);
 #endif
 	return dvlnet_inst->SNetSendTurn(data, databytes);
@@ -69,7 +69,7 @@ bool SNetSendTurn(char *data, size_t databytes)
 
 void SNetGetProviderCaps(struct _SNETCAPS *caps)
 {
-#ifndef NONET
+#if !defined(NONET) || defined(DC_LINK)
 	std::lock_guard<SdlMutex> lg(storm_net_mutex);
 #endif
 	dvlnet_inst->SNetGetProviderCaps(caps);
@@ -77,7 +77,7 @@ void SNetGetProviderCaps(struct _SNETCAPS *caps)
 
 bool SNetUnregisterEventHandler(event_type evtype)
 {
-#ifndef NONET
+#if !defined(NONET) || defined(DC_LINK)
 	std::lock_guard<SdlMutex> lg(storm_net_mutex);
 #endif
 	if (dvlnet_inst == nullptr)
@@ -87,7 +87,7 @@ bool SNetUnregisterEventHandler(event_type evtype)
 
 bool SNetRegisterEventHandler(event_type evtype, SEVTHANDLER func)
 {
-#ifndef NONET
+#if !defined(NONET) || defined(DC_LINK)
 	std::lock_guard<SdlMutex> lg(storm_net_mutex);
 #endif
 	return dvlnet_inst->SNetRegisterEventHandler(evtype, func);
@@ -95,7 +95,7 @@ bool SNetRegisterEventHandler(event_type evtype, SEVTHANDLER func)
 
 bool SNetDestroy()
 {
-#ifndef NONET
+#if !defined(NONET) || defined(DC_LINK)
 	std::lock_guard<SdlMutex> lg(storm_net_mutex);
 #endif
 	dvlnet_inst = nullptr;
@@ -104,7 +104,7 @@ bool SNetDestroy()
 
 bool SNetDropPlayer(uint8_t playerid, leaveinfo_t flags)
 {
-#ifndef NONET
+#if !defined(NONET) || defined(DC_LINK)
 	std::lock_guard<SdlMutex> lg(storm_net_mutex);
 #endif
 	return dvlnet_inst->SNetDropPlayer(playerid, flags);
@@ -112,7 +112,7 @@ bool SNetDropPlayer(uint8_t playerid, leaveinfo_t flags)
 
 bool SNetLeaveGame(leaveinfo_t type)
 {
-#ifndef NONET
+#if !defined(NONET) || defined(DC_LINK)
 	std::lock_guard<SdlMutex> lg(storm_net_mutex);
 #endif
 	if (dvlnet_inst == nullptr)
@@ -134,7 +134,7 @@ bool SNetLeaveGame(leaveinfo_t type)
  */
 bool SNetInitializeProvider(uint32_t provider, struct GameData *gameData)
 {
-#ifndef NONET
+#if !defined(NONET) || defined(DC_LINK)
 	std::lock_guard<SdlMutex> lg(storm_net_mutex);
 #endif
 	dvlnet_inst = net::abstract_net::MakeNet(provider);
@@ -146,7 +146,7 @@ bool SNetInitializeProvider(uint32_t provider, struct GameData *gameData)
  */
 bool SNetCreateGame(const char *pszGameName, const char *pszGamePassword, char *gameTemplateData, int gameTemplateSize, int *playerID)
 {
-#ifndef NONET
+#if !defined(NONET) || defined(DC_LINK)
 	std::lock_guard<SdlMutex> lg(storm_net_mutex);
 #endif
 	if (gameTemplateSize != sizeof(GameData))
@@ -188,7 +188,7 @@ bool SNetCreateGame(const char *pszGameName, const char *pszGamePassword, char *
 
 bool SNetJoinGame(char *pszGameName, char *pszGamePassword, int *playerID)
 {
-#ifndef NONET
+#if !defined(NONET) || defined(DC_LINK)
 	std::lock_guard<SdlMutex> lg(storm_net_mutex);
 #endif
 	if (pszGameName != nullptr)
@@ -210,7 +210,7 @@ bool SNetJoinGame(char *pszGameName, char *pszGamePassword, int *playerID)
  */
 bool SNetGetOwnerTurnsWaiting(uint32_t *turns)
 {
-#ifndef NONET
+#if !defined(NONET) || defined(DC_LINK)
 	std::lock_guard<SdlMutex> lg(storm_net_mutex);
 #endif
 	return dvlnet_inst->SNetGetOwnerTurnsWaiting(turns);
@@ -218,7 +218,7 @@ bool SNetGetOwnerTurnsWaiting(uint32_t *turns)
 
 bool SNetGetTurnsInTransit(uint32_t *turns)
 {
-#ifndef NONET
+#if !defined(NONET) || defined(DC_LINK)
 	std::lock_guard<SdlMutex> lg(storm_net_mutex);
 #endif
 	return dvlnet_inst->SNetGetTurnsInTransit(turns);
@@ -229,7 +229,7 @@ bool SNetGetTurnsInTransit(uint32_t *turns)
  */
 bool SNetSetBasePlayer(int /*unused*/)
 {
-#ifndef NONET
+#if !defined(NONET) || defined(DC_LINK)
 	std::lock_guard<SdlMutex> lg(storm_net_mutex);
 #endif
 	return true;
@@ -237,6 +237,11 @@ bool SNetSetBasePlayer(int /*unused*/)
 
 void DvlNet_ProcessNetworkPackets()
 {
+#ifdef DC_LINK
+	// The turn thread enters the provider too (nthread.cpp), and this call comes from the game
+	// loop without the lock every other entry takes.
+	std::lock_guard<SdlMutex> lg(storm_net_mutex);
+#endif
 	return dvlnet_inst->process_network_packets();
 }
 
