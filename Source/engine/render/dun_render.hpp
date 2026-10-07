@@ -129,6 +129,13 @@ extern LitTileCacheStats LitTileStats;
  */
 void ClearLitTileCache(size_t slots = 0);
 
+/**
+ * Give the cache's memory back. Call when a level is unloaded: the block is allocated at the
+ * first draw, after everything else, so left in place it sits at the top of the heap and can
+ * stop the next level's tile set from finding room. It comes back at the next draw.
+ */
+void FreeLitTileCache();
+
 const uint8_t *GetLitTile(TileType tile, const uint8_t *src, const uint8_t *tbl, int_fast16_t height);
 #endif
 

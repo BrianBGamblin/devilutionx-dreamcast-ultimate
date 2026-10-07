@@ -1092,6 +1092,13 @@ void ClearLitTileCache(size_t slots)
 		LitTiles[i].src = nullptr;
 }
 
+void FreeLitTileCache()
+{
+	std::free(LitTiles);
+	LitTiles = nullptr;
+	LitTileCacheFailed = false;
+}
+
 DVL_ATTRIBUTE_HOT const uint8_t *GetLitTile(TileType tile, const uint8_t *src, const uint8_t *tbl, int_fast16_t height)
 {
 	if (LitTiles == nullptr) {

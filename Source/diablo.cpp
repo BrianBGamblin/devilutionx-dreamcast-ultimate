@@ -2660,7 +2660,7 @@ void FreeGameMem()
 {
 	pDungeonCels = nullptr;
 #ifdef DEVILUTIONX_LIT_TILE_CACHE
-	ClearLitTileCache();
+	FreeLitTileCache();
 #endif
 	pMegaTiles = nullptr;
 	pSpecialCels = std::nullopt;
