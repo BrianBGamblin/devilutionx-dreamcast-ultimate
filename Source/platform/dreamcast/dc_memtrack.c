@@ -213,9 +213,47 @@ void dc_memtrack_dump(void)
 	printf("MT end\n");
 }
 
+/*
+ * Where the live blocks are: one `ML` line per block of 16 KB or more (address, size, call
+ * site) and one `MH` line per 256 KB of address space for the smaller ones. For finding what
+ * splits the heap when a large file will not fit although enough is free in total.
+ */
+void dc_memtrack_layout(void)
+{
+	static uint32_t smallCount[64];
+	static uint32_t smallBytes[64];
+	const struct mallinfo mi = mallinfo();
+	memset(smallCount, 0, sizeof(smallCount));
+	memset(smallBytes, 0, sizeof(smallBytes));
+	printf("ML begin heap_used=%d heap_free=%d arena=%d\n", mi.uordblks, mi.fordblks, mi.arena);
+	for (uint32_t i = 0; i < MT_SLOTS; i++) {
+		const uint32_t p = SlotPtr[i];
+		if (p == 0 || p == MT_TOMBSTONE)
+			continue;
+		if (SlotSize[i] >= 16 * 1024) {
+			const MtSite *s = &Sites[SlotSite[i]];
+			printf("ML %08lx %u %08lx %08lx %08lx %08lx\n", (unsigned long)p, (unsigned)SlotSize[i],
+			    (unsigned long)s->addr[0], (unsigned long)s->addr[1], (unsigned long)s->addr[2], (unsigned long)s->addr[3]);
+		} else {
+			const uint32_t bucket = ((p - 0x8c000000u) >> 18) & 63;
+			smallCount[bucket]++;
+			smallBytes[bucket] += SlotSize[i];
+		}
+	}
+	for (uint32_t b = 0; b < 64; b++) {
+		if (smallCount[b] != 0)
+			printf("MH %08lx %u %u\n", (unsigned long)(0x8c000000u + (b << 18)), (unsigned)smallCount[b], (unsigned)smallBytes[b]);
+	}
+	printf("ML end\n");
+}
+
 #else
 
 void dc_memtrack_dump(void)
+{
+}
+
+void dc_memtrack_layout(void)
 {
 }
 

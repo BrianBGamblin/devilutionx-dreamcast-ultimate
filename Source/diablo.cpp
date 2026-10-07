@@ -135,6 +135,10 @@
 #include <gperftools/heap-profiler.h>
 #endif
 
+#ifdef __DREAMCAST__
+extern "C" void dc_memtrack_layout(void);
+#endif
+
 namespace devilution {
 
 uint32_t DungeonSeeds[NUMLEVELS];
@@ -840,11 +844,7 @@ void GameEventHandler(const SDL_Event &event, uint16_t modState)
 #endif
 	default:
 		if (IsCustomEvent(event.type)) {
-#ifdef __DREAMCAST__
-			// See pfile_update: on the way into town only (the level is already set).
-			if (gbIsMultiplayer && MyPlayer->plrlevel == 0 && !MyPlayer->plrIsOnSetLevel)
-				pfile_write_hero();
-#else
+#ifndef __DREAMCAST__
 			if (gbIsMultiplayer)
 				pfile_write_hero();
 #endif
@@ -852,6 +852,14 @@ void GameEventHandler(const SDL_Event &event, uint16_t modState)
 			PaletteFadeOut(8);
 			sound_stop();
 			ShowProgress(GetCustomEvent(event));
+#ifdef __DREAMCAST__
+			// See pfile_update: multiplayer heroes go to the memory card when the party has
+			// arrived in town. After the load, not before it: what the save keeps in memory
+			// would otherwise be allocated on top of the old level and stay there, in the way
+			// of the town's 2.3 MB tile set.
+			if (gbIsMultiplayer && gbRunGame && leveltype == DTYPE_TOWN)
+				pfile_write_hero();
+#endif
 
 			PrepareForFadeIn();
 			LoadPWaterPalette();
@@ -3407,6 +3415,10 @@ tl::expected<void, std::string> LoadGameLevel(bool firstflag, lvl_entry lvldir)
 
 	IncProgress();
 
+#ifdef __DREAMCAST__
+	// Test builds with the allocation tracker: what is in the heap as the tile set goes in.
+	dc_memtrack_layout();
+#endif
 	RETURN_IF_ERROR(LoadLvlGFX());
 	SetDungeonMicros(pDungeonCels, MicroTileLen);
 	ClearClxDrawCache();
