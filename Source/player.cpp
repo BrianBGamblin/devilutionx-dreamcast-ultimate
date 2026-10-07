@@ -1324,7 +1324,9 @@ void CheckNewPath(Player &player, bool pmWillBeCalled)
 			}
 			break;
 		case ACTION_TALK:
-			if (&player == MyPlayer) {
+			// The talk and shop screens are the panel holder's: a co-op hero standing in
+			// as MyPlayer for its turn has not got them (yet; see LocalCoopRequestPanel).
+			if (&player == MyPlayer && !LocalPlayerScope::IsActive()) {
 				HelpFlag = false;
 				TalkToTowner(player, player.destParam1);
 			}

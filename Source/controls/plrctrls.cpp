@@ -1785,6 +1785,8 @@ void CoopPerform(CoopAction action)
 	case CoopAction::Primary:
 		FindActor();
 		FindItemOrObject();
+		if (leveltype == DTYPE_TOWN && pcursmonst != -1)
+			LocalCoopRequestPanel(*MyPlayer);
 		PerformPrimaryAction();
 		break;
 	case CoopAction::Secondary:

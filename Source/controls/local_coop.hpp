@@ -76,6 +76,19 @@ void LocalCoopFollow(const Player &leader);
 /** Call when the new level is loaded: the heroes who were taken along arrive too. */
 void LocalCoopArrive();
 
+/**
+ * The main panel, its side panels, the shops and the full control scheme belong to one hero
+ * at a time: MyPlayer outside any scope. Another local hero asks for them with Start on its
+ * controller, or by walking up to a townsperson; it gets them at the end of the tick if the
+ * holder has nothing open. The request is dropped otherwise.
+ */
+void LocalCoopRequestPanel(const Player &player);
+
+/**
+ * Where a local hero is saved: false if it has no slot on the card (and is not saved).
+ */
+bool LocalCoopSaveNumber(const Player &player, uint32_t &saveNumber);
+
 /** Call when a session starts or ends: nobody but MyPlayer is local. */
 void LocalCoopReset();
 
@@ -94,6 +107,8 @@ inline bool LocalCoopView(Point &, Displacement &) { return false; }
 inline bool LocalCoopMayStep(const Player &, Point) { return true; }
 inline void LocalCoopFollow(const Player &) { }
 inline void LocalCoopArrive() { }
+inline void LocalCoopRequestPanel(const Player &) { }
+inline bool LocalCoopSaveNumber(const Player &, uint32_t &) { return false; }
 class LocalPlayerScope {
 public:
 	explicit LocalPlayerScope(Player &) { }

@@ -19,13 +19,22 @@
 #include "controls/plrctrls.h"
 #include "engine/render/scrollrt.h"
 #include "levels/dun_tile.hpp"
+#include "control/control.hpp"
+#include "cursor.h"
+#include "engine/backbuffer_state.hpp"
 #include "lighting.h"
+#include "menu.h"
 #include "msg.h"
 #include "multi.h"
 #include "platform/dreamcast/dc_input_script.hpp"
+#include "plrmsg.h"
 #include "utils/str_cat.hpp"
 #include "utils/utf8.hpp"
 
+#endif
+
+#ifdef DEVILUTIONX_LOCAL_COOP
+extern "C" void SDL_DC_SetPrimaryPad(int port);
 #endif
 
 namespace devilution {
@@ -56,6 +65,13 @@ struct PadState {
 	bool leftTrigger = false;
 	bool rightTrigger = false;
 };
+
+/** Card slot of each local hero; only valid where HasSave is set. */
+uint32_t SaveNumbers[MAX_PLRS];
+bool HasSave[MAX_PLRS];
+
+/** The hero who asked for the main panel this tick, or -1. */
+int PanelRequest = -1;
 
 /** Buttons held at the previous tick, per controller port, to see presses. */
 uint32_t LastButtons[MAX_PLRS];
@@ -118,8 +134,15 @@ void Join(uint8_t pnum)
 	ResetPlayerGFX(player);
 	player.plractive = true;
 	gbActivePlayers++;
+	if (JoinedCount == 0) {
+		// The hero who started the session: local from now on whoever holds the panel, and
+		// saved where the menu loaded it from.
+		Joined[MyPlayerId] = true;
+		SaveNumbers[MyPlayerId] = gSaveNumber;
+		HasSave[MyPlayerId] = true;
+	}
 	Joined[pnum] = true;
-	Joined[MyPlayerId] = true; // player 1 stays local while somebody else stands in as MyPlayer
+	HasSave[pnum] = false;
 	JoinedCount++;
 
 	InitPlayer(player, true);
@@ -286,6 +309,48 @@ void LocalCoopArrive()
 	CameraValid = false;
 }
 
+namespace {
+
+/** Whether the hero holding the main panel has nothing open that another hero would walk into. */
+bool PanelIsFree()
+{
+	return !IsLeftPanelOpen() && !IsRightPanelOpen() && !SpellSelectFlag && !DropGoldFlag && !InGameMenu()
+	    && pcurs == CURSOR_HAND && MyPlayer->HoldItem.isEmpty() && !MyPlayer->_pLvlChanging;
+}
+
+void GivePanelTo(Player &player)
+{
+	MyPlayer = &player;
+	MyPlayerId = player.getId();
+	InspectPlayer = MyPlayer;
+	// Joystick 0, which the full control scheme listens to, now reads this hero's port.
+	SDL_DC_SetPrimaryPad(MyPlayerId);
+	InitLevelCursor();
+	for (uint32_t &buttons : LastButtons)
+		buttons = ~0U; // nothing held right now counts as a new press
+	MyPlayerIsDead = LocalCoopAllDead();
+	RedrawEverything();
+	EventPlrMsg(StrCat(player._pName, " has the panel"), UiFlags::ColorWhite);
+	std::printf("COOP panel to player %d\n", MyPlayerId + 1);
+}
+
+} // namespace
+
+void LocalCoopRequestPanel(const Player &player)
+{
+	if (JoinedCount != 0 && &player != MyPlayer && IsLocalPlayer(player))
+		PanelRequest = player.getId();
+}
+
+bool LocalCoopSaveNumber(const Player &player, uint32_t &saveNumber)
+{
+	const size_t pnum = static_cast<size_t>(&player - Players.data());
+	if (JoinedCount == 0 || pnum >= MAX_PLRS || !HasSave[pnum])
+		return false;
+	saveNumber = SaveNumbers[pnum];
+	return true;
+}
+
 bool LocalCoopAllDead()
 {
 	for (const Player &player : Players) {
@@ -336,6 +401,10 @@ LocalPlayerScope::~LocalPlayerScope()
 void LocalCoopReset()
 {
 	CameraValid = false;
+	PanelRequest = -1;
+	SDL_DC_SetPrimaryPad(0);
+	for (bool &hasSave : HasSave)
+		hasSave = false;
 	for (bool &joined : Joined)
 		joined = false;
 	JoinedCount = 0;
@@ -345,10 +414,14 @@ void LocalCoopReset()
 
 void LocalCoopProcessInput()
 {
-	if (!gbIsMultiplayer || MyPlayer == nullptr || MyPlayerId != 0)
+	if (!gbIsMultiplayer || !IsLoopback || MyPlayer == nullptr)
 		return;
 
-	for (uint8_t pnum = 1; pnum < Players.size() && pnum < MAX_PLRS; pnum++) {
+	// Every controller but the one of the hero who holds the main panel: that one goes
+	// through the full control scheme (joystick 0).
+	for (uint8_t pnum = 0; pnum < Players.size() && pnum < MAX_PLRS; pnum++) {
+		if (pnum == MyPlayerId)
+			continue;
 		const PadState pad = ReadPad(pnum);
 		const uint32_t pressed = pad.buttons & ~LastButtons[pnum];
 		LastButtons[pnum] = pad.buttons;
@@ -361,6 +434,8 @@ void LocalCoopProcessInput()
 				Join(pnum);
 			continue;
 		}
+		if ((pressed & CONT_START) != 0)
+			LocalCoopRequestPanel(player);
 		if (!player.plractive || !player.isOnActiveLevel() || player._pLvlChanging || player.hasNoLife())
 			continue;
 
@@ -384,6 +459,13 @@ void LocalCoopProcessInput()
 			CoopPerform(CoopAction::Heal);
 		if (rightTriggerPressed)
 			CoopPerform(CoopAction::Mana);
+	}
+
+	if (PanelRequest >= 0) {
+		Player &player = Players[PanelRequest];
+		PanelRequest = -1;
+		if (player.plractive && &player != MyPlayer && PanelIsFree())
+			GivePanelTo(player);
 	}
 }
 

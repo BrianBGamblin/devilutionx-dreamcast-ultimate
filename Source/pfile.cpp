@@ -25,6 +25,7 @@
 #include "engine/render/primitive_render.hpp"
 #include "game_mode.hpp"
 #include "loadsave.h"
+#include "controls/local_coop.hpp"
 #include "menu.h"
 #include "mpq/mpq_common.hpp"
 #include "pack.h"
@@ -695,6 +696,18 @@ const char *pfile_get_password()
 
 void pfile_write_hero(bool writeGameData)
 {
+	if (IsLocalCoopActive()) {
+		// Whoever holds the panel right now, every local hero goes to its own slot.
+		for (Player &player : Players) {
+			uint32_t saveNumber;
+			if (!player.plractive || !LocalCoopSaveNumber(player, saveNumber))
+				continue;
+			const LocalPlayerScope scope(player);
+			SaveWriter saveWriter = GetSaveWriter(saveNumber);
+			pfile_write_hero(saveWriter, false);
+		}
+		return;
+	}
 	SaveWriter saveWriter = GetSaveWriter(gSaveNumber);
 	pfile_write_hero(saveWriter, writeGameData);
 }

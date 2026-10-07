@@ -258,8 +258,8 @@ uint32_t TestGameSeed()
 bool TestPadState(int pad, uint32_t &buttons, int &stickX, int &stickY, bool &leftTrigger, bool &rightTrigger)
 {
 	// `Q` and `U` are `P` and `T` for the second controller, `W` and `V` for the third.
-	const char buttonsType = pad == 1 ? 'Q' : (pad == 2 ? 'W' : '\0');
-	const char analogType = pad == 1 ? 'U' : (pad == 2 ? 'V' : '\0');
+	const char buttonsType = pad == 0 ? 'P' : (pad == 1 ? 'Q' : (pad == 2 ? 'W' : '\0'));
+	const char analogType = pad == 0 ? 'T' : (pad == 1 ? 'U' : (pad == 2 ? 'V' : '\0'));
 	bool any = false;
 	for (const ScriptEntry &entry : Script) {
 		if (buttonsType == '\0' || (entry.type != buttonsType && entry.type != analogType))
@@ -456,6 +456,28 @@ void PumpInputScript()
 			case 4: stickY = 127; break;
 			case 5: stickY = -128; break;
 			default: break;
+			}
+		}
+	}
+	for (int other = 1; other <= 2; other++) {
+		uint32_t buttons = 0;
+		int x = 0;
+		int y = 0;
+		bool lt = false;
+		bool rt = false;
+		if (!TestPadState(other, buttons, x, y, lt, rt) || (buttons == 0 && x == 0 && y == 0 && !lt && !rt))
+			continue;
+		if (maple_device_t *pad = maple_enum_type(other, MAPLE_FUNC_CONTROLLER); pad != nullptr) {
+			if (auto *state = static_cast<cont_state_t *>(maple_dev_status(pad)); state != nullptr) {
+				state->buttons |= buttons;
+				if (lt)
+					state->ltrig = 255;
+				if (rt)
+					state->rtrig = 255;
+				if (x != 0)
+					state->joyx = x;
+				if (y != 0)
+					state->joyy = y;
 			}
 		}
 	}
