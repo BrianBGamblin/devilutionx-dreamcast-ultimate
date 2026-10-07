@@ -101,6 +101,10 @@ bool PresentDirect(const SDL_Surface *src);
 void BeginPartialPresent();
 void MarkRowsForPresent(int top, int bottom);
 
+/** Microseconds the last PresentDirect spent converting the frame, and waiting for the display. */
+extern uint32_t LastConvertUs;
+extern uint32_t LastWaitUs;
+
 /** Frames shown since power-on (the `f` script command measures frame rate with it). */
 extern uint32_t FramesPresented;
 

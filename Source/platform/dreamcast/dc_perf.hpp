@@ -1,0 +1,51 @@
+/**
+ * @file dc_perf.hpp
+ * @brief On-screen performance meter: where each frame's time goes, and how much memory is left
+ *
+ * Start + L (the "Performance meter" pad action) switches it on and off. One bar per part of a
+ * frame, 10 pixels per millisecond, averaged over half a second, with marks at 16.7 ms (60 frames
+ * a second) and 33.3 ms (30):
+ *   logic  the game's rules, 20 times a second
+ *   draw   drawing the 8-bit picture
+ *   show   converting it to the display's 16-bit format
+ *   wait   waiting for the display (only when the game is ahead of it)
+ *   frame  the whole frame, i.e. 1000 / frames per second
+ * and a line with main memory in use and to spare, and video memory in use.
+ * It exists for real consoles: an emulator's timing says little about these numbers.
+ */
+#pragma once
+
+#ifdef __DREAMCAST__
+
+#include <cstdint>
+
+#include "engine/surface.hpp"
+
+namespace devilution {
+namespace dc {
+
+enum class PerfSection : uint8_t {
+	Logic,
+	Draw,
+	Show,
+	Wait,
+	Count,
+};
+
+/** Microseconds since power-on. */
+uint64_t PerfNowUs();
+
+void PerfAdd(PerfSection section, uint64_t microseconds);
+
+/** Call when a frame has been presented. */
+void PerfFrameDone();
+
+void PerfCycleMode();
+
+/** Draws the meter if it is switched on. */
+void DrawPerfMeter(const Surface &out);
+
+} // namespace dc
+} // namespace devilution
+
+#endif

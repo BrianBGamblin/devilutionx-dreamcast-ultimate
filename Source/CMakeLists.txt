@@ -842,7 +842,7 @@ endif()
 
 if(DREAMCAST)
   # Uses the game's settings and player state, so it is built with the game, not with the platform library.
-  list(APPEND libdevilutionx_SRCS platform/dreamcast/dc_extras.cpp)
+  list(APPEND libdevilutionx_SRCS platform/dreamcast/dc_extras.cpp platform/dreamcast/dc_perf.cpp)
 endif()
 
 if(NOT DISABLE_DEMOMODE)

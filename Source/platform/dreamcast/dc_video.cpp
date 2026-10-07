@@ -226,6 +226,8 @@ bool IsInitialized()
 }
 
 uint32_t FramesPresented = 0;
+uint32_t LastConvertUs = 0;
+uint32_t LastWaitUs = 0;
 
 void BeginPartialPresent()
 {
@@ -282,6 +284,7 @@ bool PresentDirect(const SDL_Surface *src)
 			target++;
 		irq_restore(irq);
 	}
+	const uint64_t convertStart = timer_us_gettime64();
 	uint8_t *const dirty = RowDirty[target];
 	const auto *pixels = static_cast<const uint8_t *>(src->pixels);
 	const uint32_t *const first = palette565FirstWord;
@@ -318,6 +321,9 @@ bool PresentDirect(const SDL_Surface *src)
 		y = end;
 	}
 	std::memset(dirty, 0, ScreenRows);
+	const uint64_t convertEnd = timer_us_gettime64();
+	LastConvertUs = static_cast<uint32_t>(convertEnd - convertStart);
+	LastWaitUs = 0;
 	if (!DisablePageFlip) {
 		// If the previous frame is still waiting for its blank, the game is ahead of the
 		// display: wait for it to be shown, then queue this one.
@@ -326,6 +332,7 @@ bool PresentDirect(const SDL_Surface *src)
 			genwait_wait(const_cast<int *>(&PendingBuffer), "flip", 100, nullptr);
 		PendingBuffer = target;
 		irq_restore(irq);
+		LastWaitUs = static_cast<uint32_t>(timer_us_gettime64() - convertEnd);
 	}
 	return true;
 }

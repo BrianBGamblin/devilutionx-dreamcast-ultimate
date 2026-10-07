@@ -34,6 +34,7 @@
 #include "engine/render/clx_render.hpp"
 #include "engine/render/dun_render.hpp"
 #ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_perf.hpp"
 #include "platform/dreamcast/dc_video.h"
 #endif
 #include "engine/render/light_render.hpp"
@@ -1921,6 +1922,9 @@ void DrawAndBlit()
 		hgt = gnViewportHeight;
 	}
 
+#ifdef __DREAMCAST__
+	const uint64_t perfDrawStart = dc::PerfNowUs();
+#endif
 	const Surface &out = GlobalBackBuffer();
 	UndrawCursor(out);
 
@@ -1963,6 +1967,9 @@ void DrawAndBlit()
 	DrawCursor(out);
 
 	DrawFPS(out);
+#ifdef __DREAMCAST__
+	dc::DrawPerfMeter(out);
+#endif
 
 	LuaEvent("GameDrawComplete");
 
@@ -1979,7 +1986,15 @@ void DrawAndBlit()
 		}
 	}
 
+#ifdef __DREAMCAST__
+	dc::PerfAdd(dc::PerfSection::Draw, dc::PerfNowUs() - perfDrawStart);
+#endif
 	RenderPresent();
+#ifdef __DREAMCAST__
+	dc::PerfAdd(dc::PerfSection::Show, dc::LastConvertUs);
+	dc::PerfAdd(dc::PerfSection::Wait, dc::LastWaitUs);
+	dc::PerfFrameDone();
+#endif
 }
 
 } // namespace devilution

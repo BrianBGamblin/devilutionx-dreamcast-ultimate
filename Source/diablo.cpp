@@ -55,6 +55,7 @@
 #include "engine/render/dun_render.hpp"
 #ifdef __DREAMCAST__
 #include "platform/dreamcast/dc_extras.hpp"
+#include "platform/dreamcast/dc_perf.hpp"
 #endif
 #include "engine/sound.h"
 #include "game_mode.hpp"
@@ -929,8 +930,14 @@ void RunGameLoop(interface_mode uMsg)
 		}
 
 		ProcessGameMessagePackets();
+#ifdef __DREAMCAST__
+		const uint64_t perfLogicStart = dc::PerfNowUs();
+#endif
 		if (game_loop(gbGameLoopStartup))
 			diablo_color_cyc_logic();
+#ifdef __DREAMCAST__
+		dc::PerfAdd(dc::PerfSection::Logic, dc::PerfNowUs() - perfLogicStart);
+#endif
 		gbGameLoopStartup = false;
 		if (drawGame)
 			DrawAndBlit();
@@ -2494,6 +2501,14 @@ void InitPadmapActions()
 	        ControllerButton_BUTTON_BACK,
 	    },
 	    toggleGameMenu);
+#ifdef __DREAMCAST__
+	options.Padmapper.AddAction(
+	    "PerformanceMeter",
+	    N_("Performance meter"),
+	    N_("Shows where each frame's time goes and how much memory is left."),
+	    { ControllerButton_BUTTON_START, ControllerButton_BUTTON_LEFTSHOULDER },
+	    [] { dc::PerfCycleMode(); });
+#endif
 	options.Padmapper.AddAction(
 	    "QuickSave",
 	    N_("Quick save"),
