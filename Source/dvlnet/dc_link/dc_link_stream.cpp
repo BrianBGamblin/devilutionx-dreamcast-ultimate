@@ -152,8 +152,9 @@ public:
 				closing_ = true;
 				link_.Close(Now());
 			}
-			// Three farewell frames, one per turn of the thread.
-			thd_sleep(60);
+			// Three farewell frames, one per turn of the thread, and time for a slow line to
+			// carry them before the device is shut under them.
+			thd_sleep(150);
 			running_ = false;
 			thd_join(thread_, nullptr);
 			thread_ = nullptr;
@@ -352,6 +353,7 @@ private:
 	void ThreadLoop()
 	{
 		bool wasReady = false;
+		bool needOpen = false;
 		bool wasUp = false;
 		uint32_t last = Now();
 		// Bytes the line can take now. Goes below zero when a frame took more than was left.
@@ -367,16 +369,25 @@ private:
 			if (ready != wasReady) {
 				const Lock lock(mutex_);
 				if (ready)
-					OpenLink(now);
+					needOpen = true;
 				else
 					link_.Abort("The connection was cut.");
 				wasReady = ready;
 				budget = 0;
 			}
+			if (needOpen) {
+				// Not while the provider still holds the link of the call before this one:
+				// it must see that one end first.
+				const Lock lock(mutex_);
+				if (!handedOut_) {
+					OpenLink(now);
+					needOpen = false;
+				}
+			}
 			if (ready)
 				everReady_ = true;
 
-			if (ready) {
+			if (ready && !needOpen) {
 				const uint32_t rate = std::max<uint32_t>(device_->BytesPerSecond(), 100);
 				// Never more than a tenth of a second of line queued in the device: what is
 				// queued there cannot be reordered behind a fresher acknowledgement.

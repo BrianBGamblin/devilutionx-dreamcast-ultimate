@@ -48,7 +48,11 @@ constexpr int DialToneMs = 4000;
 constexpr uint32_t ConnectMs = 75000;
 /** A host waits this long after a failed or ended call before listening again. */
 constexpr uint32_t RearmMs = 1500;
-/** Assumed until the modem reports its rate. */
+/**
+ * Assumed while there is no call. A host starts its game before anybody has called, and the
+ * game's message size and rhythm are fixed then, so this is also the rate every modem game is
+ * planned for, however fast the modems later connect.
+ */
 constexpr uint32_t DefaultBitsPerSecond = 14400;
 
 uint32_t Now()
@@ -192,8 +196,11 @@ public:
 
 		if (EventConnected) {
 			EventConnected = false;
+			const int rate = static_cast<int>(modem_get_connection_rate());
 			char text[sizeof(notice_)];
-			std::snprintf(text, sizeof(text), "Modem connected at %d bits per second.", static_cast<int>(modem_get_connection_rate()));
+			// The game's traffic is planned for DefaultBitsPerSecond before the call exists
+			// (DESIGN.md, "Bandwidth"); a slower line cannot keep up in a fight.
+			std::snprintf(text, sizeof(text), rate < static_cast<int>(DefaultBitsPerSecond) ? "Modem connected at %d bits per second: a slow line, expect lag." : "Modem connected at %d bits per second.", rate);
 			Note(text);
 		}
 		if (EventEnded) {
@@ -238,7 +245,7 @@ public:
 	[[nodiscard]] uint32_t BytesPerSecond() const override
 	{
 		// Asynchronous framing: start bit, eight data bits, stop bit.
-		const uint32_t bits = initialised_ ? static_cast<uint32_t>(modem_get_connection_rate()) : 0;
+		const uint32_t bits = initialised_ && modem_is_connected() != 0 ? static_cast<uint32_t>(modem_get_connection_rate()) : 0;
 		return (bits != 0 ? bits : DefaultBitsPerSecond) / 10;
 	}
 
