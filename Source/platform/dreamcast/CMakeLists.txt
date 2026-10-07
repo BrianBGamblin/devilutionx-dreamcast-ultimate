@@ -4,6 +4,7 @@ add_devilutionx_object_library(libdevilutionx_dreamcast
   posix_stubs.c
   kos_fs_iso9660.c
   dc_memtrack.c
+  dc_aligncheck.c
   dc_video.cpp
   dc_init.cpp
   dc_diag.cpp
@@ -22,3 +23,9 @@ target_link_libraries(libdevilutionx_dreamcast PUBLIC
 if(DC_MEMTRACK)
   target_compile_definitions(libdevilutionx_dreamcast PRIVATE DC_MEMTRACK)
 endif()
+if(DC_ALIGNCHECK)
+  target_compile_definitions(libdevilutionx_dreamcast PRIVATE DC_ALIGNCHECK DC_ALIGNCHECK_SELFTEST)
+endif()
+
+# The handler itself is compiled plainly: not checked, and not subject to link-time optimisation.
+set_source_files_properties(dc_aligncheck.c PROPERTIES COMPILE_OPTIONS "-fno-lto;-fno-sanitize=alignment")

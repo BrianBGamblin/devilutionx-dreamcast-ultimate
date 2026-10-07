@@ -27,6 +27,8 @@ void dc_cdlog_start(void);
 void dc_cdlog_dump(void);
 // dc_memtrack.c
 void dc_memtrack_dump(void);
+// dc_aligncheck.c
+void dc_aligncheck_dump(void);
 }
 
 namespace devilution {
@@ -321,6 +323,7 @@ void PumpInputScript()
 			    static_cast<unsigned>(GameStackPeak()), static_cast<unsigned>(vram.used), static_cast<unsigned>(vram.free));
 			std::printf("LITTILES hits=%u misses=%u\n", static_cast<unsigned>(LitTileStats.hits), static_cast<unsigned>(LitTileStats.misses));
 			LitTileStats = {};
+			dc_aligncheck_dump();
 			if (entry.code != 0)
 				dc_memtrack_dump();
 			entry.done = true;
@@ -348,6 +351,17 @@ void PumpInputScript()
 			// what a failed internal check looks like on screen
 			if (entry.code == 1)
 				std::terminate();
+			if (entry.code == 2) {
+				// a misaligned 32-bit read: the DC_ALIGNCHECK build must report it (it is
+				// only attempted there; on a console it would be an address error)
+#ifdef DC_ALIGNCHECK_SELFTEST
+				static uint8_t bytes[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+				const volatile uint32_t *odd = reinterpret_cast<const volatile uint32_t *>(bytes + 1);
+				std::printf("ALIGNTEST read %08lx\n", static_cast<unsigned long>(*odd));
+#endif
+				entry.done = true;
+				continue;
+			}
 			__assert(__FILE__, __LINE__, "test of the error screen", "requested by the input script", __func__);
 			entry.done = true;
 		} else if (entry.type == 'b') {

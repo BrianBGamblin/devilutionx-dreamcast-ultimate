@@ -28,6 +28,15 @@ if(DC_MEMTRACK)
   add_link_options(-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=memalign,--wrap=free)
 endif()
 
+# Diagnostic build: catch misaligned 16/32-bit accesses, which crash a real SH4 and pass
+# unnoticed in emulators (dc_aligncheck.c). Everything compiled here gets the check.
+option(DC_ALIGNCHECK "Trap misaligned memory accesses" OFF)
+if(DC_ALIGNCHECK)
+  # The link needs the flags too: with link-time optimisation the checks are generated there.
+  add_compile_options(-fsanitize=alignment -fsanitize-recover=alignment)
+  add_link_options(-fsanitize=alignment -fsanitize-recover=alignment)
+endif()
+
 # CD reads via MPQ are too slow for real-time audio
 set(DISABLE_STREAMING_SOUNDS ON)
 set(DEFAULT_AUDIO_BUFFER_SIZE 2048)
