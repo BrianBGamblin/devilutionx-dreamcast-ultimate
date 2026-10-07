@@ -324,6 +324,29 @@ bool HandleProgressBarUpdate()
 	return true;
 }
 
+/**
+ * True when ShowProgress has already saved and unloaded the level being left (Dreamcast).
+ * DoLoad's own save and unload steps then do nothing.
+ */
+bool OldLevelUnloaded = false;
+
+void SaveOldLevel()
+{
+	if (OldLevelUnloaded)
+		return;
+	if (!gbIsMultiplayer) {
+		pfile_save_level();
+	} else {
+		DeltaSaveLevel();
+	}
+}
+
+void FreeOldLevel()
+{
+	if (!OldLevelUnloaded)
+		FreeGameMem();
+}
+
 void DoLoad(interface_mode uMsg)
 {
 	IncProgress();
@@ -341,7 +364,7 @@ void DoLoad(interface_mode uMsg)
 	case WM_DIABNEWGAME:
 		myPlayer.pOriginalCathedral = !gbIsHellfire;
 		IncProgress();
-		FreeGameMem();
+		FreeOldLevel();
 		IncProgress();
 		pfile_remove_temp_files();
 		IncProgress();
@@ -350,13 +373,9 @@ void DoLoad(interface_mode uMsg)
 		break;
 	case WM_DIABNEXTLVL:
 		IncProgress();
-		if (!gbIsMultiplayer) {
-			pfile_save_level();
-		} else {
-			DeltaSaveLevel();
-		}
+		SaveOldLevel();
 		IncProgress();
-		FreeGameMem();
+		FreeOldLevel();
 		setlevel = false;
 		currlevel = myPlayer.plrlevel;
 		leveltype = GetLevelType(currlevel);
@@ -366,13 +385,9 @@ void DoLoad(interface_mode uMsg)
 		break;
 	case WM_DIABPREVLVL:
 		IncProgress();
-		if (!gbIsMultiplayer) {
-			pfile_save_level();
-		} else {
-			DeltaSaveLevel();
-		}
+		SaveOldLevel();
 		IncProgress();
-		FreeGameMem();
+		FreeOldLevel();
 		currlevel--;
 		leveltype = GetLevelType(currlevel);
 		assert(myPlayer.isOnActiveLevel());
@@ -386,30 +401,22 @@ void DoLoad(interface_mode uMsg)
 		ReturnLevelType = GetLevelType(ReturnLevel);
 		ReturnLvlPosition = GetMapReturnPosition();
 		IncProgress();
-		if (!gbIsMultiplayer) {
-			pfile_save_level();
-		} else {
-			DeltaSaveLevel();
-		}
+		SaveOldLevel();
 		IncProgress();
 		setlevel = true;
 		leveltype = setlvltype;
 		currlevel = static_cast<uint8_t>(setlvlnum);
-		FreeGameMem();
+		FreeOldLevel();
 		IncProgress();
 		loadResult = LoadGameLevel(false, ENTRY_SETLVL);
 		if (loadResult.has_value()) IncProgress();
 		break;
 	case WM_DIABRTNLVL:
 		IncProgress();
-		if (!gbIsMultiplayer) {
-			pfile_save_level();
-		} else {
-			DeltaSaveLevel();
-		}
+		SaveOldLevel();
 		IncProgress();
 		setlevel = false;
-		FreeGameMem();
+		FreeOldLevel();
 		IncProgress();
 		currlevel = GetMapReturnLevel();
 		leveltype = GetLevelType(currlevel);
@@ -418,13 +425,9 @@ void DoLoad(interface_mode uMsg)
 		break;
 	case WM_DIABWARPLVL:
 		IncProgress();
-		if (!gbIsMultiplayer) {
-			pfile_save_level();
-		} else {
-			DeltaSaveLevel();
-		}
+		SaveOldLevel();
 		IncProgress();
-		FreeGameMem();
+		FreeOldLevel();
 		GetPortalLevel();
 		IncProgress();
 		loadResult = LoadGameLevel(false, ENTRY_WARPLVL);
@@ -432,13 +435,9 @@ void DoLoad(interface_mode uMsg)
 		break;
 	case WM_DIABTOWNWARP:
 		IncProgress();
-		if (!gbIsMultiplayer) {
-			pfile_save_level();
-		} else {
-			DeltaSaveLevel();
-		}
+		SaveOldLevel();
 		IncProgress();
-		FreeGameMem();
+		FreeOldLevel();
 		setlevel = false;
 		currlevel = myPlayer.plrlevel;
 		leveltype = GetLevelType(currlevel);
@@ -448,13 +447,9 @@ void DoLoad(interface_mode uMsg)
 		break;
 	case WM_DIABTWARPUP:
 		IncProgress();
-		if (!gbIsMultiplayer) {
-			pfile_save_level();
-		} else {
-			DeltaSaveLevel();
-		}
+		SaveOldLevel();
 		IncProgress();
-		FreeGameMem();
+		FreeOldLevel();
 		currlevel = myPlayer.plrlevel;
 		leveltype = GetLevelType(currlevel);
 		IncProgress();
@@ -463,13 +458,9 @@ void DoLoad(interface_mode uMsg)
 		break;
 	case WM_DIABRETOWN:
 		IncProgress();
-		if (!gbIsMultiplayer) {
-			pfile_save_level();
-		} else {
-			DeltaSaveLevel();
-		}
+		SaveOldLevel();
 		IncProgress();
-		FreeGameMem();
+		FreeOldLevel();
 		setlevel = false;
 		currlevel = myPlayer.plrlevel;
 		leveltype = GetLevelType(currlevel);
@@ -663,6 +654,19 @@ void ShowProgress(interface_mode uMsg)
 {
 	IsProgress = true;
 	gbSomebodyWonGameKludge = false;
+
+#ifdef __DREAMCAST__
+	// Leave the old level before anything is allocated for the loading screen. Its picture
+	// and the loader thread's 256 KB stack otherwise land above the old level, are left in
+	// the middle of the heap when it goes, and the next level's tile set (2.3 MB for the
+	// town) finds no gap large enough although three times that is free.
+	OldLevelUnloaded = false;
+	if (IsNoneOf(uMsg, WM_DIABLOADGAME, WM_DIABNEWGAME)) {
+		SaveOldLevel();
+		FreeGameMem();
+		OldLevelUnloaded = true;
+	}
+#endif
 
 	ProgressEventHandlerState.loadStartedAt = SDL_GetTicks();
 	ProgressEventHandlerState.prevHandler = SetEventHandler(ProgressEventHandler);

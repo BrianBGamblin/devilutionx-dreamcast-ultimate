@@ -58,6 +58,12 @@ public:
 	 */
 	int SetChunk(ArraySharedPtr<std::uint8_t> fileData, std::size_t dwBytes, bool isMp3);
 
+	/** The sample's bytes (not for streamed sounds), to tell where they are kept. */
+	[[nodiscard]] const std::uint8_t *FileData() const
+	{
+		return file_data_.get();
+	}
+
 	[[nodiscard]] bool IsStreaming() const
 	{
 		return file_data_ == nullptr;
