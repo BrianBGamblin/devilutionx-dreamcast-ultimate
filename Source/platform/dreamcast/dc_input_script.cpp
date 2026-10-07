@@ -326,8 +326,8 @@ void PumpInputScript()
 		if (entry.type == 'm') {
 			const struct mallinfo mi = mallinfo();
 			const VramHeapStats vram = GetVramHeapStats();
-			std::printf("MEM t=%u arena=%d used=%d free=%d game_stack_peak=%u vram_used=%u vram_free=%u\n", static_cast<unsigned>(now), mi.arena, mi.uordblks, mi.fordblks,
-			    static_cast<unsigned>(GameStackPeak()), static_cast<unsigned>(vram.used), static_cast<unsigned>(vram.free));
+			std::printf("MEM t=%u arena=%d used=%d free=%d game_stack_peak=%u vram_used=%u vram_free=%u vram_largest=%u\n", static_cast<unsigned>(now), mi.arena, mi.uordblks, mi.fordblks,
+			    static_cast<unsigned>(GameStackPeak()), static_cast<unsigned>(vram.used), static_cast<unsigned>(vram.free), static_cast<unsigned>(vram.largestFree));
 			std::printf("LITTILES hits=%u misses=%u\n", static_cast<unsigned>(LitTileStats.hits), static_cast<unsigned>(LitTileStats.misses));
 			LitTileStats = {};
 			std::printf("RUMBLES %u\n", RumblesSent);

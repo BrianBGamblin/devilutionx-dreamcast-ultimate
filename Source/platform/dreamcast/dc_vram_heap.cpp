@@ -52,7 +52,7 @@ void RemoveBlock(size_t index)
 
 } // namespace
 
-void *VramAlloc(size_t size)
+void *VramAlloc(size_t size, bool high)
 {
 	if (size == 0 || DisableVramHeap)
 		return nullptr;
@@ -60,6 +60,29 @@ void *VramAlloc(size_t size)
 	void *result = nullptr;
 	const int irq = irq_disable();
 	InitIfNeeded();
+	if (high) {
+		// The highest free block that is large enough, and the top end of it.
+		for (size_t i = NumBlocks; i-- > 0;) {
+			Block &block = Blocks[i];
+			if (block.used || block.size < size)
+				continue;
+			size_t taken = i;
+			if (block.size > size) {
+				if (NumBlocks == MaxBlocks)
+					break;
+				std::memmove(&Blocks[i + 2], &Blocks[i + 1], (NumBlocks - i - 1) * sizeof(Block));
+				block.size -= static_cast<uint32_t>(size);
+				Blocks[i + 1] = { block.offset + block.size, static_cast<uint32_t>(size), false };
+				NumBlocks++;
+				taken = i + 1;
+			}
+			Blocks[taken].used = true;
+			result = reinterpret_cast<void *>(HeapBase + Blocks[taken].offset);
+			break;
+		}
+		irq_restore(irq);
+		return result;
+	}
 	for (size_t i = 0; i < NumBlocks; i++) {
 		Block &block = Blocks[i];
 		if (block.used || block.size < size)

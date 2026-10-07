@@ -22,8 +22,13 @@
 namespace devilution {
 namespace dc {
 
-/** Returns nullptr when there is no block of that size; callers fall back to main RAM. */
-void *VramAlloc(size_t size);
+/**
+ * Returns nullptr when there is no block of that size; callers fall back to main RAM.
+ * @param high take the block from the top of the heap. Sounds do (many, small, kept across
+ * levels) and sprites do not (few, large, freed with the level), so the two kinds meet in the
+ * middle and a lingering sound does not split the space the next level's sprites need.
+ */
+void *VramAlloc(size_t size, bool high = false);
 
 /** Accepts only pointers from VramAlloc. */
 void VramFree(void *ptr);
