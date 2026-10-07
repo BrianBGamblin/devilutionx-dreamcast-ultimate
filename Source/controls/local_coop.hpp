@@ -13,6 +13,9 @@
 
 #include <cstdint>
 
+#include "engine/displacement.hpp"
+#include "engine/point.hpp"
+
 namespace devilution {
 
 struct Player;
@@ -29,7 +32,13 @@ bool IsLocalPlayer(const Player &player);
 /** True while more than one hero is being played on this console. */
 bool IsLocalCoopActive();
 
-/** Makes a local hero MyPlayer until the scope ends. Does nothing for MyPlayer itself. */
+/** True when no local hero is alive: only then is the game over for this console. */
+bool LocalCoopAllDead();
+
+/**
+ * Makes a local hero MyPlayer until the scope ends. Does nothing for MyPlayer itself or for a
+ * player who is not local, so it can be put wherever something happens to "a player".
+ */
 class LocalPlayerScope {
 public:
 	explicit LocalPlayerScope(Player &player);
@@ -42,6 +51,27 @@ private:
 	uint8_t savedPlayerId_;
 	bool active_;
 };
+
+/**
+ * The shared camera: the middle of the living local heroes, as the tile to centre the view
+ * on and the pixels to shift the scene by. Returns false when co-op is not active.
+ */
+bool LocalCoopView(Point &viewTile, Displacement &sceneOffset);
+
+/**
+ * The leash: whether a local hero may step onto `tile`. A step that would take the party
+ * further apart than the screen shows is refused; one that brings it together never is.
+ */
+bool LocalCoopMayStep(const Player &player, Point tile);
+
+/**
+ * One screen, one level: call when a local hero starts a level change (stairs, portal, restart
+ * in town). Every other local hero is taken along.
+ */
+void LocalCoopFollow(const Player &leader);
+
+/** Call when the new level is loaded: the heroes who were taken along arrive too. */
+void LocalCoopArrive();
 
 /** Call when a session starts or ends: nobody but MyPlayer is local. */
 void LocalCoopReset();
@@ -56,6 +86,11 @@ void LocalCoopTestDump();
 
 bool IsLocalPlayer(const Player &player);
 inline bool IsLocalCoopActive() { return false; }
+inline bool LocalCoopAllDead() { return true; }
+inline bool LocalCoopView(Point &, Displacement &) { return false; }
+inline bool LocalCoopMayStep(const Player &, Point) { return true; }
+inline void LocalCoopFollow(const Player &) { }
+inline void LocalCoopArrive() { }
 class LocalPlayerScope {
 public:
 	explicit LocalPlayerScope(Player &) { }

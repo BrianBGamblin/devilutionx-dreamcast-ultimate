@@ -35,6 +35,7 @@
 
 #include "automap.h"
 #include "control/control.hpp"
+#include "controls/local_coop.hpp"
 #include "crawl.hpp"
 #include "cursor.h"
 #include "dead.h"
@@ -1179,6 +1180,7 @@ int GetMinHit()
 
 void MonsterAttackPlayer(Monster &monster, Player &player, int hit, int minDam, int maxDam)
 {
+	const LocalPlayerScope coopScope(player);
 	if (player.hasNoLife() || player._pInvincible || HasAnyOf(player._pSpellFlags, SpellFlag::Etherealize))
 		return;
 	if (monster.position.tile.WalkingDistance(player.position.tile) >= 2)
@@ -4815,6 +4817,7 @@ Monster *PreSpawnSkeleton()
 
 void TalktoMonster(Player &player, Monster &monster)
 {
+	const LocalPlayerScope coopScope(player);
 	if (&player == MyPlayer)
 		monster.mode = MonsterMode::Talk;
 

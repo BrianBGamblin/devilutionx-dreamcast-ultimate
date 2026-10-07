@@ -21,6 +21,7 @@
 #include "appfat.h"
 #include "control/control.hpp"
 #include "controls/control_mode.hpp"
+#include "controls/local_coop.hpp"
 #include "controls/plrctrls.h"
 #include "crawl.hpp"
 #include "cursor.h"
@@ -1065,6 +1066,7 @@ bool MonsterTrapHit(Monster &monster, int mindam, int maxdam, int dist, MissileI
 
 bool PlayerMHit(Player &player, Monster *monster, int dist, int mind, int maxd, MissileID mtype, DamageType damageType, bool shift, DeathReason deathReason, bool *blocked)
 {
+	const LocalPlayerScope coopScope(player);
 	*blocked = false;
 
 	if (player.hasNoLife()) {
@@ -2843,7 +2845,12 @@ Missile *AddMissile(WorldTilePosition src, WorldTilePosition dst, Direction midi
 	}
 
 	AddMissileParameter parameter = { dst, midir, parent, false };
-	missileData.addFn(missile, parameter);
+	if (Player *owner = missile.sourcePlayer(); owner != nullptr && owner != MyPlayer && IsLocalCoopActive()) {
+		const LocalPlayerScope coopScope(*owner);
+		missileData.addFn(missile, parameter);
+	} else {
+		missileData.addFn(missile, parameter);
+	}
 	if (parameter.spellFizzled) {
 		return nullptr;
 	}
@@ -4234,8 +4241,16 @@ void ProcessMissiles()
 
 	for (auto &missile : Missiles) {
 		const MissileData &missileData = GetMissileData(missile._mitype);
-		if (missileData.processFn != nullptr)
-			missileData.processFn(missile);
+		if (missileData.processFn != nullptr) {
+			// A local co-op hero's missile is handled as that hero's own.
+			Player *owner = missile.sourcePlayer();
+			if (owner != nullptr && owner != MyPlayer && IsLocalCoopActive()) {
+				const LocalPlayerScope coopScope(*owner);
+				missileData.processFn(missile);
+			} else {
+				missileData.processFn(missile);
+			}
+		}
 		if (missile._miAnimFlags == MissileGraphicsFlags::NotAnimated)
 			continue;
 

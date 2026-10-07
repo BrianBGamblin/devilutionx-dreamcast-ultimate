@@ -24,6 +24,7 @@
 #include "controls/devices/game_controller.h"
 #endif
 #include "controls/control_mode.hpp"
+#include "controls/local_coop.hpp"
 #include "controls/game_controls.h"
 #include "controls/touch/gamepad.h"
 #include "cursor.h"
@@ -1470,6 +1471,12 @@ void WalkInDir(Player &player, AxisDirection dir)
 		if (player._pmode == PM_STAND)
 			StartStand(player, pdir);
 		return; // Don't start backtrack around obstacles
+	}
+
+	if (!LocalCoopMayStep(player, delta)) {
+		if (player._pmode == PM_STAND)
+			StartStand(player, pdir);
+		return; // The party stays on one screen
 	}
 
 	NetSendCmdLoc(player.getId(), true, CMD_WALKXY, delta);

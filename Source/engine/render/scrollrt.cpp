@@ -22,6 +22,7 @@
 #include "DiabloUI/ui_flags.hpp"
 #include "automap.h"
 #include "controls/control_mode.hpp"
+#include "controls/local_coop.hpp"
 #include "controls/plrctrls.h"
 #include "cursor.h"
 #include "dead.h"
@@ -1226,6 +1227,27 @@ int tileRows;
 
 void CalcFirstTilePosition(Point &position, Displacement &offset)
 {
+	// Local co-op: the view is centred between the heroes, not on one of them.
+	if (Displacement coopOffset; LocalCoopView(ViewPosition, coopOffset)) {
+		position = ViewPosition;
+		offset = tileOffset + coopOffset;
+		position += tileShift;
+		if (CanPanelsCoverView() && (IsLeftPanelOpen() || IsRightPanelOpen())) {
+			const int multiplier = (*GetOptions().Graphics.zoom) ? 1 : 2;
+			position += Displacement(Direction::East) * multiplier;
+			offset.deltaX += -TILE_WIDTH * multiplier / 2 / 2;
+			if (IsLeftPanelOpen() && !*GetOptions().Graphics.zoom)
+				offset.deltaX += SidePanelSize.width;
+		}
+		// The scene may be shifted either way by up to half a tile: start a tile early on
+		// both axes (DrawGame adds the rows and columns to match).
+		offset.deltaY -= TILE_HEIGHT;
+		position += Direction::North;
+		offset.deltaX -= TILE_WIDTH;
+		position += Direction::West;
+		return;
+	}
+
 	// Adjust by player offset and tile grid alignment
 	const Player &myPlayer = *MyPlayer;
 	offset = tileOffset;
@@ -1293,7 +1315,10 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 	UpdateMissilesRendererData();
 
 	// Draw areas moving in and out of the screen
-	if (MyPlayer->isWalking()) {
+	if (IsLocalCoopActive()) {
+		rows += 3;
+		columns += 2;
+	} else if (MyPlayer->isWalking()) {
 		switch (MyPlayer->_pdir) {
 		case Direction::NoDirection:
 			break;

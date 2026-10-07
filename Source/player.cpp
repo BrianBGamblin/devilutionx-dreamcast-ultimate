@@ -18,6 +18,7 @@
 
 #include "control/control.hpp"
 #include "controls/control_mode.hpp"
+#include "controls/local_coop.hpp"
 #include "controls/plrctrls.h"
 #include "cursor.h"
 #include "dead.h"
@@ -1051,7 +1052,7 @@ bool DoDeath(Player &player)
 			player.AnimInfo.ticksPerFrame = 100;
 			dFlags[player.position.tile.x][player.position.tile.y] |= DungeonFlag::DeadPlayer;
 		} else if (&player == MyPlayer && player.AnimInfo.tickCounterOfCurrentFrame == 30) {
-			MyPlayerIsDead = true;
+			MyPlayerIsDead = !IsLocalCoopActive() || LocalCoopAllDead();
 		}
 	}
 
@@ -2036,7 +2037,7 @@ bool Player::isLevelOwnedByLocalClient() const
 			continue;
 		if (&other == MyPlayer && gbBufferMsgs != 0)
 			continue;
-		return &other == MyPlayer;
+		return IsLocalPlayer(other);
 	}
 
 	return false;
@@ -2488,8 +2489,17 @@ void AddPlrMonstExper(int lvl, unsigned exp, char pmask)
 
 	if (totplrs != 0) {
 		const unsigned e = exp / totplrs;
-		if ((pmask & (1 << MyPlayerId)) != 0)
+		if (IsLocalCoopActive()) {
+			// The party shares: a hero who did not land a blow still learns from the fight.
+			for (Player &player : Players) {
+				if (!player.plractive || !IsLocalPlayer(player) || !player.isOnActiveLevel())
+					continue;
+				const LocalPlayerScope coopScope(player);
+				player.addExperience(e, lvl);
+			}
+		} else if ((pmask & (1 << MyPlayerId)) != 0) {
 			MyPlayer->addExperience(e, lvl);
+		}
 	}
 }
 
@@ -2527,7 +2537,8 @@ void InitPlayer(Player &player, bool firstTime)
 
 		player._pdir = Direction::South;
 
-		if (&player == MyPlayer && (!firstTime || leveltype != DTYPE_TOWN)) {
+		// Every local hero comes in where the level's entrance put the view.
+		if (IsLocalPlayer(player) && (!firstTime || leveltype != DTYPE_TOWN)) {
 			player.position.tile = ViewPosition;
 		}
 
@@ -2535,7 +2546,7 @@ void InitPlayer(Player &player, bool firstTime)
 		player.walkpath[0] = WALK_NONE;
 		player.destAction = ACTION_NONE;
 
-		if (&player == MyPlayer) {
+		if (IsLocalPlayer(player)) {
 			player.lightId = AddLight(player.position.tile, player._pLightRad);
 			ChangeLightXY(player.lightId, player.position.tile); // fix for a bug where old light is still visible at the entrance after reentering level
 		} else {
@@ -2651,6 +2662,7 @@ void FixPlrWalkTags(const Player &player)
 
 void StartPlrHit(Player &player, int dam, bool forcehit)
 {
+	const LocalPlayerScope coopScope(player);
 	if (player._pInvincible && player.hasNoLife() && &player == MyPlayer) {
 		SyncPlrKill(player, DeathReason::Unknown);
 		return;
@@ -2695,6 +2707,7 @@ __attribute__((no_sanitize("shift-base")))
 void
 StartPlayerKill(Player &player, DeathReason deathReason)
 {
+	const LocalPlayerScope coopScope(player);
 	if (player.hasNoLife() && player._pmode == PM_DEATH) {
 		return;
 	}
@@ -2837,6 +2850,7 @@ void StripTopGold(Player &player)
 
 void ApplyPlrDamage(DamageType damageType, Player &player, int dam, int minHP /*= 0*/, int frac /*= 0*/, DeathReason deathReason /*= DeathReason::MonsterOrTrap*/)
 {
+	const LocalPlayerScope coopScope(player);
 	int totalDamage = (dam << 6) + frac;
 	if (&player == MyPlayer && !player.hasNoLife()) {
 		LuaEvent("OnPlayerTakeDamage", &player, totalDamage, static_cast<int>(damageType));
@@ -2889,6 +2903,7 @@ void ApplyPlrDamage(DamageType damageType, Player &player, int dam, int minHP /*
 
 void SyncPlrKill(Player &player, DeathReason deathReason)
 {
+	const LocalPlayerScope coopScope(player);
 	SetPlayerHitPoints(player, 0);
 	StartPlayerKill(player, deathReason);
 }
@@ -2942,6 +2957,7 @@ StartNewLvl(Player &player, interface_mode fom, int lvl)
 	if (&player == MyPlayer) {
 		player._pmode = PM_NEWLVL;
 		player._pInvincible = true;
+		LocalCoopFollow(player);
 		SDL_Event event;
 		CustomEventToSdlEvent(event, fom);
 		SDL_PushEvent(&event);
@@ -2968,6 +2984,7 @@ void RestartTownLvl(Player &player)
 
 	if (&player == MyPlayer) {
 		player._pInvincible = true;
+		LocalCoopFollow(player);
 		SDL_Event event;
 		CustomEventToSdlEvent(event, WM_DIABRETOWN);
 		SDL_PushEvent(&event);
@@ -2993,6 +3010,7 @@ void StartWarpLvl(Player &player, size_t pidx)
 		SetCurrentPortal(pidx);
 		player._pmode = PM_NEWLVL;
 		player._pInvincible = true;
+		LocalCoopFollow(player);
 		SDL_Event event;
 		CustomEventToSdlEvent(event, WM_DIABWARPLVL);
 		SDL_PushEvent(&event);
@@ -3034,6 +3052,8 @@ void ProcessPlayers()
 
 	for (size_t pnum = 0; pnum < Players.size(); pnum++) {
 		Player &player = Players[pnum];
+		// A local co-op hero takes its turn as MyPlayer.
+		const LocalPlayerScope coopScope(player);
 		if (player.plractive && player.isOnActiveLevel() && (&player == MyPlayer || !player._pLvlChanging)) {
 			if (!PlrDeathModeOK(player) && player.hasNoLife()) {
 				SyncPlrKill(player, DeathReason::Unknown);

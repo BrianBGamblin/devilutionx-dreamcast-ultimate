@@ -8,14 +8,19 @@
 
 #ifdef DEVILUTIONX_LOCAL_COOP
 
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 
 #include <dc/maple.h>
 #include <dc/maple/controller.h>
 
 #include "controls/axis_direction.h"
 #include "controls/plrctrls.h"
+#include "engine/render/scrollrt.h"
+#include "levels/dun_tile.hpp"
 #include "lighting.h"
+#include "msg.h"
 #include "multi.h"
 #include "platform/dreamcast/dc_input_script.hpp"
 #include "utils/str_cat.hpp"
@@ -138,6 +143,152 @@ bool IsLocalCoopActive()
 	return JoinedCount != 0;
 }
 
+namespace {
+
+/** Where a tile is on an endless screen, in pixels: the same projection the renderer uses. */
+Point TilePixel(Point tile)
+{
+	return { (tile.x - tile.y) * (TILE_WIDTH / 2), (tile.x + tile.y) * (TILE_HEIGHT / 2) };
+}
+
+bool OnSharedScreen(const Player &player)
+{
+	return player.plractive && IsLocalPlayer(player) && player.isOnActiveLevel() && !player._pLvlChanging && !player.hasNoLife();
+}
+
+/** How far apart two heroes may be, in screen pixels: a margin less than the view. */
+constexpr int LeashWidth = 480;
+constexpr int LeashHeight = 220;
+
+Point CameraPixel;
+bool CameraValid = false;
+
+} // namespace
+
+bool LocalCoopView(Point &viewTile, Displacement &sceneOffset)
+{
+	if (JoinedCount == 0)
+		return false;
+
+	int sumX = 0;
+	int sumY = 0;
+	int count = 0;
+	for (const Player &player : Players) {
+		if (!OnSharedScreen(player))
+			continue;
+		Point pixel = TilePixel(player.position.tile);
+		if (player.isWalking())
+			pixel += GetOffsetForWalking(player.AnimInfo, player._pdir);
+		sumX += pixel.x;
+		sumY += pixel.y;
+		count++;
+	}
+	if (count == 0) {
+		// Nobody left standing: stay where the camera was.
+		if (!CameraValid)
+			return false;
+	} else {
+		const Point target { sumX / count, sumY / count };
+		// Follow at once while the heroes walk; glide when the middle jumps (a join, a death).
+		constexpr int MaxStep = 24;
+		constexpr int SnapDistance = 640;
+		const Displacement delta = target - CameraPixel;
+		if (!CameraValid || std::abs(delta.deltaX) > SnapDistance || std::abs(delta.deltaY) > SnapDistance) {
+			CameraPixel = target;
+		} else {
+			CameraPixel.x += std::clamp(delta.deltaX, -MaxStep, MaxStep);
+			CameraPixel.y += std::clamp(delta.deltaY, -MaxStep, MaxStep);
+		}
+		CameraValid = true;
+	}
+
+	// The tile whose centre is nearest, and what is left over.
+	const int diagonal = CameraPixel.x / (TILE_WIDTH / 2);      // tile.x - tile.y
+	const int depth = CameraPixel.y / (TILE_HEIGHT / 2);        // tile.x + tile.y
+	Point best { (depth + diagonal) / 2, (depth - diagonal) / 2 };
+	int bestDistance = INT32_MAX;
+	const Point around = best;
+	for (int dy = -1; dy <= 1; dy++) {
+		for (int dx = -1; dx <= 1; dx++) {
+			const Point candidate = around + Displacement { dx, dy };
+			const Displacement rest = CameraPixel - TilePixel(candidate);
+			const int distance = std::abs(rest.deltaX) + 2 * std::abs(rest.deltaY);
+			if (distance < bestDistance) {
+				bestDistance = distance;
+				best = candidate;
+			}
+		}
+	}
+	viewTile = best;
+	sceneOffset = TilePixel(best) - CameraPixel;
+	return true;
+}
+
+bool LocalCoopMayStep(const Player &player, Point tile)
+{
+	if (JoinedCount == 0)
+		return true;
+	const Point from = TilePixel(player.position.future);
+	const Point to = TilePixel(tile);
+	for (const Player &other : Players) {
+		if (&other == &player || !OnSharedScreen(other))
+			continue;
+		const Point otherPixel = TilePixel(other.position.future);
+		const int widthNow = std::abs(from.x - otherPixel.x);
+		const int heightNow = std::abs(from.y - otherPixel.y);
+		const int width = std::abs(to.x - otherPixel.x);
+		const int height = std::abs(to.y - otherPixel.y);
+		if ((width > LeashWidth && width > widthNow) || (height > LeashHeight && height > heightNow))
+			return false;
+	}
+	return true;
+}
+
+void LocalCoopFollow(const Player &leader)
+{
+	if (JoinedCount == 0)
+		return;
+	for (Player &player : Players) {
+		if (&player == &leader || !player.plractive || !IsLocalPlayer(player))
+			continue;
+		if (player.isOnActiveLevel()) {
+			RemovePlrMissiles(player);
+			FixPlrWalkTags(player);
+			SetPlayerOld(player);
+		}
+		ClrPlrPath(player);
+		player.destAction = ACTION_NONE;
+		player.plrlevel = leader.plrlevel;
+		player.plrIsOnSetLevel = leader.plrIsOnSetLevel;
+		player._pLvlChanging = true;
+		player._pmode = PM_NEWLVL;
+		player._pInvincible = true;
+	}
+}
+
+void LocalCoopArrive()
+{
+	if (JoinedCount == 0)
+		return;
+	Player *const arrived = MyPlayer;
+	for (Player &player : Players) {
+		if (&player == arrived || !player.plractive || !IsLocalPlayer(player))
+			continue;
+		const LocalPlayerScope scope(player);
+		NetSendCmdLocParam2(true, CMD_PLAYER_JOINLEVEL, player.position.tile, player.plrlevel, player.plrIsOnSetLevel ? 1 : 0);
+	}
+	CameraValid = false;
+}
+
+bool LocalCoopAllDead()
+{
+	for (const Player &player : Players) {
+		if (player.plractive && IsLocalPlayer(player) && !player.hasNoLife())
+			return false;
+	}
+	return true;
+}
+
 void LocalCoopTestDump()
 {
 	for (size_t i = 0; i < Players.size(); i++) {
@@ -150,7 +301,7 @@ void LocalCoopTestDump()
 LocalPlayerScope::LocalPlayerScope(Player &player)
     : savedPlayer_(MyPlayer)
     , savedPlayerId_(MyPlayerId)
-    , active_(&player != MyPlayer)
+    , active_(&player != MyPlayer && IsLocalPlayer(player))
 {
 	if (!active_)
 		return;
@@ -168,6 +319,7 @@ LocalPlayerScope::~LocalPlayerScope()
 
 void LocalCoopReset()
 {
+	CameraValid = false;
 	for (bool &joined : Joined)
 		joined = false;
 	JoinedCount = 0;

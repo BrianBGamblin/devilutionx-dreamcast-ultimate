@@ -24,6 +24,7 @@
 
 #include "control/control.hpp"
 #include "controls/input.h"
+#include "controls/local_coop.hpp"
 #ifdef __DREAMCAST__
 #include <kos/thread.h>
 #endif
@@ -559,6 +560,7 @@ void ProgressEventHandler(const SDL_Event &event, uint16_t modState)
 
 		const Player &myPlayer = *MyPlayer;
 		NetSendCmdLocParam2(true, CMD_PLAYER_JOINLEVEL, myPlayer.position.tile, myPlayer.plrlevel, myPlayer.plrIsOnSetLevel ? 1 : 0);
+		LocalCoopArrive();
 		DelayPlrMessages(SDL_GetTicks() - ProgressEventHandlerState.loadStartedAt);
 
 		if (gbSomebodyWonGameKludge && myPlayer.isOnLevel(16)) {
