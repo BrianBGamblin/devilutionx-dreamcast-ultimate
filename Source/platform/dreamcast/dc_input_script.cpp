@@ -278,6 +278,7 @@ void StartHangWatchdog()
 			DisableVramHeap = (code & 1) != 0;
 			DisablePageFlip = (code & 2) != 0;
 			ShowHardwareReport = (code & 4) != 0;
+			TestHandPointerOn = (code & 8) != 0;
 			std::printf("SAFE MODE from script: vram heap %s, page flip %s\n", DisableVramHeap ? "off" : "on", DisablePageFlip ? "off" : "on");
 		}
 		if (type == 'p') {
@@ -406,15 +407,26 @@ void PumpInputScript()
 	uint32_t padButtons = 0;
 	bool leftTrigger = false;
 	bool rightTrigger = false;
+	int stickX = 0;
+	int stickY = 0;
 	for (const ScriptEntry &entry : Script) {
 		if (!entry.pressed || entry.done)
 			continue;
-		if (entry.type == 'P')
+		if (entry.type == 'P') {
 			padButtons |= static_cast<uint32_t>(entry.code);
-		else if (entry.type == 'T')
-			(entry.code == 0 ? leftTrigger : rightTrigger) = true;
+		} else if (entry.type == 'T') {
+			switch (entry.code) {
+			case 0: leftTrigger = true; break;
+			case 1: rightTrigger = true; break;
+			case 2: stickX = 127; break;
+			case 3: stickX = -128; break;
+			case 4: stickY = 127; break;
+			case 5: stickY = -128; break;
+			default: break;
+			}
+		}
 	}
-	if (padButtons != 0 || leftTrigger || rightTrigger) {
+	if (padButtons != 0 || leftTrigger || rightTrigger || stickX != 0 || stickY != 0) {
 		if (maple_device_t *pad = maple_enum_type(0, MAPLE_FUNC_CONTROLLER); pad != nullptr) {
 			if (auto *state = static_cast<cont_state_t *>(maple_dev_status(pad)); state != nullptr) {
 				state->buttons |= padButtons;
@@ -422,6 +434,10 @@ void PumpInputScript()
 					state->ltrig = 255;
 				if (rightTrigger)
 					state->rtrig = 255;
+				if (stickX != 0)
+					state->joyx = stickX;
+				if (stickY != 0)
+					state->joyy = stickY;
 			}
 		}
 	}

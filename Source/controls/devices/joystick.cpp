@@ -328,29 +328,37 @@ bool Joystick::ProcessAxisMotion(const SDL_Event &event)
 {
 	if (event.type != SDL_EVENT_JOYSTICK_AXIS_MOTION) return false;
 
+#ifdef __DREAMCAST__
+	// The Dreamcast pad driver reports the stick as -128..127; everything from here on works
+	// in SDL's -32768..32767. Unscaled, the largest push stays inside the dead zone.
+	constexpr int AxisScale = 256;
+#else
+	constexpr int AxisScale = 1;
+#endif
+
 #if defined(JOY_AXIS_LEFTX) || defined(JOY_AXIS_LEFTY) || defined(JOY_AXIS_RIGHTX) || defined(JOY_AXIS_RIGHTY)
 	switch (event.jaxis.axis) {
 #ifdef JOY_AXIS_LEFTX
 	case JOY_AXIS_LEFTX:
-		leftStickXUnscaled = event.jaxis.value;
+		leftStickXUnscaled = event.jaxis.value * AxisScale;
 		leftStickNeedsScaling = true;
 		return true;
 #endif
 #ifdef JOY_AXIS_LEFTY
 	case JOY_AXIS_LEFTY:
-		leftStickYUnscaled = -event.jaxis.value;
+		leftStickYUnscaled = -event.jaxis.value * AxisScale;
 		leftStickNeedsScaling = true;
 		return true;
 #endif
 #ifdef JOY_AXIS_RIGHTX
 	case JOY_AXIS_RIGHTX:
-		rightStickXUnscaled = event.jaxis.value;
+		rightStickXUnscaled = event.jaxis.value * AxisScale;
 		rightStickNeedsScaling = true;
 		return true;
 #endif
 #ifdef JOY_AXIS_RIGHTY
 	case JOY_AXIS_RIGHTY:
-		rightStickYUnscaled = -event.jaxis.value;
+		rightStickYUnscaled = -event.jaxis.value * AxisScale;
 		rightStickNeedsScaling = true;
 		return true;
 #endif

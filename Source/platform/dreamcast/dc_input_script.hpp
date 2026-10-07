@@ -9,7 +9,8 @@
  *   <ms> P <mask> [hold] hold real pad buttons (KOS CONT_ bits: C 1, B 2, A 4, START 8, UP 16,
  *                       DOWN 32, LEFT 64, RIGHT 128, Y 512, X 1024); goes through the pad driver,
  *                       unlike j and h
- *   <ms> T <0|1> [hold] hold the left (0) or right (1) trigger
+ *   <ms> T <n> [hold]   hold the left (0) or right (1) trigger, or push the stick right (2),
+ *                       left (3), down (4), up (5)
  *   <ms> c <x> <y>      left mouse click at screen position (walks the hero there)
  *   <ms> r <x> <y>      right mouse click at screen position (casts the readied spell there)
  *   <ms> l <level>      go to dungeon level <level> (the call the stairs make)
@@ -29,7 +30,8 @@
  *                       (tools/profile.py turns them into a per-function breakdown)
  * "0 p <duration>" and "0 a 1" start at power-on, before the game initialises (boot profiling).
  * "0 n <mask>" turns hardware tricks off as holding X/Y at start-up does (dc_init.hpp):
- * 1 = no heap in video memory, 2 = no page flipping, 4 = show the hardware report for 6 s.
+ * 1 = no heap in video memory, 2 = no page flipping, 4 = show the hardware report for 6 s,
+ * 8 = turn the Hand Pointer setting on.
  * "0 y 1" plays the intro videos at start-up; scripted runs skip them otherwise.
  * "0 s <seed>" fixes the game seed, so every run generates the same dungeon levels (benchmarks).
  * k, j and h take an optional fourth number: how long to hold, in ms (default 120).

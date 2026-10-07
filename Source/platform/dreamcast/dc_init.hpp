@@ -57,6 +57,8 @@ extern bool ShowHardwareReport;
 extern bool StartupReportShown;
 /** L+R+Start held at start-up: put the Dreamcast settings back to their defaults (dc_extras.hpp). */
 extern bool SafeDefaultsRequested;
+/** Test scripts: turn the Hand Pointer setting on for this run. */
+extern bool TestHandPointerOn;
 
 /** Deepest the game thread's stack has been so far, in bytes (0 if unknown). */
 size_t GameStackPeak();

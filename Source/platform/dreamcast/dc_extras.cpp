@@ -86,6 +86,8 @@ void ApplyStartupOptions()
 		options.Dreamcast.hardwareReport.SetValue(false);
 		SaveOptions();
 	}
+	if (TestHandPointerOn)
+		options.Dreamcast.handPointer.SetValue(true);
 	// The buttons held at start-up (X, Y) have already had their say; the settings add to them.
 	// Nothing has been allocated in video memory or shown through the page flip yet.
 	if (!*options.Dreamcast.videoMemory)
