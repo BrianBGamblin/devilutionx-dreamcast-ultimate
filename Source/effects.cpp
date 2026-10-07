@@ -22,6 +22,9 @@
 #include "data/record_reader.hpp"
 #include "engine/random.hpp"
 #include "engine/sound.h"
+#ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_vram_heap.hpp"
+#endif
 #include "engine/sound_defs.hpp"
 #include "engine/sound_position.hpp"
 #include "game_mode.hpp"
@@ -271,6 +274,14 @@ void PrivSoundInit(uint8_t bLoadMask)
 	// used ones so the new level's sounds and graphics get the room.
 	EvictLeastRecentlyUsedSounds(nullptr, /*speech=*/true, 0);
 	EvictLeastRecentlyUsedSounds(nullptr, /*speech=*/false, DreamcastEffectsKeptOverLevelChange);
+	// Effects that did not fit in video memory sit in the main heap, loaded late and so near
+	// its top. Left there over a level change they split the room the next level's largest
+	// file needs (the town's tile set is 2.3 MB): they all go.
+	for (TSFX &sfx : sgSFX) {
+		if (sfx.pSnd != nullptr && (sfx.bFlags & sfx_STREAM) == 0 && !sfx.pSnd->isPlaying()
+		    && sfx.pSnd->DSB.FileData() != nullptr && !dc::IsVramPointer(sfx.pSnd->DSB.FileData()))
+			sfx.pSnd = nullptr;
+	}
 	// The sounds heard all the time are always loaded, so they never cost a disc read in play.
 	for (const SfxID id : { SfxID::Walk, SfxID::Swing, SfxID::Swing2, SfxID::ShootBow, SfxID::CastSpell,
 	         SfxID::CastFire, SfxID::SpellFireHit, SfxID::ItemPotion, SfxID::ItemGold, SfxID::GrabItem,
