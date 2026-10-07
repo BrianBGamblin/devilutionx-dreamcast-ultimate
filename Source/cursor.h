@@ -55,6 +55,8 @@ extern DVL_API_FOR_TEST int pcurs;
 
 void InitCursor();
 void FreeCursor();
+/** Whether the cursor and inventory item pictures are loaded (InitCursor without FreeCursor). */
+bool IsCursorLoaded();
 void ResetCursor();
 
 struct Item;

@@ -165,6 +165,13 @@ void StartWalk(Player &player, Direction dir, bool pmWillBeCalled)
 		return;
 	}
 
+	// Local co-op: the party stays on one screen, also when a hero is walking a path to a
+	// target rather than being steered.
+	if (IsLocalPlayer(player) && !LocalCoopMayStep(player, player.position.tile + dir)) {
+		ClrPlrPath(player);
+		return;
+	}
+
 	StartWalkAnimation(player, dir, pmWillBeCalled);
 	HandleWalkMode(player, dir);
 }
@@ -1301,7 +1308,7 @@ void CheckNewPath(Player &player, bool pmWillBeCalled)
 			if (&player == MyPlayer) {
 				x = std::abs(player.position.tile.x - item->position.x);
 				y = std::abs(player.position.tile.y - item->position.y);
-				if (x <= 1 && y <= 1 && pcurs == CURSOR_HAND && !item->_iRequest) {
+				if (x <= 1 && y <= 1 && (pcurs == CURSOR_HAND || LocalPlayerScope::IsActive()) && !item->_iRequest) {
 					NetSendCmdGItem(true, CMD_REQUESTGITEM, player, targetId);
 					item->_iRequest = true;
 				}
@@ -1311,7 +1318,7 @@ void CheckNewPath(Player &player, bool pmWillBeCalled)
 			if (&player == MyPlayer) {
 				x = std::abs(player.position.tile.x - item->position.x);
 				y = std::abs(player.position.tile.y - item->position.y);
-				if (x <= 1 && y <= 1 && pcurs == CURSOR_HAND) {
+				if (x <= 1 && y <= 1 && (pcurs == CURSOR_HAND || LocalPlayerScope::IsActive())) {
 					NetSendCmdGItem(true, CMD_REQUESTAGITEM, player, targetId);
 				}
 			}

@@ -1749,6 +1749,78 @@ void CoopWalkInDir(Player &player, AxisDirection dir)
 	WalkInDir(player, dir);
 }
 
+void CoopPerform(CoopAction action)
+{
+	// Everything the auto-aim and the panels keep in globals belongs to player 1: put it
+	// aside, act with a clean slate, put it back.
+	const int savedMonster = pcursmonst;
+	const int8_t savedItem = pcursitem;
+	Object *const savedObject = ObjectUnderCursor;
+	const Player *const savedPlayer = PlayerUnderCursor;
+	const int savedTrigger = pcurstrig;
+	Missile *const savedMissile = pcursmissile;
+	const quest_id savedQuest = pcursquest;
+	const Point savedPosition = cursPosition;
+	const int savedCursor = pcurs;
+	const PlayerActionType savedLastAction = LastPlayerAction;
+	const bool savedInv = invflag;
+	const bool savedSpellSelect = SpellSelectFlag;
+	const bool savedChar = CharFlag;
+	const bool savedQuestLog = QuestLogIsOpen;
+
+	pcursmonst = -1;
+	pcursitem = -1;
+	ObjectUnderCursor = nullptr;
+	PlayerUnderCursor = nullptr;
+	pcurstrig = -1;
+	pcursmissile = nullptr;
+	pcursquest = Q_INVALID;
+	pcurs = CURSOR_HAND;
+	invflag = false;
+	SpellSelectFlag = false;
+	CharFlag = false;
+	QuestLogIsOpen = false;
+
+	switch (action) {
+	case CoopAction::Primary:
+		FindActor();
+		FindItemOrObject();
+		PerformPrimaryAction();
+		break;
+	case CoopAction::Secondary:
+		FindItemOrObject();
+		FindTrigger();
+		PerformSecondaryAction();
+		break;
+	case CoopAction::Spell:
+		FindActor();
+		FindItemOrObject();
+		PerformSpellAction();
+		break;
+	case CoopAction::Heal:
+		UseBeltItem(BeltItemType::Healing);
+		break;
+	case CoopAction::Mana:
+		UseBeltItem(BeltItemType::Mana);
+		break;
+	}
+
+	pcursmonst = savedMonster;
+	pcursitem = savedItem;
+	ObjectUnderCursor = savedObject;
+	PlayerUnderCursor = savedPlayer;
+	pcurstrig = savedTrigger;
+	pcursmissile = savedMissile;
+	pcursquest = savedQuest;
+	cursPosition = savedPosition;
+	pcurs = savedCursor;
+	LastPlayerAction = savedLastAction;
+	invflag = savedInv;
+	SpellSelectFlag = savedSpellSelect;
+	CharFlag = savedChar;
+	QuestLogIsOpen = savedQuestLog;
+}
+
 void DetectInputMethod(const SDL_Event &event, const ControllerButtonEvent &gamepadEvent)
 {
 	ControlTypes inputType = GetInputTypeFromEvent(event);

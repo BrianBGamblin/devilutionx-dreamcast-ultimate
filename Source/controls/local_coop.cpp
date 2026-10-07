@@ -41,6 +41,9 @@ bool IsLocalPlayer(const Player &player)
 
 namespace {
 
+/** How many LocalPlayerScopes are open. */
+int ScopeDepth = 0;
+
 /** Which of Players[] joined on this console. Player 1 is MyPlayer and is not marked here. */
 bool Joined[MAX_PLRS];
 unsigned JoinedCount = 0;
@@ -56,6 +59,8 @@ struct PadState {
 
 /** Buttons held at the previous tick, per controller port, to see presses. */
 uint32_t LastButtons[MAX_PLRS];
+bool LastLeftTrigger[MAX_PLRS];
+bool LastRightTrigger[MAX_PLRS];
 
 PadState ReadPad(int index)
 {
@@ -114,6 +119,7 @@ void Join(uint8_t pnum)
 	player.plractive = true;
 	gbActivePlayers++;
 	Joined[pnum] = true;
+	Joined[MyPlayerId] = true; // player 1 stays local while somebody else stands in as MyPlayer
 	JoinedCount++;
 
 	InitPlayer(player, true);
@@ -291,10 +297,13 @@ bool LocalCoopAllDead()
 
 void LocalCoopTestDump()
 {
+	std::printf("COOP inspect==my %d my %d\n", InspectPlayer == MyPlayer ? 1 : 0, static_cast<int>(MyPlayerId));
 	for (size_t i = 0; i < Players.size(); i++) {
 		const Player &player = Players[i];
 		if (player.plractive)
-			std::printf("PLAYER %u at %d,%d level %d mode %d hp %d local %d\n", static_cast<unsigned>(i + 1), player.position.tile.x, player.position.tile.y, player.plrlevel, static_cast<int>(player._pmode), player._pHitPoints >> 6, IsLocalPlayer(player) ? 1 : 0);
+			std::printf("PLAYERSTAT %u str %d mag %d dex %d belt0 type %d stat %d curs %d idx %d misc %d belt1 type %d curs %d\n", static_cast<unsigned>(i + 1), player._pStrength, player._pMagic, player._pDexterity, static_cast<int>(player.SpdList[0]._itype), player.SpdList[0]._iStatFlag ? 1 : 0, player.SpdList[0]._iCurs, static_cast<int>(player.SpdList[0].IDidx), static_cast<int>(player.SpdList[0]._iMiscId), static_cast<int>(player.SpdList[1]._itype), player.SpdList[1]._iCurs);
+		if (player.plractive)
+			std::printf("PLAYER %u at %d,%d level %d mode %d hp %d exp %u gold %d local %d\n", static_cast<unsigned>(i + 1), player.position.tile.x, player.position.tile.y, player.plrlevel, static_cast<int>(player._pmode), player._pHitPoints >> 6, static_cast<unsigned>(player._pExperience), player._pGold, IsLocalPlayer(player) ? 1 : 0);
 	}
 }
 
@@ -305,14 +314,21 @@ LocalPlayerScope::LocalPlayerScope(Player &player)
 {
 	if (!active_)
 		return;
+	ScopeDepth++;
 	MyPlayer = &player;
 	MyPlayerId = player.getId();
+}
+
+bool LocalPlayerScope::IsActive()
+{
+	return ScopeDepth != 0;
 }
 
 LocalPlayerScope::~LocalPlayerScope()
 {
 	if (!active_)
 		return;
+	ScopeDepth--;
 	MyPlayer = savedPlayer_;
 	MyPlayerId = savedPlayerId_;
 }
@@ -350,6 +366,24 @@ void LocalCoopProcessInput()
 
 		const LocalPlayerScope scope(player);
 		CoopWalkInDir(player, PadDirection(pad));
+
+		// The same buttons as player 1's defaults. Held attack repeats; the rest act once.
+		const bool leftTriggerPressed = pad.leftTrigger && !LastLeftTrigger[pnum];
+		const bool rightTriggerPressed = pad.rightTrigger && !LastRightTrigger[pnum];
+		LastLeftTrigger[pnum] = pad.leftTrigger;
+		LastRightTrigger[pnum] = pad.rightTrigger;
+		if ((pad.buttons & CONT_B) != 0) {
+			if ((pressed & CONT_B) != 0 || (player._pmode == PM_STAND && player.destAction == ACTION_NONE))
+				CoopPerform(CoopAction::Primary);
+		} else if ((pressed & CONT_Y) != 0) {
+			CoopPerform(CoopAction::Secondary);
+		} else if ((pressed & CONT_X) != 0) {
+			CoopPerform(CoopAction::Spell);
+		}
+		if (leftTriggerPressed)
+			CoopPerform(CoopAction::Heal);
+		if (rightTriggerPressed)
+			CoopPerform(CoopAction::Mana);
 	}
 }
 

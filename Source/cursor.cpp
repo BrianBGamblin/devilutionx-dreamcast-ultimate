@@ -451,6 +451,11 @@ void InitCursor()
 	ClearCursor();
 }
 
+bool IsCursorLoaded()
+{
+	return pCursCels.has_value();
+}
+
 void FreeCursor()
 {
 	pCursCels = std::nullopt;

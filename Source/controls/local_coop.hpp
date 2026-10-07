@@ -44,6 +44,9 @@ public:
 	explicit LocalPlayerScope(Player &player);
 	~LocalPlayerScope();
 	LocalPlayerScope(const LocalPlayerScope &) = delete;
+
+	/** True while some local hero other than player 1 is standing in as MyPlayer. */
+	static bool IsActive();
 	LocalPlayerScope &operator=(const LocalPlayerScope &) = delete;
 
 private:
@@ -94,6 +97,7 @@ inline void LocalCoopArrive() { }
 class LocalPlayerScope {
 public:
 	explicit LocalPlayerScope(Player &) { }
+	static bool IsActive() { return false; }
 };
 inline void LocalCoopReset() { }
 inline void LocalCoopProcessInput() { }

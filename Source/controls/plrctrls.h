@@ -55,6 +55,21 @@ void UseBeltItem(BeltItemType type);
 /** Walks a local co-op hero one step in the direction its controller holds. */
 void CoopWalkInDir(Player &player, AxisDirection dir);
 
+enum class CoopAction : uint8_t {
+	Primary,   // attack, talk
+	Secondary, // pick up, open, walk to the stairs
+	Spell,     // cast the readied spell
+	Heal,      // drink from the belt
+	Mana,
+};
+
+/**
+ * A button of a local co-op hero's controller. The caller has made that hero MyPlayer
+ * (LocalPlayerScope). Aims the way player 1's controller does, at whatever is nearest in
+ * front of the hero, without disturbing player 1's own target, cursor or open panels.
+ */
+void CoopPerform(CoopAction action);
+
 // Talk to towners, click on inv items, attack, etc.
 void PerformPrimaryAction();
 

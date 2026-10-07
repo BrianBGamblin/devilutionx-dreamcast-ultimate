@@ -3024,12 +3024,17 @@ void CreatePlrItems(Player &player)
 		}
 	}
 
-	InitCursor();
+	// At the menu the item pictures are loaded for this and freed again. In a running game
+	// (a hero created for a joining co-op player) they are loaded already and must stay.
+	const bool loadCursor = !IsCursorLoaded();
+	if (loadCursor)
+		InitCursor();
 	for (const _item_indexes itemData : loadout.items) {
 		if (itemData != _item_indexes::IDI_NONE)
 			CreateStartingItem(player, itemData);
 	}
-	FreeCursor();
+	if (loadCursor)
+		FreeCursor();
 
 	if (loadout.gold > 0) {
 		Item &goldItem = player.InvList[player._pNumInv];
