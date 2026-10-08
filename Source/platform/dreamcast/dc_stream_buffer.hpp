@@ -26,6 +26,12 @@ namespace dc {
  */
 SDL_RWops *WrapWithReadAhead(SDL_RWops *inner);
 
+/**
+ * Sets the rings up. Call at start-up, before anything else is put in video memory: taken
+ * later they would land in the middle of it and split the room the levels' sprites need.
+ */
+void InitStreamBuffers();
+
 /** How often the audio thread still had to wait for the drive (a ring ran dry). */
 unsigned StreamBufferWaits();
 

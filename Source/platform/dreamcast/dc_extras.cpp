@@ -19,6 +19,7 @@
 #include "dc_diag.hpp"
 #include "dc_init.hpp"
 #include "dc_perf.hpp"
+#include "dc_stream_buffer.hpp"
 #include "game_mode.hpp"
 #include "lua/lua_global.hpp"
 #include "dc_video.h"
@@ -105,6 +106,8 @@ void ApplyStartupOptions()
 		DisablePageFlip = true;
 	if (*options.Dreamcast.hardwareReport && !StartupReportShown)
 		ShowStartupReport(LastVideoMemoryTest, /*wait=*/true);
+	// Now that it is settled whether video memory is used: the first things to go into it.
+	InitStreamBuffers();
 }
 
 void RumbleForDamage(int damage, int maxLife)

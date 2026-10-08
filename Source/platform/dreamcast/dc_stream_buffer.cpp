@@ -50,8 +50,9 @@ struct ReadAhead {
 };
 
 ReadAhead Buffers[] = {
-	{ "music", 256 * 1024 },
-	{ "speech", 96 * 1024 },
+	// Music: about 2 s of the stereo tracks, 4 s of the mono ones. Speech: 2 s or more.
+	{ "music", 192 * 1024 },
+	{ "speech", 64 * 1024 },
 };
 
 unsigned Waits = 0;
@@ -278,6 +279,12 @@ SDL_RWops *WrapWithReadAhead(SDL_RWops *inner)
 		thd_sleep(5);
 	}
 	return wrapped;
+}
+
+void InitStreamBuffers()
+{
+	for (ReadAhead &ra : Buffers)
+		Prepare(ra);
 }
 
 unsigned StreamBufferWaits()

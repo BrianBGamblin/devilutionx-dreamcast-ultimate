@@ -306,6 +306,12 @@ void LuaInitialize()
 	LuaReloadActiveMods();
 }
 
+void LuaCollectGarbage()
+{
+	if (CurrentLuaState.has_value())
+		CurrentLuaState->sol.collect_garbage();
+}
+
 void LuaShutdown()
 {
 #ifdef _DEBUG

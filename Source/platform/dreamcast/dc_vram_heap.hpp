@@ -30,6 +30,17 @@ namespace dc {
  */
 void *VramAlloc(size_t size, bool high = false);
 
+/**
+ * While one of these exists, sounds that are loaded belong to the level (a monster's sounds:
+ * freed with it) and go with the sprites; otherwise a sound is one of the general effects,
+ * which are kept across levels and have the top part of the heap to themselves.
+ */
+struct VramLevelScope {
+	VramLevelScope() { depth++; }
+	~VramLevelScope() { depth--; }
+	static inline int depth = 0;
+};
+
 /** Accepts only pointers from VramAlloc. */
 void VramFree(void *ptr);
 
