@@ -18,6 +18,9 @@
 
 #include "dc_diag.hpp"
 #include "dc_init.hpp"
+#include "dc_perf.hpp"
+#include "game_mode.hpp"
+#include "lua/lua_global.hpp"
 #include "dc_video.h"
 #include "options.h"
 #include "player.h"
@@ -129,10 +132,48 @@ void RumbleForDamage(int damage, int maxLife)
 	}
 }
 
+namespace {
+/** The "Play Hellfire" setting was changed: switch the Hellfire mod with it. */
+void ApplyGameChoice()
+{
+	Options &options = GetOptions();
+	if (options.Mods.IsHellfireEnabled() == *options.Dreamcast.hellfire)
+		return;
+	options.Mods.SetHellfireEnabled(*options.Dreamcast.hellfire);
+	// The mod entry reloads the game data by itself only if it existed when the scripting
+	// started; do it here in any case. The settings menu rebuilds its pictures afterwards.
+	LuaReloadActiveMods();
+	std::printf("GAME %s\n", gbIsHellfire ? "Hellfire" : "Diablo");
+}
+} // namespace
+
+void SyncGameChoice()
+{
+	Options &options = GetOptions();
+	options.Dreamcast.hellfire.SetValue(options.Mods.IsHellfireEnabled());
+	// (the callback is kept by reference: it has to be a function that stays around)
+	options.Dreamcast.hellfire.SetValueChangedCallback(ApplyGameChoice);
+}
+
+void TestSetPicture(int rows, int shift)
+{
+	Options &options = GetOptions();
+	options.Dreamcast.pictureHeight.SetValue(rows);
+	options.Dreamcast.picturePosition.SetValue(shift);
+	options.Dreamcast.performanceMeter.SetValue(true);
+}
+
 void UpdateVmuScreen()
 {
-	// (also the once-a-frame place for the frame pacing setting)
-	MinRefreshesPerFrame = *GetOptions().Dreamcast.steady30 ? 2 : 1;
+	// (also the once-a-frame place for the settings that act at once)
+	const DreamcastOptions &settings = GetOptions().Dreamcast;
+	MinRefreshesPerFrame = *settings.steady30 ? 2 : 1;
+	SetPictureFit(*settings.pictureHeight, *settings.picturePosition);
+	static bool meterSetting = false;
+	if (*settings.performanceMeter != meterSetting) {
+		meterSetting = *settings.performanceMeter;
+		PerfSetShown(meterSetting);
+	}
 	const uint64_t now = timer_ms_gettime64();
 	if (now - LastLcdMs < 250)
 		return;

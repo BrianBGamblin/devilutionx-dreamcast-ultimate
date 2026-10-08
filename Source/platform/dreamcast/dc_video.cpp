@@ -253,6 +253,26 @@ void MarkRowsForPresent(int top, int bottom)
 		std::memset(rows + top, 1, static_cast<size_t>(bottom - top));
 }
 
+namespace {
+int FitRows = ScreenRows;
+int FitShift = 0;
+/** Buffers whose rows outside the picture still have to be blacked out. */
+bool BorderDirty[NumFrameBuffers];
+} // namespace
+
+void SetPictureFit(int rows, int shift)
+{
+	rows = rows < 240 ? 240 : (rows > ScreenRows ? ScreenRows : rows);
+	shift = shift < -48 ? -48 : (shift > 48 ? 48 : shift);
+	if (rows == FitRows && shift == FitShift)
+		return;
+	FitRows = rows;
+	FitShift = shift;
+	std::memset(RowDirty, 1, sizeof(RowDirty));
+	for (bool &dirty : BorderDirty)
+		dirty = true;
+}
+
 bool PresentDirect(const SDL_Surface *src)
 {
 	FramesPresented++;
@@ -299,6 +319,47 @@ bool PresentDirect(const SDL_Surface *src)
 	// video memory through the uncached range, where the store queues write
 	auto *const frameBuffer = reinterpret_cast<uint32_t *>(0xa5000000 + static_cast<uint32_t>(target) * FrameBufferBytes);
 
+	if (FitRows != ScreenRows || FitShift != 0) {
+		// The squeezed or moved picture: each screen row shows one source row, or black.
+		const int top = (ScreenRows - FitRows) / 2 + FitShift;
+		const bool border = BorderDirty[target];
+		BorderDirty[target] = false;
+		for (int out = 0; out < ScreenRows; out++) {
+			const int inPicture = out - top;
+			if (inPicture < 0 || inPicture >= FitRows) {
+				if (border) {
+					uint32_t *sq = sq_lock(frameBuffer + out * 320);
+					for (int block = 40; block > 0; block--) {
+						sq[0] = sq[1] = sq[2] = sq[3] = sq[4] = sq[5] = sq[6] = sq[7] = 0;
+						sq_flush(sq);
+						sq += 8;
+					}
+					sq_unlock();
+				}
+				continue;
+			}
+			const int y = inPicture * ScreenRows / FitRows;
+			if (dirty[y] == 0)
+				continue;
+			const uint8_t *s = pixels + y * 640;
+			uint32_t *sq = sq_lock(frameBuffer + out * 320);
+			for (int block = 40; block > 0; block--) {
+				__builtin_prefetch(s + 32);
+				sq[0] = first[s[0]] | second[s[1]];
+				sq[1] = first[s[2]] | second[s[3]];
+				sq[2] = first[s[4]] | second[s[5]];
+				sq[3] = first[s[6]] | second[s[7]];
+				sq[4] = first[s[8]] | second[s[9]];
+				sq[5] = first[s[10]] | second[s[11]];
+				sq[6] = first[s[12]] | second[s[13]];
+				sq[7] = first[s[14]] | second[s[15]];
+				sq_flush(sq);
+				sq += 8;
+				s += 16;
+			}
+			sq_unlock();
+		}
+	} else
 	for (int y = 0; y < ScreenRows;) {
 		if (dirty[y] == 0) {
 			y++;

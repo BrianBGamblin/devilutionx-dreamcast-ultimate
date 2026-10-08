@@ -6,6 +6,7 @@
 #include "dc_init.hpp"
 #include "dc_video.h"
 #include "dc_save_store.hpp"
+#include "dc_stream_buffer.hpp"
 #include "dc_vram_heap.hpp"
 #include "engine/render/dun_render.hpp"
 
@@ -30,11 +31,16 @@ void dc_cdlog_start(void);
 void dc_cdlog_dump(void);
 // dc_memtrack.c
 void dc_memtrack_dump(void);
+extern int dc_sim_slow_drive;
+extern unsigned dc_sim_seeks;
+unsigned int SDL_DC_AudioLateBuffers(unsigned int *worst_gap_ms);
 // dc_aligncheck.c
 void dc_aligncheck_dump(void);
 }
 
 namespace devilution {
+// storm_svid.cpp
+extern int dc_sim_slow_video_ms;
 namespace dc {
 
 namespace {
@@ -280,6 +286,8 @@ void StartHangWatchdog()
 			ShowHardwareReport = (code & 4) != 0;
 			TestHandPointerOn = (code & 8) != 0;
 			TestSteady30On = (code & 16) != 0;
+			dc_sim_slow_drive = (code & 32) != 0 ? 1 : 0;
+			dc_sim_slow_video_ms = (code & 64) != 0 ? 90 : 0;
 			std::printf("SAFE MODE from script: vram heap %s, page flip %s\n", DisableVramHeap ? "off" : "on", DisablePageFlip ? "off" : "on");
 		}
 		if (type == 'p') {
@@ -331,6 +339,11 @@ void PumpInputScript()
 			std::printf("LITTILES hits=%u misses=%u\n", static_cast<unsigned>(LitTileStats.hits), static_cast<unsigned>(LitTileStats.misses));
 			LitTileStats = {};
 			std::printf("RUMBLES %u\n", RumblesSent);
+			{
+				unsigned worstGapMs = 0;
+				const unsigned late = SDL_DC_AudioLateBuffers(&worstGapMs);
+				std::printf("AUDIO late_buffers=%u worst_gap_ms=%u seeks=%u stream_waits=%u\n", late, worstGapMs, dc_sim_seeks, StreamBufferWaits());
+			}
 			dc_aligncheck_dump();
 			if (entry.code != 0)
 				dc_memtrack_dump();
@@ -342,6 +355,14 @@ void PumpInputScript()
 			entry.done = true;
 		} else if (entry.type == 'g') {
 			TestSpawnMonsters(entry.code);
+			entry.done = true;
+		} else if (entry.type == 'F') {
+			// picture fit: rows, and the shift in the second number minus 100 (so it can be negative)
+			TestSetPicture(entry.code, static_cast<int>(entry.hold) - 100);
+			entry.done = true;
+		} else if (entry.type == 'D') {
+			// the drive takes as long as a real one from here on (kos_fs_iso9660.c)
+			dc_sim_slow_drive = entry.code != 0 ? 1 : 0;
 			entry.done = true;
 		} else if (entry.type == 'x') {
 			TestKillMonsters(entry.code != 0);

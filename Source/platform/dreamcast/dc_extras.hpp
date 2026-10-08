@@ -17,6 +17,15 @@ namespace dc {
  */
 void ApplyStartupOptions();
 
+/**
+ * Call when the game to play (Diablo or Hellfire) has been settled at start-up: makes the
+ * "Play Hellfire" setting show it, and switch it from then on.
+ */
+void SyncGameChoice();
+
+/** For test scripts: sets the picture fit settings and switches the performance meter on. */
+void TestSetPicture(int rows, int shift);
+
 /** A hit on the local hero: shakes the Jump Pack, harder for a larger share of his life. */
 void RumbleForDamage(int damage, int maxLife);
 

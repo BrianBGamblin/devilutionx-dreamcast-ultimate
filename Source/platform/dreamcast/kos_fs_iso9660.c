@@ -212,6 +212,30 @@ typedef struct {
     uint32  sector;         /* CD sector */
 } cache_block_t;
 
+/*
+ * Test aid: the emulator's drive answers at once, a real one seeks (a tenth to a third of a
+ * second on a CD-R) and reads about a megabyte a second. With dc_sim_slow_drive set, every
+ * drive read first sleeps for as long as a real drive would have taken, so that stalls which
+ * only a console shows (music running dry while something else is loaded) show here too.
+ */
+int dc_sim_slow_drive = 0;
+unsigned dc_sim_seeks = 0;
+static uint32 dc_sim_head = 0;
+
+static void dc_sim_drive(uint32 sector, int count) {
+    uint32 ms;
+    if(!dc_sim_slow_drive)
+        return;
+    ms = (uint32)count * 2;                     /* about 1 MB/s */
+    if(sector != dc_sim_head) {
+        uint32 distance = sector > dc_sim_head ? sector - dc_sim_head : dc_sim_head - sector;
+        ms += 120 + distance / 1500;            /* 120 ms up to about 320 ms across the disc */
+        dc_sim_seeks++;
+    }
+    dc_sim_head = sector + (uint32)count;
+    thd_sleep((int)ms);
+}
+
 /* List of cache blocks (ordered least recently used to most recently) */
 #define NUM_CACHE_BLOCKS 16
 static cache_block_t *icache[NUM_CACHE_BLOCKS];     /* inode cache */
@@ -374,6 +398,7 @@ static int bread_cache(cache_block_t **cache, uint32 sector) {
     /* Load the requested block */
     {
         uint64_t dc_t0 = timer_us_gettime64();
+        dc_sim_drive(sector, 1);
         j = cdrom_read_sectors_ex(cache[i]->data, sector + 150, 1, CDROM_READ_DMA);
         dc_cdlog_add_read(cache == icache ? 'i' : 'c', sector, 1, dc_t0);
     }
@@ -823,6 +848,7 @@ static const uint8_t *dc_ra_get(iso_fd_t *fd, uint32_t sector) {
     iso_abort_stream(false);
     {
         uint64_t dc_t0 = timer_us_gettime64();
+        dc_sim_drive(sector, n);
         int rv = cdrom_read_sectors_ex(w->data, sector + 150, n, CDROM_READ_DMA);
         dc_cdlog_add_read('a', sector, n, dc_t0);
         if(rv != ERR_OK) {
@@ -974,6 +1000,7 @@ read_loop:
             toread = thissect * 2048;
             {
                 uint64_t dc_t0 = timer_us_gettime64();
+                dc_sim_drive(sector, thissect);
                 c = cdrom_read_sectors_ex(outbuf, sector + 150, thissect, CDROM_READ_DMA);
                 dc_cdlog_add_read('d', sector, thissect, dc_t0);
             }

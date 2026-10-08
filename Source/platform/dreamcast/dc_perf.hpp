@@ -42,6 +42,14 @@ void PerfFrameDone();
 
 void PerfCycleMode();
 
+/** The last video played: frames decoded, frames drawn, time taken (storm_svid.cpp fills these). */
+extern unsigned VideoFramesDecoded;
+extern unsigned VideoFramesDrawn;
+extern unsigned VideoMs;
+
+/** Shows or hides the meter (the Performance Meter setting). */
+void PerfSetShown(bool shown);
+
 /** Draws the meter if it is switched on. */
 void DrawPerfMeter(const Surface &out);
 

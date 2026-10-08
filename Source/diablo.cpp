@@ -1293,6 +1293,10 @@ void DiabloInit()
 		}
 	}
 
+#ifdef __DREAMCAST__
+	dc::SyncGameChoice();
+#endif
+
 	DiabloInitScreen();
 
 	snd_init();

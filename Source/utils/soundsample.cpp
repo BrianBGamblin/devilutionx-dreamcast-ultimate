@@ -27,6 +27,9 @@
 #endif
 
 #include "engine/assets.hpp"
+#ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_stream_buffer.hpp"
+#endif
 #include "options.h"
 #include "utils/log.hpp"
 #include "utils/math.h"
@@ -195,6 +198,10 @@ int SoundSample::SetChunkStream(std::string filePath, bool isMp3, bool logErrors
 			LogError(LogCategory::Audio, "OpenAsset failed (from SoundSample::SetChunkStream) for {}: {}", filePath, SDL_GetError());
 		return -1;
 	}
+#ifdef __DREAMCAST__
+	// The audio thread must never wait for the drive (dc_stream_buffer.hpp).
+	handle = dc::WrapWithReadAhead(handle);
+#endif
 	file_path_ = std::move(filePath);
 	isMp3_ = isMp3;
 	stream_ = CreateStream(handle, isMp3, HasFlacExtension(file_path_));

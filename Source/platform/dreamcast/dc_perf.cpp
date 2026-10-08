@@ -13,14 +13,21 @@
 
 #include <arch/timer.h>
 
+#include "dc_stream_buffer.hpp"
 #include "dc_vram_heap.hpp"
 #include "engine/palette.h"
 #include "engine/point.hpp"
 #include "engine/render/primitive_render.hpp"
 #include "engine/render/text_render.hpp"
 
+extern "C" unsigned int SDL_DC_AudioLateBuffers(unsigned int *worst_gap_ms);
+
 namespace devilution {
 namespace dc {
+
+unsigned VideoFramesDecoded = 0;
+unsigned VideoFramesDrawn = 0;
+unsigned VideoMs = 0;
 
 namespace {
 
@@ -75,6 +82,11 @@ void PerfCycleMode()
 	Enabled = !Enabled;
 }
 
+void PerfSetShown(bool shown)
+{
+	Enabled = shown;
+}
+
 void DrawPerfMeter(const Surface &out)
 {
 	if (!Enabled)
@@ -107,6 +119,23 @@ void DrawPerfMeter(const Surface &out)
 	    static_cast<unsigned>(vram.used / 1048576), static_cast<unsigned>(vram.used % 1048576 * 10 / 1048576),
 	    static_cast<unsigned>((vram.used + vram.free) / 1048576), static_cast<unsigned>((vram.used + vram.free) % 1048576 * 10 / 1048576));
 	DrawString(out, text, Point { Left, Top + rows + 2 }, { .flags = UiFlags::ColorWhite });
+
+	// Sound: buffers handed to the sound chip too late (each one is heard), the longest gap
+	// between two since the last look, and how often a stream ran out of read-ahead.
+	// Video: frames decoded and drawn in the last video, and how long a frame took.
+	static unsigned worstGapMs = 0;
+	static uint32_t lastGapLook = 0;
+	unsigned gap = 0;
+	const unsigned late = SDL_DC_AudioLateBuffers(&gap);
+	if (gap > worstGapMs)
+		worstGapMs = gap;
+	std::snprintf(text, sizeof(text), "sound late %u gap %u ms dry %u  video %u/%u %u ms", late, worstGapMs, StreamBufferWaits(),
+	    VideoFramesDrawn, VideoFramesDecoded, VideoFramesDecoded != 0 ? VideoMs / VideoFramesDecoded : 0);
+	DrawString(out, text, Point { Left, Top + rows + 2 + RowHeight }, { .flags = UiFlags::ColorWhite });
+	if (SDL_GetTicks() - lastGapLook > 5000) {
+		lastGapLook = SDL_GetTicks();
+		worstGapMs = 0;
+	}
 }
 
 } // namespace dc

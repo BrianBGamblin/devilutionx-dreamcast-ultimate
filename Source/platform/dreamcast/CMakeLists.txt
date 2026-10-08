@@ -11,6 +11,7 @@ add_devilutionx_object_library(libdevilutionx_dreamcast
   dc_input_script.cpp
   dc_save_codec.cpp
   dc_save_store.cpp
+  dc_stream_buffer.cpp
   dc_vram_heap.cpp
 )
 

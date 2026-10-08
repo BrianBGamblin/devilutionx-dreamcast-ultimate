@@ -480,7 +480,8 @@ void UnloadModArchives()
 {
 	OverridePaths.clear();
 
-#ifndef UNPACKED_MPQS
+	// With unpacked data too: there the Hellfire folder is an entry like an archive, and left
+	// in place it keeps answering for Hellfire's pictures and data after a switch to Diablo.
 	for (auto it = MpqArchives.begin(); it != MpqArchives.end();) {
 		if ((it->first >= 8000 && it->first < 9000) || it->first >= 10000) {
 			it = MpqArchives.erase(it); // erase returns the next valid iterator
@@ -488,7 +489,6 @@ void UnloadModArchives()
 			++it;
 		}
 	}
-#endif
 }
 
 void LoadModArchives(std::span<const std::string_view> modnames)

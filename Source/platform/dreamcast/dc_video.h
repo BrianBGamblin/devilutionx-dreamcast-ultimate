@@ -95,6 +95,12 @@ bool IsInitialized();
 bool PresentDirect(const SDL_Surface *src);
 
 /**
+ * For televisions that cut off part of the picture: squeeze the 480 rows into `rows` rows
+ * (rows are left out evenly) and move them down by `shift` rows. 480 and 0 is the plain frame.
+ */
+void SetPictureFit(int rows, int shift);
+
+/**
  * The next PresentDirect converts only the rows marked with MarkRowsForPresent after this call
  * (rows top up to, not including, bottom). Without it a present converts the whole screen.
  */
