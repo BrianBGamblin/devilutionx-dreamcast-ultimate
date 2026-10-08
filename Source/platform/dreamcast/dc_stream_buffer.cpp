@@ -1,0 +1,298 @@
+/**
+ * @file dc_stream_buffer.cpp
+ * @brief Read-ahead for audio that is streamed from the disc
+ */
+#ifdef __DREAMCAST__
+
+#include "dc_stream_buffer.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <malloc.h>
+
+#include <kos/mutex.h>
+#include <kos/thread.h>
+
+#include "dc_vram_heap.hpp"
+
+namespace devilution {
+namespace dc {
+
+namespace {
+
+/** What the reader thread asks the drive for at a time: 16 sectors, straight into main RAM. */
+constexpr size_t ChunkSize = 16 * 2048;
+
+struct ReadAhead {
+	const char *label;
+	size_t capacity;
+
+	uint8_t *ring = nullptr;
+	uint8_t *chunk = nullptr;
+	bool inUse = false;
+
+	SDL_RWops *inner = nullptr;
+	/** Guards the ring and the positions. Never held across a drive read. */
+	mutex_t stateMutex = MUTEX_INITIALIZER;
+	/** Held by the reader thread while it reads from the drive, and by a seek. */
+	mutex_t ioMutex = MUTEX_INITIALIZER;
+	kthread_t *thread = nullptr;
+	volatile bool quit = false;
+
+	size_t head = 0;  // ring index of the next byte to hand out
+	size_t count = 0; // bytes in the ring
+	int64_t readPos = 0;  // file position of the next byte to hand out
+	int64_t fetchPos = 0; // file position the drive will read next
+	int64_t fileSize = 0;
+	uint32_t generation = 0; // bumped by a seek: a read that was in flight is thrown away
+};
+
+ReadAhead Buffers[] = {
+	// Music: about 2 s of the stereo tracks, 4 s of the mono ones. Speech: 2 s or more.
+	{ "music", 192 * 1024 },
+	{ "speech", 64 * 1024 },
+};
+
+unsigned Waits = 0;
+
+void *ReaderThread(void *param)
+{
+	auto *ra = static_cast<ReadAhead *>(param);
+	while (!ra->quit) {
+		mutex_lock(&ra->stateMutex);
+		const bool room = ra->count + ChunkSize <= ra->capacity;
+		const bool more = ra->fetchPos < ra->fileSize;
+		const uint32_t generation = ra->generation;
+		const size_t want = more ? static_cast<size_t>(std::min<int64_t>(ChunkSize, ra->fileSize - ra->fetchPos)) : 0;
+		mutex_unlock(&ra->stateMutex);
+		if (!room || !more) {
+			thd_sleep(5);
+			continue;
+		}
+
+		mutex_lock(&ra->ioMutex);
+		size_t got = 0;
+		if (generation == ra->generation)
+			got = SDL_RWread(ra->inner, ra->chunk, 1, want);
+		mutex_unlock(&ra->ioMutex);
+
+		mutex_lock(&ra->stateMutex);
+		if (generation == ra->generation) {
+			if (got == 0) {
+				// a read error: treat what is left as missing rather than spin on it
+				ra->fileSize = ra->fetchPos;
+			} else {
+				const size_t tail = (ra->head + ra->count) % ra->capacity;
+				const size_t first = std::min(got, ra->capacity - tail);
+				std::memcpy(ra->ring + tail, ra->chunk, first);
+				std::memcpy(ra->ring, ra->chunk + first, got - first);
+				ra->count += got;
+				ra->fetchPos += static_cast<int64_t>(got);
+			}
+		}
+		mutex_unlock(&ra->stateMutex);
+	}
+	return nullptr;
+}
+
+ReadAhead *Self(SDL_RWops *context)
+{
+	return static_cast<ReadAhead *>(context->hidden.unknown.data1);
+}
+
+int Read(SDL_RWops *context, void *ptr, int size, int maxnum)
+{
+	ReadAhead *ra = Self(context);
+	if (size <= 0 || maxnum <= 0)
+		return 0;
+	auto *out = static_cast<uint8_t *>(ptr);
+	size_t need = static_cast<size_t>(size) * static_cast<size_t>(maxnum);
+	size_t done = 0;
+	bool waited = false;
+	while (need > 0) {
+		mutex_lock(&ra->stateMutex);
+		const size_t take = std::min(need, ra->count);
+		const size_t first = std::min(take, ra->capacity - ra->head);
+		std::memcpy(out + done, ra->ring + ra->head, first);
+		std::memcpy(out + done + first, ra->ring, take - first);
+		ra->head = (ra->head + take) % ra->capacity;
+		ra->count -= take;
+		ra->readPos += static_cast<int64_t>(take);
+		const bool atEnd = ra->readPos >= ra->fileSize;
+		mutex_unlock(&ra->stateMutex);
+		done += take;
+		need -= take;
+		if (need == 0 || atEnd)
+			break;
+		// The ring ran dry: the drive has been busy elsewhere for longer than it holds.
+		if (!waited) {
+			waited = true;
+			Waits++;
+		}
+		thd_sleep(2);
+	}
+	return static_cast<int>(done / static_cast<size_t>(size));
+}
+
+int Seek(SDL_RWops *context, int offset, int whence)
+{
+	ReadAhead *ra = Self(context);
+	mutex_lock(&ra->stateMutex);
+	int64_t target = offset;
+	if (whence == RW_SEEK_CUR)
+		target += ra->readPos;
+	else if (whence == RW_SEEK_END)
+		target += ra->fileSize;
+	target = std::clamp<int64_t>(target, 0, ra->fileSize);
+	if (target >= ra->readPos && target <= ra->readPos + static_cast<int64_t>(ra->count)) {
+		// Inside what is buffered (the decoders skip ahead a little while reading headers).
+		const size_t skip = static_cast<size_t>(target - ra->readPos);
+		ra->head = (ra->head + skip) % ra->capacity;
+		ra->count -= skip;
+		ra->readPos = target;
+		mutex_unlock(&ra->stateMutex);
+		return static_cast<int>(target);
+	}
+	// Elsewhere (a loop back to the start): drop the ring and move the drive's position.
+	ra->generation++;
+	mutex_unlock(&ra->stateMutex);
+
+	mutex_lock(&ra->ioMutex);
+	mutex_lock(&ra->stateMutex);
+	// Whole chunks only, so the drive reads keep going straight into the aligned buffer.
+	const int64_t fetchFrom = target - (target % static_cast<int64_t>(2048));
+	SDL_RWseek(ra->inner, static_cast<int>(fetchFrom), RW_SEEK_SET);
+	ra->fetchPos = fetchFrom;
+	ra->readPos = fetchFrom;
+	ra->head = 0;
+	ra->count = 0;
+	ra->generation++;
+	mutex_unlock(&ra->stateMutex);
+	mutex_unlock(&ra->ioMutex);
+
+	// Throw away the bytes between the sector boundary and the target.
+	uint8_t skipped[256];
+	int64_t left = target - fetchFrom;
+	while (left > 0) {
+		const int n = Read(context, skipped, 1, static_cast<int>(std::min<int64_t>(left, sizeof(skipped))));
+		if (n <= 0)
+			break;
+		left -= n;
+	}
+	return static_cast<int>(target - left);
+}
+
+int Write(SDL_RWops * /*context*/, const void * /*ptr*/, int /*size*/, int /*num*/)
+{
+	return 0;
+}
+
+int Close(SDL_RWops *context)
+{
+	ReadAhead *ra = Self(context);
+	ra->quit = true;
+	if (ra->thread != nullptr) {
+		thd_join(ra->thread, nullptr);
+		ra->thread = nullptr;
+	}
+	SDL_RWclose(ra->inner);
+	ra->inner = nullptr;
+	ra->inUse = false;
+	SDL_FreeRW(context);
+	return 0;
+}
+
+bool Prepare(ReadAhead &ra)
+{
+	if (ra.ring == nullptr) {
+		// Kept for good once made. Spare video memory first: the main heap is the tight one.
+		ra.ring = static_cast<uint8_t *>(VramAlloc(ra.capacity, /*high=*/true));
+		if (ra.ring == nullptr)
+			ra.ring = static_cast<uint8_t *>(std::malloc(ra.capacity));
+	}
+	if (ra.chunk == nullptr)
+		ra.chunk = static_cast<uint8_t *>(memalign(32, ChunkSize));
+	return ra.ring != nullptr && ra.chunk != nullptr;
+}
+
+} // namespace
+
+SDL_RWops *WrapWithReadAhead(SDL_RWops *inner)
+{
+	if (inner == nullptr)
+		return nullptr;
+	const int size = SDL_RWseek(inner, 0, RW_SEEK_END);
+	SDL_RWseek(inner, 0, RW_SEEK_SET);
+	if (size <= 0)
+		return inner;
+
+	// Music gets the large ring, speech the small one; a second stream of a kind (two
+	// speeches overlapping for a moment) reads the disc directly as before.
+	ReadAhead &ra = Buffers[size >= 1024 * 1024 ? 0 : 1];
+	if (ra.inUse || !Prepare(ra))
+		return inner;
+	SDL_RWops *wrapped = SDL_AllocRW();
+	if (wrapped == nullptr)
+		return inner;
+
+	ra.inUse = true;
+	ra.inner = inner;
+	ra.quit = false;
+	ra.head = 0;
+	ra.count = 0;
+	ra.readPos = 0;
+	ra.fetchPos = 0;
+	ra.fileSize = size;
+	ra.generation++;
+
+	wrapped->seek = Seek;
+	wrapped->read = Read;
+	wrapped->write = Write;
+	wrapped->close = Close;
+	wrapped->hidden.unknown.data1 = &ra;
+
+	kthread_attr_t attr {};
+	attr.stack_size = 16 * 1024;
+	attr.prio = PRIO_DEFAULT;
+	attr.label = ra.label;
+	attr.create_detached = false;
+	ra.thread = thd_create_ex(&attr, ReaderThread, &ra);
+	if (ra.thread == nullptr) {
+		ra.inUse = false;
+		ra.inner = nullptr;
+		SDL_FreeRW(wrapped);
+		return inner;
+	}
+
+	// Wait here, in the thread that asked for the sound, until the first stretch is in: the
+	// audio thread would otherwise sit on the empty ring while the drive seeks to the file,
+	// and every sound that is playing would stop with it.
+	const size_t enough = std::min<size_t>(static_cast<size_t>(size), 2 * ChunkSize);
+	for (int waitedMs = 0; waitedMs < 3000; waitedMs += 5) {
+		mutex_lock(&ra.stateMutex);
+		const bool ready = ra.count >= enough || ra.fetchPos >= ra.fileSize;
+		mutex_unlock(&ra.stateMutex);
+		if (ready)
+			break;
+		thd_sleep(5);
+	}
+	return wrapped;
+}
+
+void InitStreamBuffers()
+{
+	for (ReadAhead &ra : Buffers)
+		Prepare(ra);
+}
+
+unsigned StreamBufferWaits()
+{
+	return Waits;
+}
+
+} // namespace dc
+} // namespace devilution
+
+#endif

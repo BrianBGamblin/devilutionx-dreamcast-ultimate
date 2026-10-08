@@ -1308,6 +1308,10 @@ void DiabloInit()
 		}
 	}
 
+#ifdef __DREAMCAST__
+	dc::SyncGameChoice();
+#endif
+
 	DiabloInitScreen();
 
 	snd_init();
@@ -2684,6 +2688,11 @@ void FreeGameMem()
 	FreeMonsters();
 	FreeMissileGFX();
 	FreeObjectGFX();
+#ifdef __DREAMCAST__
+	// The scripts' heap had grown by 0.2 MB over a few levels: the collector only runs as
+	// more is allocated, and what it had not got to yet sat in the way of the next level.
+	LuaCollectGarbage();
+#endif
 	FreeTownerGFX();
 	FreeStashGFX();
 #ifndef USE_SDL1

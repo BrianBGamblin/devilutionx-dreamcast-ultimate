@@ -39,6 +39,7 @@
 #ifdef __DREAMCAST__
 #include <cstring>
 
+#include "platform/dreamcast/dc_perf.hpp"
 #include "platform/dreamcast/dc_video.h"
 #endif
 
@@ -495,8 +496,72 @@ bool SVidPlayBegin(const char *filename, int flags)
 	return true;
 }
 
+#ifdef __DREAMCAST__
+/** Test aid (input script flag 64): every frame takes this much longer to decode. */
+int dc_sim_slow_video_ms = 0;
+
+/**
+ * The stock pacing below draws a frame only when it is on schedule and never forgives a debt:
+ * a video that starts late (the drive spinning up) or decodes slower than it should plays
+ * to its end as one frozen picture without sound. That is what a real console showed. Here
+ * every frame's sound is played, a frame is drawn at least every third time, and a debt of
+ * more than a few frames is written off, so a slow video plays slowly but plays.
+ */
+bool SVidPlayContinueDreamcast()
+{
+	static int skippedInARow = 0;
+	const uint32_t frameStartMs = SDL_GetTicks();
+	dc::VideoFramesDecoded++;
+
+	if (Smacker_DidPaletteChange(SVidHandle)) {
+		UpdatePalette();
+	}
+
+#ifndef NOSOUND
+	if (ShouldPushAudioData()) {
+		std::int16_t *buf = SVidAudioBuffer.get();
+		const auto len = Smacker_GetAudioData(SVidHandle, 0, buf);
+		if (SVidAudioDepth == 16) {
+			SVidAudioDecoder->PushSamples(buf, len / 2);
+		} else {
+			SVidAudioDecoder->PushSamples(reinterpret_cast<const std::uint8_t *>(buf), len);
+		}
+	}
+#endif
+
+	uint64_t now = GetTicksSmk();
+	if (now >= SVidFrameEnd + 4 * SVidFrameLength)
+		SVidFrameEnd = now; // too far behind to catch up: carry on from here
+	if (now < SVidFrameEnd || skippedInARow >= 2) {
+		skippedInARow = 0;
+		dc::VideoFramesDrawn++;
+		if (!BlitFrame())
+			return false;
+	} else {
+		skippedInARow++;
+	}
+
+	now = GetTicksSmk();
+	if (now < SVidFrameEnd) {
+		SDL_Delay(static_cast<Uint32>(TimeSmkToMs(SVidFrameEnd - now)));
+	}
+	if (dc_sim_slow_video_ms > 0)
+		SDL_Delay(static_cast<Uint32>(dc_sim_slow_video_ms));
+
+	// the work alone, without the wait for the frame's time to come
+	const bool more = SVidLoadNextFrame();
+	const uint32_t waitedMs = now < SVidFrameEnd ? static_cast<uint32_t>(TimeSmkToMs(SVidFrameEnd - now)) : 0;
+	const uint32_t tookMs = SDL_GetTicks() - frameStartMs;
+	dc::VideoMs += tookMs > waitedMs ? tookMs - waitedMs : 0;
+	return more;
+}
+#endif
+
 bool SVidPlayContinue()
 {
+#ifdef __DREAMCAST__
+	return SVidPlayContinueDreamcast();
+#endif
 	if (Smacker_DidPaletteChange(SVidHandle)) {
 		UpdatePalette();
 	}

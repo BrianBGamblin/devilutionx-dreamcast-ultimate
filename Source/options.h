@@ -840,6 +840,7 @@ struct ModOptions : OptionCategoryBase {
 	void AddModEntry(const std::string &modName);
 	void RemoveModEntry(const std::string &modName);
 	void SetHellfireEnabled(bool enableHellfire);
+	[[nodiscard]] bool IsHellfireEnabled();
 
 private:
 	struct ModEntry {
@@ -862,6 +863,14 @@ struct DreamcastOptions : OptionCategoryBase {
 	DreamcastOptions();
 	std::vector<OptionEntryBase *> GetEntries() override;
 
+	/** Play the Hellfire expansion rather than Diablo (mirrors the Hellfire mod switch). */
+	OptionEntryBoolean hellfire;
+	/** Rows of the screen the picture is squeezed into: 480 is the whole frame. */
+	OptionEntryInt<int> pictureHeight;
+	/** Rows the picture is moved down (negative: up). */
+	OptionEntryInt<int> picturePosition;
+	/** The performance meter, as Start + L also toggles. */
+	OptionEntryBoolean performanceMeter;
 	/** Hold Start and move the stick to steer the hand; Start+B and Start+Y click. */
 	OptionEntryBoolean handPointer;
 	/** Jump pack kicks when the hero is hurt. */

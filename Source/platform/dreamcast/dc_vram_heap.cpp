@@ -25,6 +25,18 @@ constexpr uintptr_t HeapBase = 0x85260000;
 constexpr uintptr_t HeapEnd = 0x85780000;
 constexpr size_t Alignment = 32; // one cache line: no block shares a line with its neighbour
 constexpr size_t MaxBlocks = 768;
+/**
+ * The top 640 KB (256 KB of read-ahead and room for the 24 or so effects kept from level to
+ * level; more than that go to main RAM and are dropped at the next level change) is for the
+ * `high` kind (what is kept across levels: the general sound
+ * effects and the audio read-ahead), the rest for what a level brings and takes with it (its
+ * monsters' sounds and sprites). The kept kind is never given room below the line. With one
+ * shared space an effect kept from an earlier level ended up in the middle of it, the next
+ * level's sprites no longer found blocks large enough and went to main RAM instead: the same
+ * level cost 0.7 MB more of the main heap on a third visit than on the first.
+ */
+constexpr uint32_t HighRegionSize = 640 * 1024;
+constexpr uint32_t Boundary = static_cast<uint32_t>(HeapEnd - HeapBase) - HighRegionSize;
 
 /** Blocks in address order, covering the whole heap with no gaps. */
 struct Block {
@@ -66,6 +78,8 @@ void *VramAlloc(size_t size, bool high)
 			Block &block = Blocks[i];
 			if (block.used || block.size < size)
 				continue;
+			if (block.offset + block.size - size < Boundary)
+				break; // would reach down into the sprites' part; so would every block below
 			size_t taken = i;
 			if (block.size > size) {
 				if (NumBlocks == MaxBlocks)
@@ -87,6 +101,8 @@ void *VramAlloc(size_t size, bool high)
 		Block &block = Blocks[i];
 		if (block.used || block.size < size)
 			continue;
+		// (No limit this way: what a level brings may spill into whatever the top part has
+		// free. It all goes again with the level, so it cannot be left in anybody's way.)
 		if (block.size > size) {
 			if (NumBlocks == MaxBlocks)
 				break;

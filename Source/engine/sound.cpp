@@ -118,7 +118,7 @@ tl::expected<void, std::string> LoadAudioFile(const char *path, bool stream, Sou
 		// Samples live in spare video memory when it has room: they are read a few KB per
 		// second while playing, and a level's sounds are 1 MB or more of the 16 MB main RAM.
 		ArraySharedPtr<std::uint8_t> waveFile;
-		if (void *vram = dc::VramAlloc(size, /*high=*/true); vram != nullptr)
+		if (void *vram = dc::VramAlloc(size, /*high=*/dc::VramLevelScope::depth == 0); vram != nullptr)
 			waveFile = ArraySharedPtr<std::uint8_t>(static_cast<std::uint8_t *>(vram), dc::VramFree);
 		else
 			waveFile = MakeArraySharedPtr<std::uint8_t>(size);

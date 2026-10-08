@@ -14,6 +14,9 @@ struct Monster;
 void LuaInitialize();
 void LuaReloadActiveMods();
 void LuaShutdown();
+
+/** Frees what the scripts no longer use, now rather than whenever the collector gets to it. */
+void LuaCollectGarbage();
 void LuaEvent(std::string_view name);
 void LuaEvent(std::string_view name, std::string_view arg);
 void LuaEvent(std::string_view name, const Player *player, int arg1, int arg2);

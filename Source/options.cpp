@@ -774,6 +774,10 @@ SDL_AudioDeviceID OptionEntryAudioDevice::id() const
 #ifdef __DREAMCAST__
 DreamcastOptions::DreamcastOptions()
     : OptionCategoryBase("Dreamcast", N_("Dreamcast"), N_("Dreamcast Settings"))
+    , hellfire("Hellfire", OptionEntryFlags::CantChangeInGame | OptionEntryFlags::RecreateUI, N_("Play Hellfire"), N_("Play the Hellfire expansion instead of Diablo."), false)
+    , pictureHeight("Picture Height", OptionEntryFlags::None, N_("Picture Height"), N_("Squeezes the picture into fewer lines if your television cuts off the top or bottom. 480 is the full picture."), 480, { 480, 464, 448, 432, 416, 400 })
+    , picturePosition("Picture Position", OptionEntryFlags::None, N_("Picture Position"), N_("Moves the picture up (negative) or down by this many lines."), 0, { -24, -20, -16, -12, -8, -4, 0, 4, 8, 12, 16, 20, 24 })
+    , performanceMeter("Performance Meter", OptionEntryFlags::None, N_("Performance Meter"), N_("Shows where each frame's time goes, memory in use, and sound dropouts. Start + L also switches it."), false)
     , handPointer("Hand Pointer", OptionEntryFlags::None, N_("Hand Pointer"), N_("Hold Start and move the stick to steer the hand. Start+B clicks, Start+Y right-clicks."), false)
     , rumble("Rumble", OptionEntryFlags::None, N_("Rumble"), N_("A Jump Pack shakes when your hero is hurt."), true)
     , vmuScreen("VMU Screen", OptionEntryFlags::None, N_("VMU Screen"), N_("Shows your life and mana on the memory card's screen."), true)
@@ -786,6 +790,10 @@ DreamcastOptions::DreamcastOptions()
 std::vector<OptionEntryBase *> DreamcastOptions::GetEntries()
 {
 	return {
+		&hellfire,
+		&pictureHeight,
+		&picturePosition,
+		&performanceMeter,
 		&handPointer,
 		&steady30,
 		&rumble,
@@ -1687,6 +1695,15 @@ void ModOptions::SetHellfireEnabled(bool enableHellfire)
 			break;
 		}
 	}
+}
+
+bool ModOptions::IsHellfireEnabled()
+{
+	for (auto &modEntry : GetModEntries()) {
+		if (modEntry.name == "Hellfire")
+			return *modEntry.enabled;
+	}
+	return false;
 }
 
 std::forward_list<ModOptions::ModEntry> &ModOptions::GetModEntries()

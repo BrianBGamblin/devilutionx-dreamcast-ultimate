@@ -2111,6 +2111,11 @@ bool IsPlayerUnarmed(Player &player)
 	return animWeaponId == PlayerWeaponGraphic::Unarmed;
 }
 
+#ifdef __DREAMCAST__
+/** Per player slot: the animations loaded on demand so far this session, one bit each. */
+std::array<uint32_t, MAX_PLRS> DreamcastUsedPlayerGraphics {};
+#endif
+
 void LoadPlrGFX(Player &player, player_graphic graphic)
 {
 	if (HeadlessMode)
@@ -2173,6 +2178,12 @@ void LoadPlrGFX(Player &player, player_graphic graphic)
 		app_fatal("PLR:2");
 	}
 
+#ifdef __DREAMCAST__
+	// Remembered, so that the next level loads it with the rest (InitPlayerGFX) instead of
+	// stopping the game for a disc read at the first cast or block there.
+	if (gbRunGame && graphic != player_graphic::Death && player.getId() < DreamcastUsedPlayerGraphics.size())
+		DreamcastUsedPlayerGraphics[player.getId()] |= 1U << static_cast<unsigned>(graphic);
+#endif
 	const char prefixBuf[3] = { spriteData.classChar, ArmourChar[player._pgfxnum >> 4], WepChar[static_cast<std::size_t>(animWeaponId)] };
 	char pszName[256];
 	GetPlayerGraphicsPath(path, std::string_view(prefixBuf, 3), szCel, pszName);
@@ -2210,6 +2221,14 @@ void InitPlayerGFX(Player &player)
 	if (leveltype != DTYPE_TOWN) {
 		LoadPlrGFX(player, player_graphic::Attack);
 		LoadPlrGFX(player, player_graphic::Hit);
+	}
+	// and whatever else this hero has used since the game started (spells, block)
+	if (player.getId() < DreamcastUsedPlayerGraphics.size()) {
+		const uint32_t used = DreamcastUsedPlayerGraphics[player.getId()];
+		for (size_t i = 0; i < enum_size<player_graphic>::value; i++) {
+			if ((used & (1U << i)) != 0 && static_cast<player_graphic>(i) != player_graphic::Death)
+				LoadPlrGFX(player, static_cast<player_graphic>(i));
+		}
 	}
 #else
 	for (size_t i = 0; i < enum_size<player_graphic>::value; i++) {

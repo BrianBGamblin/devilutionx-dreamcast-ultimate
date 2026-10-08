@@ -3550,6 +3550,9 @@ tl::expected<void, std::string> GetLevelMTypes()
 
 tl::expected<void, std::string> InitMonsterSND(CMonster &monsterType)
 {
+#ifdef __DREAMCAST__
+	const dc::VramLevelScope levelScope; // these sounds go when the level goes
+#endif
 	if (!gbSndInited)
 		return {};
 
