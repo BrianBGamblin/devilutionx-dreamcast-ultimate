@@ -20,7 +20,7 @@
 #include <ankerl/unordered_dense.h>
 #include <fmt/format.h>
 
-#if !defined(UNPACKED_MPQS) || !defined(UNPACKED_SAVES) || !defined(NONET)
+#if !defined(UNPACKED_MPQS) || !defined(UNPACKED_SAVES) || !defined(NONET) || defined(DC_LINK) // DC_LINK: level state sent to a joiner is compressed (dvlnet/dc_link/DESIGN.md)
 #define USE_PKWARE
 #include "encrypt.h"
 #endif

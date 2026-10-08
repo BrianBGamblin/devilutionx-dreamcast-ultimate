@@ -39,6 +39,11 @@
 #include "utils/ui_fwd.h"
 #include "utils/utf8.hpp"
 
+#ifdef DC_LINK
+#include "DiabloUI/multi/dc_link_menu.hpp"
+#include "dvlnet/dc_link/dc_link_session.hpp"
+#endif
+
 namespace devilution {
 
 char selgame_Label[32];
@@ -124,6 +129,144 @@ static std::string GetErrorMessageIncompatibility(const GameData &data)
 	}
 }
 
+#ifdef DC_LINK
+// Entries of the action list beyond upstream's 0 (create), 1 (create public), 2 (join) and
+// 3 and up (listed games). Negative, like the list's headings, so no code takes them for games.
+constexpr int DcLinkHostDirect = -100;
+constexpr int DcLinkJoinDirect = -101;
+
+/** Modem host: "" answers a ringing phone, "direct" answers at once (see Transport::Host). */
+const char *DcLinkHostOption = "";
+char DcLinkNumber[32];
+
+void UiInitGameSelectionList(std::string_view search);
+
+/** Only Ethernet can find hosts by itself. */
+bool DcLinkListsGames()
+{
+	return provider == SELCONN_DC_ETHERNET;
+}
+
+/**
+ * Shows a step started with dc_link::Begin...() until it ends, and says why if it failed.
+ * The caller's list is gone afterwards.
+ */
+bool DcLinkStep(const char *stepTitle)
+{
+	if (UiDcLinkProgress(stepTitle))
+		return true;
+	if (!UiDcLinkCancelled()) {
+		selgame_Free();
+		UiSelOkDialog(stepTitle, net::dc_link::TaskError(), false);
+		selgame_Init();
+	}
+	return false;
+}
+
+bool DcLinkDescribe(int value)
+{
+	std::string_view text;
+	switch (value) {
+	case 1:
+		if (provider == SELCONN_DC_MODEM)
+			text = _("Start a game and wait for the other console to call. The modem answers when the phone rings.");
+		else if (provider == SELCONN_DC_SERIAL)
+			text = _("Start a game. The other console joins over the cable at any time.");
+		else
+			text = _("Start a game. Other consoles on the network find it and join at any time.");
+		break;
+	case 2:
+		if (provider == SELCONN_DC_MODEM)
+			text = _("Call the hosting console's phone number and join its game.");
+		else if (provider == SELCONN_DC_SERIAL)
+			text = _("Join the game the other console is hosting.");
+		else
+			text = _("Join a game by the address its host shows. Games found on the network are listed below.");
+		break;
+	case DcLinkHostDirect:
+		text = _("For two consoles joined by one phone cable, with no phone line: start a game and keep answering until the other console calls.");
+		break;
+	case DcLinkJoinDirect:
+		text = _("For two consoles joined by one phone cable, with no phone line: call the other console, which must be hosting on a direct cable.");
+		break;
+	default:
+		return false;
+	}
+	CopyUtf8(selgame_Description, text, sizeof(selgame_Description));
+	return true;
+}
+
+/** Joins the game at selgame_Ip (an address, a phone number, or nothing for a cable). */
+void DcLinkJoin()
+{
+	selgame_enteringGame = true;
+	selgame_selectedGame = 2;
+	selgame_FreeVectors();
+	selgame_Password_Select(2);
+}
+
+/** The action list of a link provider, in place of upstream's create and join entries. */
+void DcLinkAddActions()
+{
+	if (provider == SELCONN_DC_ETHERNET) {
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Host a game"), 1, UiFlags::ColorUiGold));
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Join by address"), 2, UiFlags::ColorUiGold));
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(std::string_view {}, -1, UiFlags::ElementDisabled));
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Games on this network"), -1, UiFlags::ElementDisabled | UiFlags::ColorWhitegold));
+		// The search never stops, so there is no moment to say "none".
+		if (Gamelist.empty())
+			vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Searching..."), -1, UiFlags::ElementDisabled | UiFlags::ColorUiSilver));
+		for (unsigned i = 0; i < Gamelist.size(); i++)
+			vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(std::string_view(Gamelist[i].name), i + 3, UiFlags::ColorUiGold));
+	} else if (provider == SELCONN_DC_SERIAL) {
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Host a game"), 1, UiFlags::ColorUiGold));
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Join the other console"), 2, UiFlags::ColorUiGold));
+	} else {
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Host: wait for a call"), 1, UiFlags::ColorUiGold));
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Host: direct cable"), DcLinkHostDirect, UiFlags::ColorUiGold));
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Join: dial a number"), 2, UiFlags::ColorUiGold));
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Join: direct cable"), DcLinkJoinDirect, UiFlags::ColorUiGold));
+	}
+}
+
+/** @return true if the entry was one of ours and has been dealt with */
+bool DcLinkSelect(int value)
+{
+	if (!IsDcLinkProvider(provider))
+		return false;
+	DcLinkHostOption = "";
+	switch (value) {
+	case DcLinkHostDirect:
+		DcLinkHostOption = "direct";
+		selgame_GameSelection_Select(1);
+		return true;
+	case DcLinkJoinDirect:
+		selgame_Ip[0] = '\0';
+		DcLinkJoin();
+		return true;
+	case 2:
+		if (provider == SELCONN_DC_ETHERNET) {
+			if (!UiDcLinkEnterAddress(selgame_Ip, sizeof(selgame_Ip))) {
+				UiInitGameSelectionList("");
+				return true;
+			}
+		} else if (provider == SELCONN_DC_MODEM) {
+			if (!UiDcLinkEnterNumber(DcLinkNumber, sizeof(DcLinkNumber))) {
+				UiInitGameSelectionList("");
+				return true;
+			}
+			CopyUtf8(selgame_Ip, DcLinkNumber, sizeof(selgame_Ip));
+		} else {
+			selgame_Ip[0] = '\0';
+		}
+		DcLinkJoin();
+		return true;
+	default:
+		return false;
+	}
+}
+#endif
+
 void UiInitGameSelectionList(std::string_view search)
 {
 	selgame_enteringGame = false;
@@ -165,11 +308,19 @@ void UiInitGameSelectionList(std::string_view search)
 	const SDL_Rect rect4 = { (Sint16)(uiPosition.x + 300), (Sint16)(uiPosition.y + 211), 295, 33 };
 	vecSelGameDialog.push_back(std::make_unique<UiArtText>(_("Select Action").data(), rect4, UiFlags::AlignCenter | UiFlags::FontSize30 | UiFlags::ColorUiSilver, 3));
 
+#ifdef DC_LINK
+	if (IsDcLinkProvider(provider)) {
+		DcLinkAddActions();
+	} else {
+#endif
 #ifdef PACKET_ENCRYPTION
 	vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Create Game"), 0, UiFlags::ColorUiGold));
 #endif
 	vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Create Public Game"), 1, UiFlags::ColorUiGold));
 	vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Join Game"), 2, UiFlags::ColorUiGold));
+#ifdef DC_LINK
+	}
+#endif
 
 	if (provider == SELCONN_ZT) {
 		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(std::string_view {}, -1, UiFlags::ElementDisabled));
@@ -200,6 +351,10 @@ void UiInitGameSelectionList(std::string_view search)
 		// UiListItem::m_value could be different from
 		// the index if packet encryption is disabled
 		const int itemValue = vecSelGameDlgItems[index]->m_value;
+#ifdef DC_LINK
+		if (DcLinkSelect(itemValue))
+			return;
+#endif
 		selgame_GameSelection_Select(itemValue);
 	};
 
@@ -231,6 +386,12 @@ void selgame_GameSelection_Focus(size_t value)
 {
 	HighlightedItem = value;
 	const UiListItem &item = *vecSelGameDlgItems[value];
+#ifdef DC_LINK
+	if (IsDcLinkProvider(provider) && DcLinkDescribe(item.m_value)) {
+		CopyUtf8(selgame_Description, WordWrapString(selgame_Description, DESCRIPTION_WIDTH), sizeof(selgame_Description));
+		return;
+	}
+#endif
 	switch (item.m_value) {
 	case 0:
 		CopyUtf8(selgame_Description, _("Create a new game with a difficulty setting of your choice."), sizeof(selgame_Description));
@@ -652,6 +813,17 @@ void selgame_Password_Select(size_t /*value*/)
 		} else {
 			strcpy(GetOptions().Network.szPreviousHost, selgame_Ip);
 		}
+#ifdef DC_LINK
+		// The slow part of joining (an address from the router, a phone call) happens here,
+		// where it can be watched and cancelled; SNetJoinGame then finds the line up.
+		if (allowJoin && IsDcLinkProvider(provider)) {
+			net::dc_link::BeginJoin(selgame_Ip);
+			if (!DcLinkStep(_("Joining").data())) {
+				UiInitGameSelectionList("");
+				return;
+			}
+		}
+#endif
 		if (allowJoin && SNetJoinGame(selgame_Ip, gamePassword, gdwPlayerId)) {
 			if (!IsGameCompatibleWithErrorMessage(*m_game_data)) {
 				InitGameInfo();
@@ -673,6 +845,13 @@ void selgame_Password_Select(size_t /*value*/)
 				error = "Unknown network error";
 			UiSelOkDialog(_("Multi Player Game").data(), error.c_str(), false);
 			selgame_Init();
+#ifdef DC_LINK
+			// No password screen to go back to: it needs a keyboard.
+			if (IsDcLinkProvider(provider)) {
+				UiInitGameSelectionList("");
+				return;
+			}
+#endif
 			if (selgame_selectedGame == 2)
 				selgame_Password_Init(selgame_selectedGame);
 			else
@@ -687,6 +866,16 @@ void selgame_Password_Select(size_t /*value*/)
 	m_game_data->bTheoQuest = *GetOptions().Gameplay.theoQuest ? 1 : 0;
 	m_game_data->bCowQuest = *GetOptions().Gameplay.cowQuest ? 1 : 0;
 
+#ifdef DC_LINK
+	if (IsDcLinkProvider(provider)) {
+		net::dc_link::BeginHost(DcLinkHostOption);
+		if (!DcLinkStep(_("Hosting").data())) {
+			UiInitGameSelectionList("");
+			return;
+		}
+	}
+#endif
+
 	GameData gameInitInfo = *m_game_data;
 	gameInitInfo.swapLE();
 	if (SNetCreateGame(nullptr, gamePassword, reinterpret_cast<char *>(&gameInitInfo), sizeof(gameInitInfo), gdwPlayerId)) {
@@ -699,6 +888,12 @@ void selgame_Password_Select(size_t /*value*/)
 			error = "Unknown network error";
 		UiSelOkDialog(_("Multi Player Game").data(), error.c_str(), false);
 		selgame_Init();
+#ifdef DC_LINK
+		if (IsDcLinkProvider(provider)) {
+			UiInitGameSelectionList("");
+			return;
+		}
+#endif
 		selgame_Password_Init(0);
 	}
 }
@@ -711,6 +906,19 @@ void selgame_Password_Esc()
 		selgame_GameSpeedSelection();
 }
 
+// How often the game list asks for games, how often it is rebuilt, and how much of the rebuild
+// interval is skipped after asking. Macros so that upstream's numbers stay as they were.
+#ifdef DC_LINK
+// A search on the local network costs one small packet and is answered at once.
+#define GAMELIST_REQUEST_MS (DcLinkListsGames() ? 2000U : 30000U)
+#define GAMELIST_UPDATE_MS (DcLinkListsGames() ? 2500U : 5000U)
+#define GAMELIST_HEAD_START_MS (DcLinkListsGames() ? 1500U : 3000U)
+#else
+#define GAMELIST_REQUEST_MS 30000
+#define GAMELIST_UPDATE_MS 5000
+#define GAMELIST_HEAD_START_MS 3000
+#endif
+
 void RefreshGameList()
 {
 	static uint32_t lastRequest = 0;
@@ -721,17 +929,31 @@ void RefreshGameList()
 
 	const uint32_t currentTime = SDL_GetTicks();
 
-	if ((lastRequest == 0 || currentTime - lastRequest > 30000) && DvlNet_SendInfoRequest()) {
+	if ((lastRequest == 0 || currentTime - lastRequest > GAMELIST_REQUEST_MS) && DvlNet_SendInfoRequest()) {
 		lastRequest = currentTime;
-		lastUpdate = currentTime - 3000; // Give 2 sec for responses, but don't wait 5
+		lastUpdate = currentTime - GAMELIST_HEAD_START_MS; // Give 2 sec for responses, but don't wait 5
 		if (firstPublicGameInfoRequestSend == 0)
 			firstPublicGameInfoRequestSend = currentTime;
 	}
 
-	if (lastUpdate == 0 || currentTime - lastUpdate > 5000) {
+	if (lastUpdate == 0 || currentTime - lastUpdate > GAMELIST_UPDATE_MS) {
 		const int gameIndex = vecSelGameDlgItems[HighlightedItem]->m_value - 3;
 		const std::string gameSearch = gameIndex >= 0 ? Gamelist[gameIndex].name : "";
 		std::vector<GameInfo> gamelist = DvlNet_GetGamelist();
+#ifdef DC_LINK
+		// Rebuilding the list restarts its drawing; with a search every two seconds, do it
+		// only when the hosts have changed.
+		if (DcLinkListsGames() && lastUpdate != 0 && gamelist.size() == Gamelist.size()) {
+			bool same = true;
+			for (unsigned i = 0; i < gamelist.size(); i++)
+				same = same && gamelist[i].name == Gamelist[i].name;
+			if (same) {
+				Gamelist = std::move(gamelist);
+				lastUpdate = currentTime;
+				return;
+			}
+		}
+#endif
 		Gamelist.clear();
 		for (unsigned i = 0; i < gamelist.size(); i++) {
 			Gamelist.push_back(gamelist[i]);
@@ -748,6 +970,17 @@ bool UiSelectGame(GameData *gameData, int *playerId)
 	m_game_data = gameData;
 	selgame_Init();
 	HighlightedItem = 0;
+#ifdef DC_LINK
+	// Find the hardware before offering anything that needs it.
+	if (IsDcLinkProvider(provider)) {
+		Gamelist.clear();
+		net::dc_link::BeginPrepare();
+		if (!DcLinkStep(_(ConnectionNames[provider]).data())) {
+			selgame_Free();
+			return false;
+		}
+	}
+#endif
 	selgame_GameSelection_Init();
 
 	selgame_endMenu = false;
@@ -758,6 +991,10 @@ bool UiSelectGame(GameData *gameData, int *playerId)
 	while (!selgame_endMenu) {
 		UiClearScreen();
 		UiPollAndRender();
+#ifdef DC_LINK
+		if (DcLinkListsGames())
+			RefreshGameList();
+#endif
 		if (provider == SELCONN_ZT)
 			RefreshGameList();
 	}

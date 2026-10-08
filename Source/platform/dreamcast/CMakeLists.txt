@@ -1,6 +1,18 @@
 include(functions/devilutionx_library)
 
+set(_dc_link_sources)
+if(DC_LINK)
+  # KallistiOS's TCP with its receive path fixed (see the head of the file); linking it
+  # replaces net_tcp.o from libkallisti. It includes the kernel's private network headers.
+  list(APPEND _dc_link_sources kos_net_tcp.c)
+  if(NOT KOS_BASE)
+    set(KOS_BASE "$ENV{KOS_BASE}")
+  endif()
+  set_source_files_properties(kos_net_tcp.c PROPERTIES INCLUDE_DIRECTORIES "${KOS_BASE}/kernel/net")
+endif()
+
 add_devilutionx_object_library(libdevilutionx_dreamcast
+  ${_dc_link_sources}
   posix_stubs.c
   kos_fs_iso9660.c
   dc_memtrack.c
