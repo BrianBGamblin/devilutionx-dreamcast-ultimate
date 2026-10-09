@@ -32,6 +32,9 @@ SDL_RWops *WrapWithReadAhead(SDL_RWops *inner);
  */
 void InitStreamBuffers();
 
+/** Test scripts: play videos without the read-ahead (to compare). */
+extern bool TestNoVideoReadAhead;
+
 /** How often the audio thread still had to wait for the drive (a ring ran dry). */
 unsigned StreamBufferWaits();
 

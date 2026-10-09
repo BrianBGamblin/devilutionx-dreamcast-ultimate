@@ -5,6 +5,7 @@
 #include "dc_diag.hpp"
 #include "dc_extras.hpp"
 #include "dc_init.hpp"
+#include "dc_perf.hpp"
 #include "dc_video.h"
 #include "dc_save_store.hpp"
 #include "dc_stream_buffer.hpp"
@@ -301,6 +302,7 @@ void StartHangWatchdog()
 			// loading-time runs: use the disc's index as a console does, without checking it
 			if ((code & 1024) != 0)
 				dc_index_verify = 0;
+			TestNoVideoReadAhead = (code & 2048) != 0;
 			std::printf("SAFE MODE from script: vram heap %s, page flip %s\n", DisableVramHeap ? "off" : "on", DisablePageFlip ? "off" : "on");
 		}
 		if (type == 'p') {
@@ -365,6 +367,7 @@ void PumpInputScript()
 				unsigned worstGapMs = 0;
 				const unsigned late = SDL_DC_AudioLateBuffers(&worstGapMs);
 				std::printf("AUDIO late_buffers=%u worst_gap_ms=%u seeks=%u stream_waits=%u\n", late, worstGapMs, dc_sim_seeks, StreamBufferWaits());
+				std::printf("VIDEO frames drawn %u of %u, %u ms of work in all\n", VideoFramesDrawn, VideoFramesDecoded, VideoMs);
 				std::printf("PATHS known %u, looked up on the disc %u; disc index %u entries, wrong %u\n", dc_path_hits, dc_path_misses, dc_index_entries(), dc_index_wrong);
 			}
 			dc_aligncheck_dump();

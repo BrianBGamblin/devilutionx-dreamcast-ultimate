@@ -396,7 +396,8 @@ bool SVidPlayBegin(const char *filename, int flags)
 	// A video is read a frame at a time by the thread that shows it: every 64 KB (less than
 	// half a second of the Hellfire intro) the picture stood still while the drive fetched
 	// the next stretch. The read-ahead thread used for music keeps over a second in hand.
-	videoStream = dc::WrapWithReadAhead(videoStream);
+	if (!dc::TestNoVideoReadAhead)
+		videoStream = dc::WrapWithReadAhead(videoStream);
 #endif
 	SVidHandle = Smacker_Open(videoStream);
 	if (!SVidHandle.isValid) {
