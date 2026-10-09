@@ -392,6 +392,9 @@ void PumpInputScript()
 			// picture width, and the side shift in the second number minus 100
 			TestSetPictureSide(entry.code, static_cast<int>(entry.hold) - 100);
 			entry.done = true;
+		} else if (entry.type == 'A') {
+			TestCycleAutomap(entry.code);
+			entry.done = true;
 		} else if (entry.type == 'K') {
 			TestSetFlickerFilter(entry.code);
 			entry.done = true;

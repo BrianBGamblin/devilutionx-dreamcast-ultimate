@@ -30,6 +30,8 @@ void TestSetPicture(int rows, int shift);
 void TestSetPictureSide(int cols, int shift);
 void TestSetFlickerFilter(int mode);
 void TestSpeedReport();
+/** For test scripts: the map key pressed this many times (map, transparent map, minimap, off). */
+void TestCycleAutomap(int times);
 
 /** A hit on the local hero: shakes the Jump Pack, harder for a larger share of his life. */
 void RumbleForDamage(int damage, int maxLife);

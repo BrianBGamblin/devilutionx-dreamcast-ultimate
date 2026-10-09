@@ -23,6 +23,7 @@
 #include "game_mode.hpp"
 #include "lua/lua_global.hpp"
 #include "dc_video.h"
+#include "control/control.hpp"
 #include "diablo.h"
 #include "engine/render/scrollrt.h"
 #include "options.h"
@@ -178,6 +179,12 @@ void TestSetPictureSide(int cols, int shift)
 	Options &options = GetOptions();
 	options.Dreamcast.pictureWidth.SetValue(cols);
 	options.Dreamcast.pictureSide.SetValue(shift);
+}
+
+void TestCycleAutomap(int times)
+{
+	for (int i = 0; i < times; i++)
+		CycleAutomapType();
 }
 
 void TestSetFlickerFilter(int mode)
