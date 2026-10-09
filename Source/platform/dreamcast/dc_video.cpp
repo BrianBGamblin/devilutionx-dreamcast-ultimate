@@ -269,32 +269,35 @@ bool FlickerFilterOnVga = false;
 /** Buffers whose rows outside the picture still have to be blacked out. */
 bool BorderDirty[NumFrameBuffers];
 
-// The narrowed or moved picture: for each pair of screen pixels, the source columns they show.
-// Pairs [FirstPair, EndPair) show the picture, the others are black.
-alignas(32) uint16_t ColumnA[Pairs];
-alignas(32) uint16_t ColumnB[Pairs];
-int FirstPair = 0;
-int EndPair = Pairs;
+// The narrowed or moved picture. PixelSource says which source column each screen column
+// shows (-1: black). For the 16-pixel blocks that lie wholly inside the picture, BlockBase is
+// the first source column of the block and BlockOffset the 16 distances from it, so the inner
+// loop needs one more table look-up per pixel than the plain one and no test.
+alignas(32) int16_t PixelSource[ScreenCols];
+alignas(32) uint8_t BlockOffset[40][16];
+uint16_t BlockBase[40];
+enum : uint8_t { BlockBlack, BlockEdge, BlockPicture };
+uint8_t BlockKind[40];
 
 void BuildColumnMap()
 {
 	const int left = ((ScreenCols - FitCols) / 2 + FitShiftX) & ~1;
-	FirstPair = Pairs;
-	EndPair = 0;
-	for (int pair = 0; pair < Pairs; pair++) {
-		const int inPicture = pair * 2 - left;
-		if (inPicture < 0 || inPicture + 1 >= FitCols) {
-			ColumnA[pair] = ColumnB[pair] = 0;
-			continue;
-		}
-		ColumnA[pair] = static_cast<uint16_t>(inPicture * ScreenCols / FitCols);
-		ColumnB[pair] = static_cast<uint16_t>((inPicture + 1) * ScreenCols / FitCols);
-		if (pair < FirstPair)
-			FirstPair = pair;
-		EndPair = pair + 1;
+	for (int x = 0; x < ScreenCols; x++) {
+		const int inPicture = x - left;
+		PixelSource[x] = inPicture < 0 || inPicture >= FitCols ? -1 : static_cast<int16_t>(inPicture * ScreenCols / FitCols);
 	}
-	if (FirstPair > EndPair)
-		FirstPair = EndPair;
+	for (int block = 0; block < 40; block++) {
+		const int16_t *source = &PixelSource[block * 16];
+		int shown = 0;
+		for (int i = 0; i < 16; i++)
+			shown += source[i] >= 0 ? 1 : 0;
+		BlockKind[block] = shown == 0 ? BlockBlack : (shown == 16 ? BlockPicture : BlockEdge);
+		if (shown != 16)
+			continue;
+		BlockBase[block] = static_cast<uint16_t>(source[0]);
+		for (int i = 0; i < 16; i++)
+			BlockOffset[block][i] = static_cast<uint8_t>(source[i] - source[0]);
+	}
 }
 
 // One screen row is 640 pixels: 40 store-queue blocks of 8 words, each word two 16-bit pixels.
@@ -353,22 +356,43 @@ inline void RowMapped(uint32_t *sq, const uint8_t *s, const uint8_t *t)
 {
 	const uint32_t *const first = palette565FirstWord;
 	const uint32_t *const second = palette565SecondWord;
-	for (int pair = 0; pair < Pairs; pair += 8) {
-		if (pair + 8 <= FirstPair || pair >= EndPair) {
+	for (int block = 0; block < 40; block++) {
+		const uint8_t kind = BlockKind[block];
+		if (kind == BlockPicture) {
+			const uint8_t *const o = BlockOffset[block];
+			const uint8_t *const b = s + BlockBase[block];
+			__builtin_prefetch(b + 32);
+			if (t == nullptr) {
+				sq[0] = first[b[o[0]]] | second[b[o[1]]];
+				sq[1] = first[b[o[2]]] | second[b[o[3]]];
+				sq[2] = first[b[o[4]]] | second[b[o[5]]];
+				sq[3] = first[b[o[6]]] | second[b[o[7]]];
+				sq[4] = first[b[o[8]]] | second[b[o[9]]];
+				sq[5] = first[b[o[10]]] | second[b[o[11]]];
+				sq[6] = first[b[o[12]]] | second[b[o[13]]];
+				sq[7] = first[b[o[14]]] | second[b[o[15]]];
+			} else {
+				const uint8_t *const c = t + BlockBase[block];
+				for (int i = 0; i < 8; i++) {
+					const uint32_t upper = first[b[o[2 * i]]] | second[b[o[2 * i + 1]]];
+					const uint32_t lower = first[c[o[2 * i]]] | second[c[o[2 * i + 1]]];
+					sq[i] = ((upper & HalfMask) >> 1) + ((lower & HalfMask) >> 1);
+				}
+			}
+		} else if (kind == BlockBlack) {
 			sq[0] = sq[1] = sq[2] = sq[3] = sq[4] = sq[5] = sq[6] = sq[7] = 0;
 		} else {
+			// the one or two blocks the picture's edge runs through
+			const int16_t *const source = &PixelSource[block * 16];
 			for (int i = 0; i < 8; i++) {
-				const int p = pair + i;
-				if (p < FirstPair || p >= EndPair) {
-					sq[i] = 0;
-					continue;
-				}
-				uint32_t a = first[s[ColumnA[p]]] | second[s[ColumnB[p]]];
+				const int a = source[2 * i];
+				const int z = source[2 * i + 1];
+				uint32_t upper = (a >= 0 ? first[s[a]] : 0) | (z >= 0 ? second[s[z]] : 0);
 				if (t != nullptr) {
-					const uint32_t b = first[t[ColumnA[p]]] | second[t[ColumnB[p]]];
-					a = ((a & HalfMask) >> 1) + ((b & HalfMask) >> 1);
+					const uint32_t lower = (a >= 0 ? first[t[a]] : 0) | (z >= 0 ? second[t[z]] : 0);
+					upper = ((upper & HalfMask) >> 1) + ((lower & HalfMask) >> 1);
 				}
-				sq[i] = a;
+				sq[i] = upper;
 			}
 		}
 		sq_flush(sq);
