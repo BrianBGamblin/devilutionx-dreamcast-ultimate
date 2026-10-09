@@ -5,6 +5,8 @@
  */
 #include "effects.h"
 
+#include <cstring>
+
 #include <array>
 #include <cstdint>
 #include <string_view>
@@ -31,6 +33,7 @@
 #include "options.h"
 #include "player.h"
 #include "utils/is_of.hpp"
+#include "utils/log.hpp"
 
 namespace devilution {
 
@@ -57,8 +60,22 @@ std::vector<TSFX> sgSFX;
 // is among the least recently used. Nothing is skipped for having loaded late.
 /** Loaded short effects; beyond this the least recently used go. About 20 KB each. */
 constexpr int DreamcastMaxLoadedEffects = 64;
-/** How many of them survive a level change, when the new level's graphics need the room. */
-constexpr int DreamcastEffectsKeptOverLevelChange = 24;
+/**
+ * How many of them survive a level change, when the new level's graphics need the room, and
+ * how much of video memory is theirs (with the 256 KB of audio read-ahead). Diablo's levels
+ * use at most 2.8 of the 5.1 MB of video memory, Hellfire's all of it.
+ */
+constexpr int KeptEffectsDiablo = 56;
+constexpr int KeptEffectsHellfire = 24;
+constexpr size_t KeptBytesDiablo = 1344 * 1024;
+constexpr size_t KeptBytesHellfire = 640 * 1024;
+/** The effects every game needs: always loaded, so they never cost a disc read in play. */
+constexpr SfxID AlwaysLoaded[] = { SfxID::Walk, SfxID::Swing, SfxID::Swing2, SfxID::ShootBow, SfxID::CastSpell,
+	SfxID::CastFire, SfxID::SpellFireHit, SfxID::ItemPotion, SfxID::ItemGold, SfxID::GrabItem,
+	SfxID::DoorOpen, SfxID::DoorClose, SfxID::ChestOpen, SfxID::MenuMove, SfxID::MenuSelect,
+	SfxID::Sarcophagus, SfxID::BarrelBreak, SfxID::BarrelExpload };
+/** Effects remembered on the memory card as used (options.h, warmSounds). */
+constexpr size_t MaxWarmSounds = 40;
 /** Loaded speech files besides the one about to play. They are large and seldom repeated. */
 constexpr int DreamcastMaxLoadedSpeech = 1;
 /** A file that failed to load is not tried again for this long. */
@@ -107,6 +124,82 @@ void EvictLeastRecentlyUsedSounds(const TSFX *exclude, bool speech, int keep)
 	}
 }
 
+bool IsAlwaysLoaded(size_t index)
+{
+	for (const SfxID id : AlwaysLoaded) {
+		if (static_cast<size_t>(id) == index)
+			return true;
+	}
+	return false;
+}
+
+/**
+ * Notes which effects are in use (loaded, not speech, not the always-loaded ones; the most
+ * recently used first) in the settings, where the memory card keeps them.
+ */
+void RememberWarmSounds()
+{
+	struct Used {
+		uint32_t lastUse;
+		uint16_t index;
+	};
+	Used used[MaxWarmSounds];
+	size_t count = 0;
+	const auto add = [&](Used entry) {
+		// insertion into the list of the most recently used
+		size_t at = count < MaxWarmSounds ? count : MaxWarmSounds;
+		while (at > 0 && used[at - 1].lastUse < entry.lastUse) {
+			if (at < MaxWarmSounds)
+				used[at] = used[at - 1];
+			at--;
+		}
+		if (at < MaxWarmSounds) {
+			used[at] = entry;
+			if (count < MaxWarmSounds)
+				count++;
+		}
+	};
+	for (size_t i = 0; i < sgSFX.size() && i < 0xFFF; i++) {
+		const TSFX &sfx = sgSFX[i];
+		if (sfx.pSnd == nullptr || (sfx.bFlags & sfx_STREAM) != 0 || IsAlwaysLoaded(i))
+			continue;
+		// (never 0: that is for the ones only the card remembers)
+		add({ SfxLastUsedMs[i] | 1U, static_cast<uint16_t>(i) });
+	}
+	// What the card remembers and this session has not needed (yet) stays, behind everything
+	// that is loaded now: the list is a memory of many sessions, not of this moment.
+	for (const char *text = GetOptions().Dreamcast.warmSounds; text[0] != 0 && text[1] != 0 && text[2] != 0; text += 3) {
+		size_t index = 0;
+		for (int i = 0; i < 3; i++) {
+			const char c = text[i];
+			index = index * 16 + static_cast<size_t>(c >= 'a' ? c - 'a' + 10 : c - '0');
+		}
+		if (index >= sgSFX.size() || sgSFX[index].pSnd != nullptr || (sgSFX[index].bFlags & sfx_STREAM) != 0 || IsAlwaysLoaded(index))
+			continue;
+		add({ 0, static_cast<uint16_t>(index) });
+	}
+	// by number, so that the same set always makes the same text (and no card write)
+	for (size_t i = 1; i < count; i++) {
+		const Used entry = used[i];
+		size_t at = i;
+		while (at > 0 && used[at - 1].index > entry.index) {
+			used[at] = used[at - 1];
+			at--;
+		}
+		used[at] = entry;
+	}
+	char *text = GetOptions().Dreamcast.warmSounds;
+	const size_t room = sizeof(GetOptions().Dreamcast.warmSounds);
+	size_t length = 0;
+	for (size_t i = 0; i < count && length + 4 <= room; i++) {
+		static const char digits[] = "0123456789abcdef";
+		text[length++] = digits[(used[i].index >> 8) & 15];
+		text[length++] = digits[(used[i].index >> 4) & 15];
+		text[length++] = digits[used[i].index & 15];
+	}
+	text[length] = '\0';
+}
+
 /** Loads the sound if it is not loaded. False if the file is missing or there is no memory. */
 bool LoadSfxForPlayback(TSFX *sfx, bool stream)
 {
@@ -118,10 +211,9 @@ bool LoadSfxForPlayback(TSFX *sfx, bool stream)
 		return false;
 	const bool speech = (sfx->bFlags & sfx_STREAM) != 0;
 	EvictLeastRecentlyUsedSounds(sfx, speech, speech ? DreamcastMaxLoadedSpeech : DreamcastMaxLoadedEffects - 1);
-	// The disc is busy for a moment; the streamed music would stutter.
-	music_mute();
+	// (The music used to be muted here while the drive was busy. It has its own read-ahead
+	// now, and the mute itself was a hole in the music at every first use of a sound.)
 	sfx->pSnd = sound_file_load(sfx->pszName.c_str(), stream);
-	music_unmute();
 	if (sfx->pSnd == nullptr) {
 		if (index < SfxLoadRetryAfterMs.size())
 			SfxLoadRetryAfterMs[index] = SDL_GetTicks() + DreamcastMissingLoadRetryMs;
@@ -272,8 +364,12 @@ void PrivSoundInit(uint8_t bLoadMask)
 #ifdef __DREAMCAST__
 	// A level change: speech goes, and the working set of effects shrinks to the recently
 	// used ones so the new level's sounds and graphics get the room.
+	const int kept = gbIsHellfire ? KeptEffectsHellfire : KeptEffectsDiablo;
+	dc::SetVramKeptBytes(gbIsHellfire ? KeptBytesHellfire : KeptBytesDiablo);
+	if ((bLoadMask & sfx_MISC) != 0)
+		RememberWarmSounds();
 	EvictLeastRecentlyUsedSounds(nullptr, /*speech=*/true, 0);
-	EvictLeastRecentlyUsedSounds(nullptr, /*speech=*/false, DreamcastEffectsKeptOverLevelChange);
+	EvictLeastRecentlyUsedSounds(nullptr, /*speech=*/false, kept);
 	// Effects that did not fit in video memory sit in the main heap, loaded late and so near
 	// its top. Left there over a level change they split the room the next level's largest
 	// file needs (the town's tile set is 2.3 MB): they all go.
@@ -282,13 +378,37 @@ void PrivSoundInit(uint8_t bLoadMask)
 		    && sfx.pSnd->DSB.FileData() != nullptr && !dc::IsVramPointer(sfx.pSnd->DSB.FileData()))
 			sfx.pSnd = nullptr;
 	}
-	// The sounds heard all the time are always loaded, so they never cost a disc read in play.
-	for (const SfxID id : { SfxID::Walk, SfxID::Swing, SfxID::Swing2, SfxID::ShootBow, SfxID::CastSpell,
-	         SfxID::CastFire, SfxID::SpellFireHit, SfxID::ItemPotion, SfxID::ItemGold, SfxID::GrabItem,
-	         SfxID::DoorOpen, SfxID::DoorClose, SfxID::ChestOpen, SfxID::MenuMove, SfxID::MenuSelect }) {
-		const size_t index = static_cast<size_t>(id);
-		if (index < sgSFX.size() && (sgSFX[index].bFlags & sfx_STREAM) == 0)
-			LoadSfxForPlayback(&sgSFX[index], /*stream=*/false);
+	// The sounds heard all the time are always loaded, so they never cost a disc read in play;
+	// and with a game running, the ones this card's heroes have used before (their spells,
+	// the things they open, their own cries). Only into video memory: in main RAM, this early
+	// in a level's loading, they would be in the way of its largest files.
+	const auto preload = [](size_t index) {
+		if (index >= sgSFX.size() || (sgSFX[index].bFlags & sfx_STREAM) != 0 || sgSFX[index].pSnd != nullptr)
+			return;
+		if (dc::VramKeptLargestFree() < 72 * 1024)
+			return;
+		LoadSfxForPlayback(&sgSFX[index], /*stream=*/false);
+	};
+	for (const SfxID id : AlwaysLoaded)
+		preload(static_cast<size_t>(id));
+	if ((bLoadMask & sfx_MISC) != 0) {
+		int loaded = 0;
+		int warmed = 0;
+		for (const TSFX &sfx : sgSFX)
+			loaded += sfx.pSnd != nullptr && (sfx.bFlags & sfx_STREAM) == 0 ? 1 : 0;
+		for (const char *text = GetOptions().Dreamcast.warmSounds; text[0] != 0 && text[1] != 0 && text[2] != 0 && loaded < kept; text += 3) {
+			size_t index = 0;
+			for (int i = 0; i < 3; i++) {
+				const char c = text[i];
+				index = index * 16 + static_cast<size_t>(c >= 'a' ? c - 'a' + 10 : c - '0');
+			}
+			if (index < sgSFX.size() && sgSFX[index].pSnd == nullptr) {
+				preload(index);
+				loaded++;
+				warmed += sgSFX[index].pSnd != nullptr ? 1 : 0;
+			}
+		}
+		Log("Sounds used before, loaded with the level: {} (effects loaded in all: {})", warmed, loaded);
 	}
 	(void)bLoadMask;
 	return;
@@ -398,6 +518,32 @@ void effects_cleanup_sfx(bool fullUnload)
 		sfx.pSnd = nullptr;
 }
 
+#ifdef __DREAMCAST__
+void DcWarmCheckpoint()
+{
+	static size_t savedSoundsLength = static_cast<size_t>(-1);
+	static char savedMissiles[sizeof(GetOptions().Dreamcast.warmMissiles)];
+	DreamcastOptions &settings = GetOptions().Dreamcast;
+	if (savedSoundsLength == static_cast<size_t>(-1)) {
+		// first call: what the card held when the game started
+		savedSoundsLength = std::strlen(settings.warmSounds);
+		std::memcpy(savedMissiles, settings.warmMissiles, sizeof(savedMissiles));
+	}
+	if (sgSFX.empty() || !gbSndInited)
+		return;
+	RememberWarmSounds();
+	DcRememberWarmMissiles();
+	const size_t length = std::strlen(settings.warmSounds);
+	const bool soundsGrew = length >= savedSoundsLength + 9; // three more effects
+	const bool missilesChanged = std::strcmp(savedMissiles, settings.warmMissiles) != 0;
+	if (!soundsGrew && !missilesChanged)
+		return;
+	savedSoundsLength = length;
+	std::memcpy(savedMissiles, settings.warmMissiles, sizeof(savedMissiles));
+	SaveOptions();
+}
+#endif
+
 void sound_init()
 {
 	uint8_t mask = sfx_MISC;
@@ -457,14 +603,8 @@ int GetSFXLength(SfxID nSFX)
 {
 	TSFX &sfx = sgSFX[static_cast<int16_t>(nSFX)];
 	if (sfx.pSnd == nullptr) {
-#ifdef __DREAMCAST__
-		music_mute();
-#endif
 		sfx.pSnd = sound_file_load(sfx.pszName.c_str(),
 		    /*stream=*/AllowStreaming && (sfx.bFlags & sfx_STREAM) != 0);
-#ifdef __DREAMCAST__
-		music_unmute();
-#endif
 	}
 	if (sfx.pSnd == nullptr)
 		return 0;

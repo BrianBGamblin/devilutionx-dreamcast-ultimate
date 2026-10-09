@@ -302,6 +302,11 @@ void LoadOptions()
 		}
 	}
 
+#ifdef __DREAMCAST__
+	ini->getUtf8Buf("Dreamcast", "Warm Sounds", options.Dreamcast.warmSounds, sizeof(options.Dreamcast.warmSounds));
+	ini->getUtf8Buf("Dreamcast", "Warm Spells", options.Dreamcast.warmMissiles, sizeof(options.Dreamcast.warmMissiles));
+	Log("Remembered from the memory card: sounds '{}', spell graphics '{}'", options.Dreamcast.warmSounds, options.Dreamcast.warmMissiles);
+#endif
 	ini->getUtf8Buf("Controller", "Mapping", options.Controller.szMapping, sizeof(options.Controller.szMapping));
 	options.Controller.fDeadzone = ini->getFloat("Controller", "deadzone", 0.07F);
 #ifdef __vita__
@@ -328,6 +333,10 @@ void SaveOptions()
 		ini->set("NetMsg", QuickMessages[i].key, options.Chat.szHotKeyMsgs[i]);
 	}
 
+#ifdef __DREAMCAST__
+	ini->set("Dreamcast", "Warm Sounds", options.Dreamcast.warmSounds);
+	ini->set("Dreamcast", "Warm Spells", options.Dreamcast.warmMissiles);
+#endif
 	ini->set("Controller", "Mapping", options.Controller.szMapping);
 	ini->set("Controller", "deadzone", options.Controller.fDeadzone);
 #ifdef __vita__
@@ -832,7 +841,14 @@ DreamcastOptions::DreamcastOptions()
     , videoMemory("Video Memory", OptionEntryFlags::CantChangeInGame, N_("Use Video Memory"), N_("Keeps sounds and death animations in spare video memory. Turn off only if sounds or corpses look or sound wrong; deep levels will then run out of memory. Takes effect at the next start."), true)
     , pageFlipping("Page Flipping", OptionEntryFlags::CantChangeInGame, N_("Page Flipping"), N_("Draws without tearing. Turn off only if the picture is wrong. Takes effect at the next start."), true)
     , hardwareReport("Hardware Report", OptionEntryFlags::CantChangeInGame, N_("Hardware Report"), N_("Shows a report about your console and memory card every time the game starts."), false)
-    , steady30("Steady 30 FPS", OptionEntryFlags::None, N_("Steady 30 FPS"), N_("Shows every frame for the same length of time, 30 a second, instead of as many as the console manages. Smoother when it cannot hold 60. Needs Page Flipping."), false)
+    , framePacing("Frame Pacing", OptionEntryFlags::None, N_("Frame Pacing"), N_("How long each picture stays on screen. Auto shows every picture for the same time when the console cannot keep up (30 or 20 a second, as the scene allows): evenly paced motion instead of a few more, uneven frames. OFF shows them as fast as they come."), DcFramePacing::Auto,
+          {
+              { DcFramePacing::Auto, N_("Auto") },
+              { DcFramePacing::Off, N_("OFF") },
+              { DcFramePacing::Steady30, N_("Steady 30") },
+              { DcFramePacing::Steady20, N_("Steady 20") },
+          })
+    , steady30("Steady 30 FPS", OptionEntryFlags::Invisible, N_("Steady 30 FPS"), N_("Shows every frame for the same length of time, 30 a second, instead of as many as the console manages. Smoother when it cannot hold 60. Needs Page Flipping."), false)
 {
 }
 std::vector<OptionEntryBase *> DreamcastOptions::GetEntries()
@@ -848,6 +864,7 @@ std::vector<OptionEntryBase *> DreamcastOptions::GetEntries()
 		&performanceMeter,
 		&speedReport,
 		&handPointer,
+		&framePacing,
 		&steady30,
 		&rumble,
 		&vmuScreen,

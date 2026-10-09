@@ -41,6 +41,15 @@ struct VramLevelScope {
 	static inline int depth = 0;
 };
 
+/**
+ * How much of the top of the heap is for what is kept across levels (the audio read-ahead and
+ * the general sound effects). 640 KB unless set: Diablo's levels leave far more of video
+ * memory free than Hellfire's, so Diablo keeps more effects loaded.
+ */
+void SetVramKeptBytes(size_t bytes);
+/** The largest block a kept sound could get right now (0: it would go to main RAM). */
+size_t VramKeptLargestFree();
+
 /** Accepts only pointers from VramAlloc. */
 void VramFree(void *ptr);
 

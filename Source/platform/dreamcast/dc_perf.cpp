@@ -48,6 +48,8 @@ uint64_t Sum[NumSections];
 uint32_t Shown[NumSections + 1]; // microseconds per frame; the last one is the whole frame
 int Frames = 0;
 uint64_t PeriodStart = 0;
+uint32_t WorkThisFrame = 0;
+uint32_t WorkAverage = 0;
 uint64_t SoundCpuAtStart = 0;
 unsigned SoundShare = 0; // percent of the processor the sound thread used in the last period
 
@@ -64,10 +66,20 @@ uint64_t PerfNowUs()
 void PerfAdd(PerfSection section, uint64_t microseconds)
 {
 	Sum[static_cast<size_t>(section)] += microseconds;
+	if (section != PerfSection::Wait)
+		WorkThisFrame += static_cast<uint32_t>(microseconds);
+}
+
+uint32_t PerfWorkUs()
+{
+	return WorkAverage;
 }
 
 void PerfFrameDone()
 {
+	// the work of a frame (everything but waiting for the display), averaged over a few frames
+	WorkAverage = WorkAverage == 0 ? WorkThisFrame : (WorkAverage * 7 + WorkThisFrame) / 8;
+	WorkThisFrame = 0;
 	if (++Frames < FramesPerUpdate)
 		return;
 	const uint64_t now = PerfNowUs();

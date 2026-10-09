@@ -661,6 +661,7 @@ void ShowProgress(interface_mode uMsg)
 	// the middle of the heap when it goes, and the next level's tile set (2.3 MB for the
 	// town) finds no gap large enough although three times that is free.
 	OldLevelUnloaded = false;
+	DcWarmCheckpoint();
 	if (IsNoneOf(uMsg, WM_DIABLOADGAME, WM_DIABNEWGAME)) {
 		SaveOldLevel();
 		FreeGameMem();

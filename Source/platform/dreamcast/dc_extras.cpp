@@ -95,12 +95,20 @@ void ApplyStartupOptions()
 		options.Dreamcast.pageFlipping.SetValue(true);
 		options.Dreamcast.hardwareReport.SetValue(false);
 		options.Dreamcast.steady30.SetValue(false);
+		options.Dreamcast.framePacing.SetValue(DcFramePacing::Auto);
 		SaveOptions();
 	}
 	if (TestHandPointerOn)
 		options.Dreamcast.handPointer.SetValue(true);
+	// (the Steady 30 switch of earlier discs is now one of the Frame Pacing choices)
+	if (*options.Dreamcast.steady30) {
+		options.Dreamcast.steady30.SetValue(false);
+		options.Dreamcast.framePacing.SetValue(DcFramePacing::Steady30);
+	}
 	if (TestSteady30On)
-		options.Dreamcast.steady30.SetValue(true);
+		options.Dreamcast.framePacing.SetValue(DcFramePacing::Steady30);
+	if (TestPacingOff)
+		options.Dreamcast.framePacing.SetValue(DcFramePacing::Off);
 	if (TestZoomOn)
 		options.Dreamcast.zoom.SetValue(true);
 	options.Graphics.zoom.SetValue(*options.Dreamcast.zoom);
@@ -219,11 +227,54 @@ void TestSpeedReport()
 	GetOptions().Dreamcast.speedReport.SetValue(true);
 }
 
+namespace {
+/**
+ * How many display refreshes (60 a second) each frame stays up for. A frame that takes 40 ms
+ * to make is shown for 3 refreshes whatever happens, and one that takes 30 for 2: when the
+ * cost of a scene sits between two of those steps, frames alternate between them and the
+ * motion is uneven. Auto holds every frame for the same time, picked from what frames have
+ * been costing, and only changes step when that has clearly moved (the gaps between the
+ * numbers below): 20 a second is the rate the game itself runs at, and the one Diablo was
+ * drawn at originally.
+ */
+int FramePacing(DcFramePacing setting)
+{
+	static int refreshes = 1;
+	switch (setting) {
+	case DcFramePacing::Off:
+		refreshes = 1;
+		break;
+	case DcFramePacing::Steady30:
+		refreshes = 2;
+		break;
+	case DcFramePacing::Steady20:
+		refreshes = 3;
+		break;
+	case DcFramePacing::Auto: {
+		const uint32_t work = PerfWorkUs();
+		if (work == 0)
+			break;
+		// A frame has to be ready a little before its turn; the sound thread takes its share too.
+		if (refreshes == 1 && work > 16000)
+			refreshes = 2;
+		else if (refreshes == 2 && work > 36500)
+			refreshes = 3;
+		else if (refreshes == 3 && work < 33000)
+			refreshes = 2;
+		else if (refreshes == 2 && work < 14000)
+			refreshes = 1;
+		break;
+	}
+	}
+	return refreshes;
+}
+} // namespace
+
 void UpdateVmuScreen()
 {
 	// (also the once-a-frame place for the settings that act at once)
 	const DreamcastOptions &settings = GetOptions().Dreamcast;
-	MinRefreshesPerFrame = *settings.steady30 ? 2 : 1;
+	MinRefreshesPerFrame = FramePacing(*settings.steady30 ? DcFramePacing::Steady30 : *settings.framePacing);
 	SetPictureFit(*settings.pictureHeight, *settings.picturePosition, *settings.pictureWidth, *settings.pictureSide);
 	SetFlickerFilter(static_cast<int>(*settings.flickerFilter), TestFilterOnVga);
 	// The Zoom setting here and the engine's own switch (which a key can also flip) are one.

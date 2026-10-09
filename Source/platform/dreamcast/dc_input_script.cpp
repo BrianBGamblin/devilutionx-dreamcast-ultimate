@@ -277,6 +277,7 @@ void StartHangWatchdog()
 	// Scripts are timed from the main menu, so the intro videos are skipped unless the script
 	// asks for them with "0 y 1".
 	TestSetShowIntro(false);
+	TestPacingOff = true;
 	dc_index_verify = 1;
 	char line[96];
 	while (std::fgets(line, sizeof(line), f) != nullptr) {
@@ -294,6 +295,7 @@ void StartHangWatchdog()
 			ShowHardwareReport = (code & 4) != 0;
 			TestHandPointerOn = (code & 8) != 0;
 			TestSteady30On = (code & 16) != 0;
+			TestPacingOff = (code & 4096) == 0; // 4096: Frame Pacing as the settings have it (Auto)
 			dc_sim_slow_drive = (code & 32) != 0 ? 1 : 0;
 			dc_sim_slow_video_ms = (code & 64) != 0 ? 90 : 0;
 			TestZoomOn = (code & 128) != 0;

@@ -35,8 +35,8 @@ constexpr size_t MaxBlocks = 768;
  * level's sprites no longer found blocks large enough and went to main RAM instead: the same
  * level cost 0.7 MB more of the main heap on a third visit than on the first.
  */
-constexpr uint32_t HighRegionSize = 640 * 1024;
-constexpr uint32_t Boundary = static_cast<uint32_t>(HeapEnd - HeapBase) - HighRegionSize;
+constexpr uint32_t DefaultHighRegionSize = 640 * 1024;
+uint32_t Boundary = static_cast<uint32_t>(HeapEnd - HeapBase) - DefaultHighRegionSize;
 
 /** Blocks in address order, covering the whole heap with no gaps. */
 struct Block {
@@ -140,6 +140,36 @@ void VramFree(void *ptr)
 		break;
 	}
 	irq_restore(irq);
+}
+
+void SetVramKeptBytes(size_t bytes)
+{
+	const auto total = static_cast<uint32_t>(HeapEnd - HeapBase);
+	if (bytes < 256 * 1024)
+		bytes = 256 * 1024;
+	if (bytes > total / 2)
+		bytes = total / 2;
+	Boundary = total - (static_cast<uint32_t>(bytes) & ~31U);
+}
+
+size_t VramKeptLargestFree()
+{
+	if (DisableVramHeap)
+		return 0;
+	size_t largest = 0;
+	const int irq = irq_disable();
+	InitIfNeeded();
+	for (size_t i = 0; i < NumBlocks; i++) {
+		const Block &block = Blocks[i];
+		if (block.used || block.offset + block.size <= Boundary)
+			continue;
+		const uint32_t from = block.offset < Boundary ? Boundary : block.offset;
+		const size_t usable = block.offset + block.size - from;
+		if (usable > largest)
+			largest = usable;
+	}
+	irq_restore(irq);
+	return largest;
 }
 
 bool IsVramPointer(const void *ptr)

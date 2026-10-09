@@ -33,6 +33,15 @@ void sound_stop();
 void sound_update();
 void effects_cleanup_sfx(bool fullUnload = true);
 void sound_init();
+#ifdef __DREAMCAST__
+/**
+ * Call on the main thread as a loading screen begins: notes the sound effects and spell
+ * graphics in use, and writes the settings to the memory card when that list has grown
+ * noticeably (a card write stops the game for seconds, so not for every new sound, and never
+ * during play). Leaving a menu or the game saves it in any case.
+ */
+void DcWarmCheckpoint();
+#endif
 void ui_sound_init();
 void effects_play_sound(SfxID);
 int GetSFXLength(SfxID nSFX);

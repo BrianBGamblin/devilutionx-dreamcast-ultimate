@@ -859,6 +859,13 @@ private:
 
 #ifdef __DREAMCAST__
 /** Settings that only exist on the Dreamcast; shown as their own section of the settings menu. */
+enum class DcFramePacing : uint8_t {
+	Auto,
+	Off,
+	Steady30,
+	Steady20,
+};
+
 enum class DcFlickerFilter : uint8_t {
 	Off,
 	PanelAndMenus,
@@ -901,6 +908,16 @@ struct DreamcastOptions : OptionCategoryBase {
 	OptionEntryBoolean hardwareReport;
 	/** Each frame stays up for two display refreshes: an even 30 instead of a varying 45-60. */
 	OptionEntryBoolean steady30;
+	/** How long each frame stays on screen (dc_extras.cpp, FramePacing). */
+	OptionEntryEnum<DcFramePacing> framePacing;
+	/**
+	 * Not in the menu: the sound effects and spell graphics this card's heroes have used, kept
+	 * so that every level loads them and the first swing, cast or opened tomb of a session
+	 * does not wait for the disc. Effect numbers, three hex digits each; spell graphics, one
+	 * bit each in hex.
+	 */
+	char warmSounds[160] = {};
+	char warmMissiles[48] = {};
 };
 #endif
 

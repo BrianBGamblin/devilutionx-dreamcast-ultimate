@@ -8,6 +8,7 @@
 #include <cassert>
 #include <exception>
 #include <malloc.h>
+#include <unistd.h>
 #include <cstdint>
 #include <cstdio>
 #include <dc/maple.h>
@@ -81,6 +82,7 @@ bool StartupReportShown = false;
 bool SafeDefaultsRequested = false;
 bool TestHandPointerOn = false;
 bool TestSteady30On = false;
+bool TestPacingOff = false;
 bool TestZoomOn = false;
 bool TestFilterOnVga = false;
 void *GameThread = nullptr;
@@ -182,6 +184,16 @@ void *GameMainThread(void *param)
 }
 
 } // namespace
+
+size_t MainMemorySpare()
+{
+	// free blocks inside the heap, plus what the heap can still grow by (the top of RAM, less
+	// the kernel's own stack there)
+	constexpr uintptr_t HeapLimit = 0x8d000000 - 64 * 1024;
+	const struct mallinfo mi = mallinfo();
+	const auto heapTop = reinterpret_cast<uintptr_t>(sbrk(0));
+	return (heapTop < HeapLimit ? HeapLimit - heapTop : 0) + static_cast<size_t>(mi.fordblks);
+}
 
 size_t GameStackPeak()
 {

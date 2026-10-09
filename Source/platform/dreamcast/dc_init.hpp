@@ -61,11 +61,16 @@ extern bool SafeDefaultsRequested;
 extern bool TestHandPointerOn;
 /** Test scripts: turn the Steady 30 FPS setting on for this run. */
 extern bool TestSteady30On;
+/** Test scripts: Frame Pacing off, so a benchmark measures what the console can do. */
+extern bool TestPacingOff;
 /** Test scripts: turn the Zoom setting on; apply the flicker filter on a VGA display too. */
 extern bool TestZoomOn;
 extern bool TestFilterOnVga;
 /** The game's own thread, as a kthread_t pointer (the speed report samples it). */
 extern void *GameThread;
+
+/** Main RAM not in use, in bytes (what the performance meter shows as spare). */
+size_t MainMemorySpare();
 
 /** Deepest the game thread's stack has been so far, in bytes (0 if unknown). */
 size_t GameStackPeak();
