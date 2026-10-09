@@ -49,6 +49,7 @@ uint32_t Shown[NumSections + 1]; // microseconds per frame; the last one is the 
 int Frames = 0;
 uint64_t PeriodStart = 0;
 uint32_t WorkThisFrame = 0;
+uint32_t GameFrames = 0;
 uint32_t WorkAverage = 0;
 uint64_t SoundCpuAtStart = 0;
 unsigned SoundShare = 0; // percent of the processor the sound thread used in the last period
@@ -75,8 +76,14 @@ uint32_t PerfWorkUs()
 	return WorkAverage;
 }
 
+uint32_t PerfGameFrames()
+{
+	return GameFrames;
+}
+
 void PerfFrameDone()
 {
+	GameFrames++;
 	// the work of a frame (everything but waiting for the display), averaged over a few frames
 	WorkAverage = WorkAverage == 0 ? WorkThisFrame : (WorkAverage * 7 + WorkThisFrame) / 8;
 	WorkThisFrame = 0;

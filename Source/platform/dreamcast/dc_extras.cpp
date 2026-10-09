@@ -240,6 +240,13 @@ namespace {
 int FramePacing(DcFramePacing setting)
 {
 	static int refreshes = 1;
+	// Only the game is paced. Menus, loading screens and videos show their pictures as they
+	// come: a pointer that moves 20 times a second feels broken.
+	static uint32_t gameFramesSeen = 0;
+	const uint32_t gameFrames = PerfGameFrames();
+	if (gameFrames == gameFramesSeen)
+		return 1;
+	gameFramesSeen = gameFrames;
 	switch (setting) {
 	case DcFramePacing::Off:
 		refreshes = 1;

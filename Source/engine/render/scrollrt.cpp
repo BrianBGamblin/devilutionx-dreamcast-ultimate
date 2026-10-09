@@ -1180,6 +1180,35 @@ void Zoom(const Surface &out)
 		}
 	}
 
+#ifdef __DREAMCAST__
+	// The usual case (the whole 640-wide view, an even height, rows on a 4-byte boundary)
+	// four source pixels at a time: two table look-ups and two 32-bit stores for eight
+	// pixels, instead of a byte read and two byte writes for every pixel. Bottom row first
+	// and right to left, so nothing is overwritten before it is read.
+	if (viewportOffsetX == 0 && (viewportWidth & 7) == 0 && (out.h() & 1) == 0
+	    && (reinterpret_cast<uintptr_t>(out.at(0, 0)) & 3) == 0 && (out.pitch() & 3) == 0) {
+		static uint16_t doubled[256];
+		if (doubled[1] == 0) {
+			for (unsigned i = 0; i < 256; i++)
+				doubled[i] = static_cast<uint16_t>(i | (i << 8));
+		}
+		const int halfWidth = viewportWidth / 2;
+		for (int row = out.h() / 2 - 1; row >= 0; row--) {
+			const auto *src = reinterpret_cast<const uint32_t *>(out.at(0, row)) + halfWidth / 4;
+			auto *dst = reinterpret_cast<uint32_t *>(out.at(0, row * 2 + 1)) + viewportWidth / 4;
+			for (int i = halfWidth / 4; i > 0; i--) {
+				const uint32_t four = *--src;
+				dst -= 2;
+				// (little-endian: the lowest byte is the leftmost pixel)
+				dst[0] = doubled[four & 0xFF] | (static_cast<uint32_t>(doubled[(four >> 8) & 0xFF]) << 16);
+				dst[1] = doubled[(four >> 16) & 0xFF] | (static_cast<uint32_t>(doubled[four >> 24]) << 16);
+			}
+			memcpy(out.at(0, row * 2), out.at(0, row * 2 + 1), static_cast<size_t>(viewportWidth));
+		}
+		return;
+	}
+#endif
+
 	// We round to even for the source width and height.
 	// If the width / height was odd, we copy just one extra pixel / row later on.
 	const int srcWidth = (viewportWidth + 1) / 2;

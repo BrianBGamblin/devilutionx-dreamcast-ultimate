@@ -45,6 +45,8 @@ void PerfCycleMode();
 /** What a frame costs to make (logic, drawing, converting; not the wait for the display), in
  *  microseconds, averaged over the last few frames. */
 uint32_t PerfWorkUs();
+/** Frames of the game itself drawn so far (menus, loading screens and videos do not count). */
+uint32_t PerfGameFrames();
 
 /** The meter's figures, microseconds a frame over the last half second: 0 logic, 1 draw, 2 show, 3 wait, 4 the whole frame. */
 uint32_t PerfShownUs(int section);
