@@ -2,6 +2,7 @@
 
 #include "dc_input_script.hpp"
 
+#include "dc_diag.hpp"
 #include "dc_extras.hpp"
 #include "dc_init.hpp"
 #include "dc_video.h"
@@ -288,6 +289,9 @@ void StartHangWatchdog()
 			TestSteady30On = (code & 16) != 0;
 			dc_sim_slow_drive = (code & 32) != 0 ? 1 : 0;
 			dc_sim_slow_video_ms = (code & 64) != 0 ? 90 : 0;
+			TestZoomOn = (code & 128) != 0;
+			TestFilterOnVga = (code & 256) != 0;
+			TestFailVideoMemoryStep = (code & 512) != 0 ? 4 : 0;
 			std::printf("SAFE MODE from script: vram heap %s, page flip %s\n", DisableVramHeap ? "off" : "on", DisablePageFlip ? "off" : "on");
 		}
 		if (type == 'p') {
@@ -359,6 +363,17 @@ void PumpInputScript()
 		} else if (entry.type == 'F') {
 			// picture fit: rows, and the shift in the second number minus 100 (so it can be negative)
 			TestSetPicture(entry.code, static_cast<int>(entry.hold) - 100);
+			entry.done = true;
+		} else if (entry.type == 'G') {
+			// picture width, and the side shift in the second number minus 100
+			TestSetPictureSide(entry.code, static_cast<int>(entry.hold) - 100);
+			entry.done = true;
+		} else if (entry.type == 'K') {
+			TestSetFlickerFilter(entry.code);
+			entry.done = true;
+		} else if (entry.type == 'R') {
+			std::printf("SPEEDREPORT requested t=%u\n", static_cast<unsigned>(now));
+			TestSpeedReport();
 			entry.done = true;
 		} else if (entry.type == 'D') {
 			// the drive takes as long as a real one from here on (kos_fs_iso9660.c)

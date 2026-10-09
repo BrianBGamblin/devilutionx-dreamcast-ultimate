@@ -1251,6 +1251,12 @@ void ApplicationInit()
 
 void DiabloInit()
 {
+#ifdef __DREAMCAST__
+	// A memory card written by an earlier disc may still carry the switch.
+	if (*GetOptions().GameMode.shareware)
+		GetOptions().GameMode.shareware.SetValue(false);
+	gbIsSpawn = false;
+#endif
 	if (forceSpawn || *GetOptions().GameMode.shareware)
 		gbIsSpawn = true;
 

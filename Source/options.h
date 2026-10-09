@@ -859,6 +859,12 @@ private:
 
 #ifdef __DREAMCAST__
 /** Settings that only exist on the Dreamcast; shown as their own section of the settings menu. */
+enum class DcFlickerFilter : uint8_t {
+	Off,
+	PanelAndMenus,
+	Everything,
+};
+
 struct DreamcastOptions : OptionCategoryBase {
 	DreamcastOptions();
 	std::vector<OptionEntryBase *> GetEntries() override;
@@ -869,6 +875,16 @@ struct DreamcastOptions : OptionCategoryBase {
 	OptionEntryInt<int> pictureHeight;
 	/** Rows the picture is moved down (negative: up). */
 	OptionEntryInt<int> picturePosition;
+	/** Columns of the screen the picture is squeezed into: 640 is the whole frame. */
+	OptionEntryInt<int> pictureWidth;
+	/** Columns the picture is moved right (negative: left). */
+	OptionEntryInt<int> pictureSide;
+	/** Blends neighbouring rows on a television so thin lines do not shimmer (dc_video.h). */
+	OptionEntryEnum<DcFlickerFilter> flickerFilter;
+	/** The view drawn at double size: a quarter of the pixels to draw (mirrors Graphics.zoom). */
+	OptionEntryBoolean zoom;
+	/** Measure where the processor's time goes for 20 seconds of play, then show it (dc_diag.hpp). */
+	OptionEntryBoolean speedReport;
 	/** The performance meter, as Start + L also toggles. */
 	OptionEntryBoolean performanceMeter;
 	/** Hold Start and move the stick to steer the hand; Start+B and Start+Y click. */

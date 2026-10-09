@@ -81,6 +81,9 @@ bool StartupReportShown = false;
 bool SafeDefaultsRequested = false;
 bool TestHandPointerOn = false;
 bool TestSteady30On = false;
+bool TestZoomOn = false;
+bool TestFilterOnVga = false;
+void *GameThread = nullptr;
 
 static bool g_vmuAvailable = false;
 static char g_vmuPath[32] = "/vmu/a1/";
@@ -173,6 +176,7 @@ struct GameMainArgs {
 void *GameMainThread(void *param)
 {
 	auto *args = static_cast<GameMainArgs *>(param);
+	GameThread = thd_get_current();
 	args->result = args->fn(args->argc, args->argv);
 	return nullptr;
 }

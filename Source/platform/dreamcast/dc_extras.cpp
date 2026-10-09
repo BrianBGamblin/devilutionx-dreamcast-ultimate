@@ -23,6 +23,8 @@
 #include "game_mode.hpp"
 #include "lua/lua_global.hpp"
 #include "dc_video.h"
+#include "diablo.h"
+#include "engine/render/scrollrt.h"
 #include "options.h"
 #include "player.h"
 
@@ -98,6 +100,11 @@ void ApplyStartupOptions()
 		options.Dreamcast.handPointer.SetValue(true);
 	if (TestSteady30On)
 		options.Dreamcast.steady30.SetValue(true);
+	if (TestZoomOn)
+		options.Dreamcast.zoom.SetValue(true);
+	options.Graphics.zoom.SetValue(*options.Dreamcast.zoom);
+	// a measurement that was cut short by switching off must not start again by itself
+	options.Dreamcast.speedReport.SetValue(false);
 	// The buttons held at start-up (X, Y) have already had their say; the settings add to them.
 	// Nothing has been allocated in video memory or shown through the page flip yet.
 	if (!*options.Dreamcast.videoMemory)
@@ -166,12 +173,65 @@ void TestSetPicture(int rows, int shift)
 	options.Dreamcast.performanceMeter.SetValue(true);
 }
 
+void TestSetPictureSide(int cols, int shift)
+{
+	Options &options = GetOptions();
+	options.Dreamcast.pictureWidth.SetValue(cols);
+	options.Dreamcast.pictureSide.SetValue(shift);
+}
+
+void TestSetFlickerFilter(int mode)
+{
+	GetOptions().Dreamcast.flickerFilter.SetValue(static_cast<DcFlickerFilter>(mode));
+}
+
+namespace {
+bool SpeedReportFromScript = false;
+
+/** The Speed Report setting: start measuring once a game is running, show the result, switch off. */
+void RunSpeedReport()
+{
+	Options &options = GetOptions();
+	if (!*options.Dreamcast.speedReport)
+		return;
+	if (SpeedReportReady()) {
+		SpeedReportShow(/*wait=*/!SpeedReportFromScript);
+		SpeedReportFromScript = false;
+		options.Dreamcast.speedReport.SetValue(false);
+		InvalidateScreen();
+		return;
+	}
+	if (!SpeedReportRunning() && gbRunGame && MyPlayer != nullptr && MyPlayer->plractive)
+		SpeedReportStart(SpeedReportFromScript ? 6000 : 20000);
+}
+} // namespace
+
+void TestSpeedReport()
+{
+	SpeedReportFromScript = true;
+	GetOptions().Dreamcast.speedReport.SetValue(true);
+}
+
 void UpdateVmuScreen()
 {
 	// (also the once-a-frame place for the settings that act at once)
 	const DreamcastOptions &settings = GetOptions().Dreamcast;
 	MinRefreshesPerFrame = *settings.steady30 ? 2 : 1;
-	SetPictureFit(*settings.pictureHeight, *settings.picturePosition);
+	SetPictureFit(*settings.pictureHeight, *settings.picturePosition, *settings.pictureWidth, *settings.pictureSide);
+	SetFlickerFilter(static_cast<int>(*settings.flickerFilter), TestFilterOnVga);
+	// The Zoom setting here and the engine's own switch (which a key can also flip) are one.
+	{
+		static bool lastZoom = *settings.zoom;
+		Options &options = GetOptions();
+		if (*settings.zoom != lastZoom) {
+			options.Graphics.zoom.SetValue(*settings.zoom);
+			CalcViewportGeometry();
+		} else if (*options.Graphics.zoom != *settings.zoom) {
+			options.Dreamcast.zoom.SetValue(*options.Graphics.zoom);
+		}
+		lastZoom = *settings.zoom;
+	}
+	RunSpeedReport();
 	static bool meterSetting = false;
 	if (*settings.performanceMeter != meterSetting) {
 		meterSetting = *settings.performanceMeter;

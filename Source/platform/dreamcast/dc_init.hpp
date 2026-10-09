@@ -61,6 +61,11 @@ extern bool SafeDefaultsRequested;
 extern bool TestHandPointerOn;
 /** Test scripts: turn the Steady 30 FPS setting on for this run. */
 extern bool TestSteady30On;
+/** Test scripts: turn the Zoom setting on; apply the flicker filter on a VGA display too. */
+extern bool TestZoomOn;
+extern bool TestFilterOnVga;
+/** The game's own thread, as a kthread_t pointer (the speed report samples it). */
+extern void *GameThread;
 
 /** Deepest the game thread's stack has been so far, in bytes (0 if unknown). */
 size_t GameStackPeak();

@@ -255,7 +255,9 @@ SDL_RWops *WrapWithReadAhead(SDL_RWops *inner)
 
 	kthread_attr_t attr {};
 	attr.stack_size = 16 * 1024;
-	attr.prio = PRIO_DEFAULT;
+	// Above the game (PRIO_DEFAULT): on a console the game uses every millisecond it is given,
+	// and a reader that has to queue behind it lets the ring run dry.
+	attr.prio = PRIO_DEFAULT - 1;
 	attr.label = ra.label;
 	attr.create_detached = false;
 	ra.thread = thd_create_ex(&attr, ReaderThread, &ra);

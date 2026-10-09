@@ -471,7 +471,14 @@ GameModeOptions::GameModeOptions()
               // Ask is missing, because we want to hide it from UI-Settings.
               { StartUpGameMode::Hellfire, N_("Hellfire") },
           })
-    , shareware("Shareware", OptionEntryFlags::NeedDiabloMpq | OptionEntryFlags::RecreateUI, N_("Restrict to Shareware"), N_("Makes the game compatible with the demo. Enables multiplayer with friends who don't own a full copy of Diablo."), false)
+#ifdef __DREAMCAST__
+    // Not offered on Dreamcast: the disc always has the full game, and as the first entry of
+    // the settings menu it was switched on by accident, which locks the Rogue and Sorcerer.
+    , shareware("Shareware", OptionEntryFlags::Invisible | OptionEntryFlags::NeedDiabloMpq | OptionEntryFlags::RecreateUI,
+#else
+    , shareware("Shareware", OptionEntryFlags::NeedDiabloMpq | OptionEntryFlags::RecreateUI,
+#endif
+          N_("Restrict to Shareware"), N_("Makes the game compatible with the demo. Enables multiplayer with friends who don't own a full copy of Diablo."), false)
 
 {
 }
@@ -777,6 +784,16 @@ DreamcastOptions::DreamcastOptions()
     , hellfire("Hellfire", OptionEntryFlags::CantChangeInGame | OptionEntryFlags::RecreateUI, N_("Play Hellfire"), N_("Play the Hellfire expansion instead of Diablo."), false)
     , pictureHeight("Picture Height", OptionEntryFlags::None, N_("Picture Height"), N_("Squeezes the picture into fewer lines if your television cuts off the top or bottom. 480 is the full picture."), 480, { 480, 464, 448, 432, 416, 400 })
     , picturePosition("Picture Position", OptionEntryFlags::None, N_("Picture Position"), N_("Moves the picture up (negative) or down by this many lines."), 0, { -24, -20, -16, -12, -8, -4, 0, 4, 8, 12, 16, 20, 24 })
+    , pictureWidth("Picture Width", OptionEntryFlags::None, N_("Picture Width"), N_("Squeezes the picture into fewer columns if your television cuts off the left or right edge. 640 is the full picture."), 640, { 640, 624, 608, 592, 576, 560 })
+    , pictureSide("Picture Side Position", OptionEntryFlags::None, N_("Picture Side Position"), N_("Moves the picture left (negative) or right by this many columns."), 0, { -24, -20, -16, -12, -8, -4, 0, 4, 8, 12, 16, 20, 24 })
+    , flickerFilter("Flicker Filter", OptionEntryFlags::None, N_("Flicker Filter"), N_("On a television, thin lines shimmer. This softens them: in the panel and the menus, or in the whole picture (costs speed). No effect with a VGA cable."), DcFlickerFilter::PanelAndMenus,
+          {
+              { DcFlickerFilter::Off, N_("OFF") },
+              { DcFlickerFilter::PanelAndMenus, N_("Panel and Menus") },
+              { DcFlickerFilter::Everything, N_("Everything") },
+          })
+    , zoom("Zoom", OptionEntryFlags::None, N_("Zoom (faster)"), N_("Draws the view at double size, as the PlayStation version did. You see less of the level at once, and the game runs much faster."), false)
+    , speedReport("Speed Report", OptionEntryFlags::None, N_("Speed Report"), N_("Measures where the console's time goes during the next 20 seconds of play, then shows a screen to photograph. Switches itself off again."), false)
     , performanceMeter("Performance Meter", OptionEntryFlags::None, N_("Performance Meter"), N_("Shows where each frame's time goes, memory in use, and sound dropouts. Start + L also switches it."), false)
     , handPointer("Hand Pointer", OptionEntryFlags::None, N_("Hand Pointer"), N_("Hold Start and move the stick to steer the hand. Start+B clicks, Start+Y right-clicks."), false)
     , rumble("Rumble", OptionEntryFlags::None, N_("Rumble"), N_("A Jump Pack shakes when your hero is hurt."), true)
@@ -791,9 +808,14 @@ std::vector<OptionEntryBase *> DreamcastOptions::GetEntries()
 {
 	return {
 		&hellfire,
+		&zoom,
 		&pictureHeight,
 		&picturePosition,
+		&pictureWidth,
+		&pictureSide,
+		&flickerFilter,
 		&performanceMeter,
+		&speedReport,
 		&handPointer,
 		&steady30,
 		&rumble,
@@ -855,7 +877,11 @@ GraphicsOptions::GraphicsOptions()
               { FrameRateControl::CPUSleep, N_("Limit FPS") },
           })
     , brightness("Brightness Correction", OptionEntryFlags::Invisible, "Brightness Correction", "Brightness correction level.", 0)
+#ifdef __DREAMCAST__
+    , zoom("Zoom", OptionEntryFlags::Invisible, N_("Zoom"), N_("Zoom on when enabled."), false)
+#else
     , zoom("Zoom", OptionEntryFlags::None, N_("Zoom"), N_("Zoom on when enabled."), false)
+#endif
     , perPixelLighting("Per-pixel Lighting", OptionEntryFlags::None, N_("Per-pixel Lighting"), N_("Subtile lighting for smoother light gradients."), DEFAULT_PER_PIXEL_LIGHTING)
 #ifdef __DREAMCAST__
     , colorCycling("Color Cycling", OptionEntryFlags::None, N_("Color Cycling"), N_("Color cycling effect used for water, lava, and acid animation."), false)

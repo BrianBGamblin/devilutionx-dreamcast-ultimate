@@ -95,10 +95,24 @@ bool IsInitialized();
 bool PresentDirect(const SDL_Surface *src);
 
 /**
- * For televisions that cut off part of the picture: squeeze the 480 rows into `rows` rows
- * (rows are left out evenly) and move them down by `shift` rows. 480 and 0 is the plain frame.
+ * For televisions that cut off part of the picture: squeeze the 480 rows into `rows` rows and
+ * the 640 columns into `cols` columns (rows and columns are left out evenly) and move the
+ * picture down by `shift` rows and right by `shiftX` columns. 480, 0, 640, 0 is the plain frame.
  */
-void SetPictureFit(int rows, int shift);
+void SetPictureFit(int rows, int shift, int cols, int shiftX);
+
+/**
+ * Takes the flicker out of one-line details on an interlaced (television) display by showing
+ * each row as the mean of itself and the row below. 0 = off, 1 = the panel during play and
+ * every other screen whole, 2 = everything. Does nothing on a progressive (VGA) display
+ * unless `alsoOnVga` (for tests).
+ */
+void SetFlickerFilter(int mode, bool alsoOnVga = false);
+/** First row that mode 1 filters during play: the top of the main panel. */
+extern int FilterFromRowInGame;
+
+/** Something else wrote to the screen (a report): every row is converted again. */
+void InvalidateScreen();
 
 /**
  * The next PresentDirect converts only the rows marked with MarkRowsForPresent after this call
