@@ -33,6 +33,8 @@ void dc_cdlog_dump(void);
 // dc_memtrack.c
 void dc_memtrack_dump(void);
 extern int dc_sim_slow_drive;
+extern int dc_cdlog_live;
+extern unsigned dc_path_hits, dc_path_misses;
 extern unsigned dc_sim_seeks;
 unsigned int SDL_DC_AudioLateBuffers(unsigned int *worst_gap_ms);
 // dc_aligncheck.c
@@ -297,6 +299,9 @@ void StartHangWatchdog()
 		if (type == 'p') {
 			std::printf("PROF start at boot for %d ms\n", code);
 			StartProfiler(static_cast<uint32_t>(code));
+		} else if (type == 'a' && code == 2) {
+			// every file open printed as it happens: the input of tools/disc_order.py
+			dc_cdlog_live = 1;
 		} else if (type == 'a' && code != 0) {
 			std::printf("CDLOG start at boot\n");
 			dc_cdlog_start();
@@ -347,6 +352,7 @@ void PumpInputScript()
 				unsigned worstGapMs = 0;
 				const unsigned late = SDL_DC_AudioLateBuffers(&worstGapMs);
 				std::printf("AUDIO late_buffers=%u worst_gap_ms=%u seeks=%u stream_waits=%u\n", late, worstGapMs, dc_sim_seeks, StreamBufferWaits());
+				std::printf("PATHS remembered %u, looked up on the disc %u\n", dc_path_hits, dc_path_misses);
 			}
 			dc_aligncheck_dump();
 			if (entry.code != 0)

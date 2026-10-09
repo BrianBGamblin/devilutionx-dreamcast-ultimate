@@ -237,7 +237,11 @@ static void dc_sim_drive(uint32 sector, int count) {
 }
 
 /* List of cache blocks (ordered least recently used to most recently) */
-#define NUM_CACHE_BLOCKS 16
+#define NUM_CACHE_BLOCKS 32
+/* DevilutionX Dreamcast: a directory is searched from its first sector on, one sector after
+   the other, and every drive command costs about the same whatever its size: a miss in the
+   directory cache fetches this many sectors in one command. */
+#define DC_DIR_CLUSTER 8
 static cache_block_t *icache[NUM_CACHE_BLOCKS];     /* inode cache */
 static cache_block_t *dcache[NUM_CACHE_BLOCKS];     /* data cache */
 
@@ -256,6 +260,7 @@ static mutex_t cache_mutex;
    read alternately do not evict each other. Guarded by fh_mutex (held by iso_read). */
 #define DC_RA_SECTORS 32
 #define DC_RA_WINDOWS 4
+#define DC_RA_MIN 16
 
 typedef struct dc_ra_window {
     uint32_t start;     /* first sector held, (uint32_t)-1 if empty */
@@ -322,6 +327,8 @@ typedef struct dc_cdlog_read {
 static dc_cdlog_read_t *dc_cdlog_reads;
 static char *dc_cdlog_names;
 static uint32_t dc_cdlog_nreads, dc_cdlog_dropped, dc_cdlog_name_used;
+/* Print every open at once instead of keeping a log (runs of any length, no memory used). */
+int dc_cdlog_live = 0;
 
 void dc_cdlog_start(void) {
     if(!dc_cdlog_reads)
@@ -341,6 +348,10 @@ static void dc_cdlog_add_read(char kind, uint32_t sector, uint32_t count, uint64
 /* Opens are stored inline with the reads' order: "<read index> <first sector> <size> <name>" */
 static void dc_cdlog_add_open(const char *fn, uint32_t extent, uint32_t size) {
     int n;
+    if(dc_cdlog_live) {
+        printf("OPEN %lu %lu %s\n", (unsigned long)extent, (unsigned long)size, fn);
+        return;
+    }
     if(!dc_cdlog_names || dc_cdlog_name_used + 160 > DC_CDLOG_NAME_BYTES) return;
     n = snprintf(dc_cdlog_names + dc_cdlog_name_used, 160, "O %lu %lu %lu %s\n",
                  (unsigned long)dc_cdlog_nreads, (unsigned long)extent, (unsigned long)size, fn);
@@ -367,6 +378,11 @@ void dc_cdlog_dump(void) {
    cache, in which case it just returns the containing block. */
 static void iso_break_all(void);
 static void iso_abort_stream(bool lock);
+/* One past the last sector of the disc's data (0 until a disc has been looked at). */
+static uint32 dc_volume_end = 0;
+/* A directory sector could not be read since this was last cleared. */
+static int dc_dir_read_failed = 0;
+static void dc_path_cache_clear(void);
 static int bread_cache(cache_block_t **cache, uint32 sector) {
     int i, j, rv;
 
@@ -395,6 +411,40 @@ static int bread_cache(cache_block_t **cache, uint32 sector) {
     iso_abort_stream(cache == icache);
     // dbglog(DBG_DEBUG, "Stream stop for %s read\n", cache == icache ? "cached" : "inode");
 
+    if(cache == icache && dc_volume_end != 0 && sector + DC_DIR_CLUSTER <= dc_volume_end) {
+        static uint8 alignas(32) cluster[DC_DIR_CLUSTER * 2048];
+        uint64_t dc_t0 = timer_us_gettime64();
+        int k, slot;
+        dc_sim_drive(sector, DC_DIR_CLUSTER);
+        j = cdrom_read_sectors_ex(cluster, sector + 150, DC_DIR_CLUSTER, CDROM_READ_DMA);
+        dc_cdlog_add_read('i', sector, DC_DIR_CLUSTER, dc_t0);
+        if(j == ERR_OK) {
+            /* last to first, so the sector that was asked for ends up most recently used */
+            for(k = DC_DIR_CLUSTER - 1; k >= 0; k--) {
+                slot = -1;
+                for(i = 0; i < NUM_CACHE_BLOCKS; i++) {
+                    if(cache[i]->sector == sector + (uint32)k) { slot = i; break; }
+                }
+                if(slot < 0) {
+                    for(i = 0; i < NUM_CACHE_BLOCKS; i++) {
+                        if(cache[i]->sector == (uint32)-1) { slot = i; break; }
+                    }
+                }
+                if(slot < 0) slot = 0;
+                memcpy(cache[slot]->data, cluster + k * 2048, 2048);
+                cache[slot]->sector = sector + (uint32)k;
+                bgrad_cache(cache, slot);
+            }
+            rv = NUM_CACHE_BLOCKS - 1;
+            goto bread_exit;
+        }
+        /* otherwise: the one-sector way below, which also notices a disc change */
+        for(i = 0; i < NUM_CACHE_BLOCKS; i++) {
+            if(cache[i]->sector == (uint32)-1) break;
+        }
+        if(i >= NUM_CACHE_BLOCKS) i = 0;
+    }
+
     /* Load the requested block */
     {
         uint64_t dc_t0 = timer_us_gettime64();
@@ -410,6 +460,7 @@ static int bread_cache(cache_block_t **cache, uint32 sector) {
             init_percd();
         }
 
+        if(cache == icache) dc_dir_read_failed = 1;
         rv = -1;
         goto bread_exit;
     }
@@ -464,6 +515,7 @@ static int init_percd(void) {
     dbglog(DBG_NOTICE, "fs_iso9660: disc change detected\n");
 
     /* Start off with no cached blocks and no open files*/
+    dc_volume_end = 0;
     iso_reset();
 
     /* Locate the root session */
@@ -508,6 +560,8 @@ static int init_percd(void) {
     }
 
     /* Locate the root directory */
+    dc_volume_end = (session_base - 150) + iso_733(icache[blk]->data + 80);
+    dc_path_cache_clear();
     memcpy(&root_dirent, icache[blk]->data + 156, sizeof(iso_dirent_t));
     root_extent = iso_733(root_dirent.extent);
     root_size = iso_733(root_dirent.size);
@@ -696,6 +750,135 @@ static iso_dirent_t *find_object_path(const char *fn, int dir, iso_dirent_t *sta
     }
 }
 
+/* DevilutionX Dreamcast: remembered look-ups. The game opens the same few hundred files over
+   and over (544 opens of 144 files between power-on and the settings menu) and asks for many
+   that are not on the disc (other languages, other sound formats, mod overrides); each time
+   the directories were walked again, a drive command per directory sector. The disc cannot
+   change under us without init_percd() running, which empties this. */
+#define DC_PATH_CACHE_ENTRIES 1024
+
+typedef struct dc_path_entry {
+    uint32_t h1, h2;        /* two hashes of the lower-cased path and the kind; h1 == 0: empty */
+    uint32_t extent;        /* (uint32_t)-1: not on the disc */
+    uint32_t size;
+} dc_path_entry_t;
+
+static dc_path_entry_t dc_path_cache[DC_PATH_CACHE_ENTRIES];
+static mutex_t dc_path_mutex = MUTEX_INITIALIZER;
+unsigned dc_path_hits = 0, dc_path_misses = 0;
+
+static void dc_path_cache_clear(void) {
+    mutex_lock(&dc_path_mutex);
+    memset(dc_path_cache, 0, sizeof(dc_path_cache));
+    mutex_unlock(&dc_path_mutex);
+}
+
+static void dc_path_hash(const char *fn, size_t len, int dir, uint32_t *h1, uint32_t *h2) {
+    uint32_t a = 2166136261u ^ (uint32_t)dir, b = 5381u + (uint32_t)dir;
+    for(; len > 0; fn++, len--) {
+        uint32_t c = (uint32_t)tolower((unsigned char)*fn);
+        a = (a ^ c) * 16777619u;
+        b = b * 33u + c;
+    }
+    *h1 = a ? a : 1;
+    *h2 = b;
+}
+
+/* What is remembered about the first `len` characters of `fn`: 1 found, 0 not on the disc,
+   -1 nothing yet. */
+static int dc_path_known(const char *fn, size_t len, int dir, uint32_t *extent, uint32_t *size) {
+    uint32_t h1, h2;
+    dc_path_entry_t *e;
+    int rv = -1;
+
+    dc_path_hash(fn, len, dir, &h1, &h2);
+    e = &dc_path_cache[h1 % DC_PATH_CACHE_ENTRIES];
+    mutex_lock(&dc_path_mutex);
+    if(e->h1 == h1 && e->h2 == h2) {
+        *extent = e->extent;
+        *size = e->size;
+        rv = e->extent != (uint32_t)-1;
+    }
+    mutex_unlock(&dc_path_mutex);
+    return rv;
+}
+
+static void dc_path_remember(const char *fn, size_t len, int dir, uint32_t extent, uint32_t size) {
+    uint32_t h1, h2;
+    dc_path_entry_t *e;
+
+    dc_path_hash(fn, len, dir, &h1, &h2);
+    e = &dc_path_cache[h1 % DC_PATH_CACHE_ENTRIES];
+    mutex_lock(&dc_path_mutex);
+    e->h1 = h1;
+    e->h2 = h2;
+    e->extent = extent;
+    e->size = size;
+    mutex_unlock(&dc_path_mutex);
+}
+
+/* find_object_path() with a memory: of whole paths, and of every directory on the way, so a
+   new file in a directory seen before costs only the search of that one directory, and a file
+   below a directory that does not exist costs nothing.
+   1: found (extent and size filled in), 0: not on the disc */
+static int dc_find_path(const char *fn, int dir, uint32_t *extent, uint32_t *size) {
+    const size_t whole = strlen(fn);
+    const char *part = fn, *slash;
+    uint32_t cur_extent = root_extent, cur_size = root_size;
+    iso_dirent_t *de;
+    int known;
+
+    known = dc_path_known(fn, whole, dir, extent, size);
+    if(known >= 0) {
+        dc_path_hits++;
+        return known;
+    }
+    dc_path_misses++;
+    dc_dir_read_failed = 0;
+
+    while((slash = strchr(part, '/'))) {
+        if(slash != part) {
+            const size_t len = (size_t)(slash - fn);
+            known = dc_path_known(fn, len, 1, &cur_extent, &cur_size);
+            if(known < 0) {
+                de = find_object(part, 1, cur_extent, cur_size);
+                if(!de && dc_dir_read_failed)
+                    return 0;       /* could not be read: nothing learned */
+                known = de != NULL;
+                if(de) {
+                    cur_extent = iso_733(de->extent);
+                    cur_size = iso_733(de->size);
+                }
+                dc_path_remember(fn, len, 1, de ? cur_extent : (uint32_t)-1, de ? cur_size : 0);
+            }
+            if(!known) {
+                dc_path_remember(fn, whole, dir, (uint32_t)-1, 0);
+                return 0;
+            }
+        }
+        part = slash + 1;
+    }
+
+    if(*part) {
+        de = find_object(part, dir, cur_extent, cur_size);
+        if(!de && dc_dir_read_failed)
+            return 0;
+        if(de) {
+            cur_extent = iso_733(de->extent);
+            cur_size = iso_733(de->size);
+        }
+        dc_path_remember(fn, whole, dir, de ? cur_extent : (uint32_t)-1, de ? cur_size : 0);
+        if(!de)
+            return 0;
+    }
+    else if(!dir) {
+        return 0;
+    }
+    *extent = cur_extent;
+    *size = cur_size;
+    return 1;
+}
+
 /********************************************************************************/
 /* File primitives */
 
@@ -748,7 +931,7 @@ static inline void iso_abort_stream(bool lock) {
 
 /* Open a file or directory */
 static void * iso_open(vfs_handler_t * vfs, const char *fn, int mode) {
-    iso_dirent_t    *de;
+    uint32_t extent = 0, size = 0;
     iso_fd_t *fd;
 
     (void)vfs;
@@ -768,9 +951,7 @@ static void * iso_open(vfs_handler_t * vfs, const char *fn, int mode) {
     percd_done = 1;
 
     /* Find the file we want */
-    de = find_object_path(fn, (mode & O_DIR) ? 1 : 0, &root_dirent);
-
-    if(!de) {
+    if(!dc_find_path(fn, (mode & O_DIR) ? 1 : 0, &extent, &size)) {
         errno = ENOENT;
         return 0;
     }
@@ -783,9 +964,9 @@ static void * iso_open(vfs_handler_t * vfs, const char *fn, int mode) {
 
     /* Fill in the file handle and return the fd */
     *fd = (iso_fd_t){
-        .first_extent = iso_733(de->extent),
+        .first_extent = extent,
         .dir = (mode & O_DIR) != 0,
-        .size = iso_733(de->size),
+        .size = size,
         .broken = false,
         .stream_part = 0,
         .stream_data = {0},
@@ -840,10 +1021,13 @@ static const uint8_t *dc_ra_get(iso_fd_t *fd, uint32_t sector) {
         if(!w->data) return NULL;
     }
 
-    /* Never read past the end of this file. */
+    /* To the end of this file, and at least DC_RA_MIN sectors: on a disc laid out in the
+       order the files are used (layout/, make_disc.sh) the next small files are then already
+       here. Never past the end of the disc's data. */
     file_end = fd->first_extent + (fd->size + 2047) / 2048;
     n = (sector < file_end) ? file_end - sector : 1;
     if(n > DC_RA_SECTORS) n = DC_RA_SECTORS;
+    if(n < DC_RA_MIN && dc_volume_end != 0 && sector + DC_RA_MIN <= dc_volume_end) n = DC_RA_MIN;
 
     iso_abort_stream(false);
     {

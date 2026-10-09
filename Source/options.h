@@ -926,13 +926,14 @@ struct Options {
 	[[nodiscard]] std::vector<OptionCategoryBase *> GetCategories()
 	{
 		return {
+#ifdef __DREAMCAST__
+			// first: it is what a console player comes to the settings for
+			&Dreamcast,
+#endif
 			&Language,
 			&Mods,
 			&GameMode,
 			&StartUp,
-#ifdef __DREAMCAST__
-			&Dreamcast,
-#endif
 			&Graphics,
 			&Audio,
 			&Diablo,
