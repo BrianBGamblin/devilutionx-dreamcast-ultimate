@@ -389,8 +389,13 @@ void PrivSoundInit(uint8_t bLoadMask)
 			return;
 		LoadSfxForPlayback(&sgSFX[index], /*stream=*/false);
 	};
-	for (const SfxID id : AlwaysLoaded)
-		preload(static_cast<size_t>(id));
+	// (In the menus only the menu's own two: the rest would be read from the disc on every
+	// visit to the main menu and every switch between Diablo and Hellfire, for nothing.)
+	const bool inGame = (bLoadMask & sfx_MISC) != 0;
+	for (const SfxID id : AlwaysLoaded) {
+		if (inGame || id == SfxID::MenuMove || id == SfxID::MenuSelect)
+			preload(static_cast<size_t>(id));
+	}
 	if ((bLoadMask & sfx_MISC) != 0) {
 		int loaded = 0;
 		int warmed = 0;

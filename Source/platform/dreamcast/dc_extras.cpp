@@ -107,7 +107,7 @@ void ApplyStartupOptions()
 	}
 	if (TestSteady30On)
 		options.Dreamcast.framePacing.SetValue(DcFramePacing::Steady30);
-	if (TestPacingOff)
+	else if (TestPacingOff)
 		options.Dreamcast.framePacing.SetValue(DcFramePacing::Off);
 	if (TestZoomOn)
 		options.Dreamcast.zoom.SetValue(true);
