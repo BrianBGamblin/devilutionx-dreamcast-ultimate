@@ -367,6 +367,8 @@ void PumpInputScript()
 				unsigned worstGapMs = 0;
 				const unsigned late = SDL_DC_AudioLateBuffers(&worstGapMs);
 				std::printf("AUDIO late_buffers=%u worst_gap_ms=%u seeks=%u stream_waits=%u\n", late, worstGapMs, dc_sim_seeks, StreamBufferWaits());
+				std::printf("PERF t=%u logic %u draw %u show %u wait %u frame %u us\n", static_cast<unsigned>(now), static_cast<unsigned>(PerfShownUs(0)),
+				    static_cast<unsigned>(PerfShownUs(1)), static_cast<unsigned>(PerfShownUs(2)), static_cast<unsigned>(PerfShownUs(3)), static_cast<unsigned>(PerfShownUs(4)));
 				std::printf("VIDEO frames drawn %u of %u, %u ms of work in all\n", VideoFramesDrawn, VideoFramesDecoded, VideoMs);
 				std::printf("PATHS known %u, looked up on the disc %u; disc index %u entries, wrong %u\n", dc_path_hits, dc_path_misses, dc_index_entries(), dc_index_wrong);
 			}

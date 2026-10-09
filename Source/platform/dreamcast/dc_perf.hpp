@@ -42,6 +42,9 @@ void PerfFrameDone();
 
 void PerfCycleMode();
 
+/** The meter's figures, microseconds a frame over the last half second: 0 logic, 1 draw, 2 show, 3 wait, 4 the whole frame. */
+uint32_t PerfShownUs(int section);
+
 /** The last video played: frames decoded, frames drawn, time taken (storm_svid.cpp fills these). */
 extern unsigned VideoFramesDecoded;
 extern unsigned VideoFramesDrawn;

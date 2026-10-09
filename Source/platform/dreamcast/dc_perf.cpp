@@ -84,6 +84,11 @@ void PerfFrameDone()
 	Frames = 0;
 }
 
+uint32_t PerfShownUs(int section)
+{
+	return section >= 0 && section <= static_cast<int>(NumSections) ? Shown[section] : 0;
+}
+
 void PerfCycleMode()
 {
 	Enabled = !Enabled;

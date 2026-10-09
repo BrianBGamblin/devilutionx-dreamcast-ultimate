@@ -269,34 +269,21 @@ bool FlickerFilterOnVga = false;
 /** Buffers whose rows outside the picture still have to be blacked out. */
 bool BorderDirty[NumFrameBuffers];
 
-// The narrowed or moved picture. PixelSource says which source column each screen column
-// shows (-1: black). For the 16-pixel blocks that lie wholly inside the picture, BlockBase is
-// the first source column of the block and BlockOffset the 16 distances from it, so the inner
-// loop needs one more table look-up per pixel than the plain one and no test.
-alignas(32) int16_t PixelSource[ScreenCols];
-alignas(32) uint8_t BlockOffset[40][16];
-uint16_t BlockBase[40];
-enum : uint8_t { BlockBlack, BlockEdge, BlockPicture };
-uint8_t BlockKind[40];
+// The narrowed or moved picture, in stretches of 8 screen pixels (half a store-queue block):
+// each shows 8 neighbouring source columns starting at HalfBase, or black (-1). Between two
+// stretches a source column or two is left out. The first version left columns out one at a
+// time anywhere, through a table look-up per pixel: on a console that doubled the time of
+// the whole convert step (7.8 -> 16 ms). This costs what the plain row costs.
+int16_t HalfBase[80];
 
 void BuildColumnMap()
 {
-	const int left = ((ScreenCols - FitCols) / 2 + FitShiftX) & ~1;
-	for (int x = 0; x < ScreenCols; x++) {
-		const int inPicture = x - left;
-		PixelSource[x] = inPicture < 0 || inPicture >= FitCols ? -1 : static_cast<int16_t>(inPicture * ScreenCols / FitCols);
-	}
-	for (int block = 0; block < 40; block++) {
-		const int16_t *source = &PixelSource[block * 16];
-		int shown = 0;
-		for (int i = 0; i < 16; i++)
-			shown += source[i] >= 0 ? 1 : 0;
-		BlockKind[block] = shown == 0 ? BlockBlack : (shown == 16 ? BlockPicture : BlockEdge);
-		if (shown != 16)
-			continue;
-		BlockBase[block] = static_cast<uint16_t>(source[0]);
-		for (int i = 0; i < 16; i++)
-			BlockOffset[block][i] = static_cast<uint8_t>(source[i] - source[0]);
+	// (the left edge on a multiple of 8, so that every stretch is wholly in or out)
+	const int left = ((ScreenCols - FitCols) / 2 + FitShiftX) & ~7;
+	const int cols = FitCols & ~7;
+	for (int half = 0; half < 80; half++) {
+		const int inPicture = half * 8 - left;
+		HalfBase[half] = inPicture < 0 || inPicture + 8 > cols ? -1 : static_cast<int16_t>(inPicture * ScreenCols / cols);
 	}
 }
 
@@ -351,52 +338,80 @@ inline void RowBlend(uint32_t *sq, const uint8_t *s, const uint8_t *t)
 	}
 }
 
-/** A row of the narrowed or moved picture; `t` is the row to blend with, or null. */
-inline void RowMapped(uint32_t *sq, const uint8_t *s, const uint8_t *t)
+/** Four pixel pairs from 8 source columns at `from`, or black. */
+inline void HalfPlain(uint32_t *out, const uint8_t *s, int from)
+{
+	if (from < 0) {
+		out[0] = out[1] = out[2] = out[3] = 0;
+		return;
+	}
+	const uint32_t *const first = palette565FirstWord;
+	const uint32_t *const second = palette565SecondWord;
+	const uint8_t *const p = s + from;
+	out[0] = first[p[0]] | second[p[1]];
+	out[1] = first[p[2]] | second[p[3]];
+	out[2] = first[p[4]] | second[p[5]];
+	out[3] = first[p[6]] | second[p[7]];
+}
+
+inline void HalfBlend(uint32_t *out, const uint8_t *s, const uint8_t *t, int from)
+{
+	if (from < 0) {
+		out[0] = out[1] = out[2] = out[3] = 0;
+		return;
+	}
+	const uint32_t *const first = palette565FirstWord;
+	const uint32_t *const second = palette565SecondWord;
+	const uint8_t *const p = s + from;
+	const uint8_t *const q = t + from;
+	for (int i = 0; i < 4; i++) {
+		const uint32_t upper = first[p[2 * i]] | second[p[2 * i + 1]];
+		const uint32_t lower = first[q[2 * i]] | second[q[2 * i + 1]];
+		out[i] = ((upper & HalfMask) >> 1) + ((lower & HalfMask) >> 1);
+	}
+}
+
+/** A row of the narrowed or moved picture. */
+void RowMapped(uint32_t *sq, const uint8_t *s)
 {
 	const uint32_t *const first = palette565FirstWord;
 	const uint32_t *const second = palette565SecondWord;
-	for (int block = 0; block < 40; block++) {
-		const uint8_t kind = BlockKind[block];
-		if (kind == BlockPicture) {
-			const uint8_t *const o = BlockOffset[block];
-			const uint8_t *const b = s + BlockBase[block];
-			__builtin_prefetch(b + 32);
-			if (t == nullptr) {
-				sq[0] = first[b[o[0]]] | second[b[o[1]]];
-				sq[1] = first[b[o[2]]] | second[b[o[3]]];
-				sq[2] = first[b[o[4]]] | second[b[o[5]]];
-				sq[3] = first[b[o[6]]] | second[b[o[7]]];
-				sq[4] = first[b[o[8]]] | second[b[o[9]]];
-				sq[5] = first[b[o[10]]] | second[b[o[11]]];
-				sq[6] = first[b[o[12]]] | second[b[o[13]]];
-				sq[7] = first[b[o[14]]] | second[b[o[15]]];
-			} else {
-				const uint8_t *const c = t + BlockBase[block];
-				for (int i = 0; i < 8; i++) {
-					const uint32_t upper = first[b[o[2 * i]]] | second[b[o[2 * i + 1]]];
-					const uint32_t lower = first[c[o[2 * i]]] | second[c[o[2 * i + 1]]];
-					sq[i] = ((upper & HalfMask) >> 1) + ((lower & HalfMask) >> 1);
-				}
-			}
-		} else if (kind == BlockBlack) {
-			sq[0] = sq[1] = sq[2] = sq[3] = sq[4] = sq[5] = sq[6] = sq[7] = 0;
+	const int16_t *base = HalfBase;
+	for (int block = 40; block > 0; block--) {
+		const int a = base[0];
+		const int b = base[1];
+		if (__builtin_expect((a | b) >= 0, 1)) {
+			const uint8_t *p = s + a;
+			__builtin_prefetch(p + 32);
+			sq[0] = first[p[0]] | second[p[1]];
+			sq[1] = first[p[2]] | second[p[3]];
+			sq[2] = first[p[4]] | second[p[5]];
+			sq[3] = first[p[6]] | second[p[7]];
+			p = s + b;
+			sq[4] = first[p[0]] | second[p[1]];
+			sq[5] = first[p[2]] | second[p[3]];
+			sq[6] = first[p[4]] | second[p[5]];
+			sq[7] = first[p[6]] | second[p[7]];
 		} else {
-			// the one or two blocks the picture's edge runs through
-			const int16_t *const source = &PixelSource[block * 16];
-			for (int i = 0; i < 8; i++) {
-				const int a = source[2 * i];
-				const int z = source[2 * i + 1];
-				uint32_t upper = (a >= 0 ? first[s[a]] : 0) | (z >= 0 ? second[s[z]] : 0);
-				if (t != nullptr) {
-					const uint32_t lower = (a >= 0 ? first[t[a]] : 0) | (z >= 0 ? second[t[z]] : 0);
-					upper = ((upper & HalfMask) >> 1) + ((lower & HalfMask) >> 1);
-				}
-				sq[i] = upper;
-			}
+			HalfPlain(sq, s, a);
+			HalfPlain(sq + 4, s, b);
 		}
 		sq_flush(sq);
 		sq += 8;
+		base += 2;
+	}
+}
+
+/** The same, each row blended with the one below (`t`). */
+void RowMappedBlend(uint32_t *sq, const uint8_t *s, const uint8_t *t)
+{
+	const int16_t *base = HalfBase;
+	for (int block = 40; block > 0; block--) {
+		HalfBlend(sq, s, t, base[0]);
+		HalfBlend(sq + 4, s, t, base[1]);
+		sq_flush(sq);
+		sq += 8;
+		base += 2;
 	}
 }
 } // namespace
@@ -505,8 +520,10 @@ bool PresentDirect(const SDL_Surface *src)
 			if (dirty[y] == 0 && !(blend && dirty[y + 1] != 0))
 				continue;
 			const uint8_t *s = pixels + y * 640;
-			if (mapped)
-				RowMapped(sq, s, blend ? s + 640 : nullptr);
+			if (mapped && blend)
+				RowMappedBlend(sq, s, s + 640);
+			else if (mapped)
+				RowMapped(sq, s);
 			else if (blend)
 				RowBlend(sq, s, s + 640);
 			else

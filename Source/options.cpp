@@ -816,7 +816,7 @@ DreamcastOptions::DreamcastOptions()
     , pictureHeight("Picture Height", OptionEntryFlags::None, N_("Picture Height"), N_("Squeezes the picture into fewer lines if your television cuts off the top or bottom. 480 is the full picture."), 480, { 480, 464, 448, 432, 416, 400 })
     , picturePosition("Picture Position", OptionEntryFlags::None, N_("Picture Position"), N_("Moves the picture up (negative) or down by this many lines."), 0, { -24, -20, -16, -12, -8, -4, 0, 4, 8, 12, 16, 20, 24 })
     , pictureWidth("Picture Width", OptionEntryFlags::None, N_("Picture Width"), N_("Squeezes the picture into fewer columns if your television cuts off the left or right edge. 640 is the full picture."), 640, { 640, 624, 608, 592, 576, 560 })
-    , pictureSide("Picture Side Position", OptionEntryFlags::None, N_("Picture Side Position"), N_("Moves the picture left (negative) or right by this many columns."), 0, { -24, -20, -16, -12, -8, -4, 0, 4, 8, 12, 16, 20, 24 })
+    , pictureSide("Picture Side Position", OptionEntryFlags::None, N_("Picture Side Position"), N_("Moves the picture left (negative) or right by this many columns."), 0, { -24, -16, -8, 0, 8, 16, 24 })
     , flickerFilter("Flicker Filter", OptionEntryFlags::None, N_("Flicker Filter"), N_("On a television, thin lines shimmer. This softens them: in the panel and the menus, or in the whole picture (costs speed). No effect with a VGA cable."), DcFlickerFilter::PanelAndMenus,
           {
               { DcFlickerFilter::Off, N_("OFF") },
