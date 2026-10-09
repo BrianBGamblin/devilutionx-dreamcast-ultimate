@@ -383,6 +383,7 @@ static uint32 dc_volume_end = 0;
 /* A directory sector could not be read since this was last cleared. */
 static int dc_dir_read_failed = 0;
 static void dc_path_cache_clear(void);
+static void dc_index_drop(void);
 static int bread_cache(cache_block_t **cache, uint32 sector) {
     int i, j, rv;
 
@@ -516,6 +517,7 @@ static int init_percd(void) {
 
     /* Start off with no cached blocks and no open files*/
     dc_volume_end = 0;
+    dc_index_drop();
     iso_reset();
 
     /* Locate the root session */
@@ -773,15 +775,111 @@ static void dc_path_cache_clear(void) {
     mutex_unlock(&dc_path_mutex);
 }
 
-static void dc_path_hash(const char *fn, size_t len, int dir, uint32_t *h1, uint32_t *h2) {
+/* Two hashes of a path: lower-cased, without leading or trailing slashes, repeated slashes
+   taken as one. tools/disc_index.py computes the same. Returns 0 for an empty path. */
+static int dc_path_hash(const char *fn, size_t len, int dir, uint32_t *h1, uint32_t *h2) {
     uint32_t a = 2166136261u ^ (uint32_t)dir, b = 5381u + (uint32_t)dir;
+    int any = 0, slash = 0;
     for(; len > 0; fn++, len--) {
         uint32_t c = (uint32_t)tolower((unsigned char)*fn);
+        if(c == '/') {
+            slash = any;
+            continue;
+        }
+        if(slash) {
+            a = (a ^ '/') * 16777619u;
+            b = b * 33u + '/';
+            slash = 0;
+        }
         a = (a ^ c) * 16777619u;
         b = b * 33u + c;
+        any = 1;
     }
     *h1 = a ? a : 1;
     *h2 = b;
+    return any;
+}
+
+/* The disc's own index (dcindex.bin, written by tools/disc_index.py when the disc is made):
+   every file and directory with its first sector and size, sorted by hash. Read once; after
+   that no open has to read a directory, and a name that is not in it is not on the disc.
+   A disc without the file works as before. */
+typedef struct dc_index_entry {
+    uint32_t h1, h2, extent, size;
+} dc_index_entry_t;
+
+static dc_index_entry_t *dc_index = NULL;
+static uint8_t *dc_index_memory = NULL;
+static uint32_t dc_index_count = 0;
+static int dc_index_tried = 0;
+/* Test runs: when the index says "not on the disc", look anyway and report a disagreement. */
+int dc_index_verify = 0;
+unsigned dc_index_wrong = 0;
+unsigned dc_index_entries(void) { return dc_index_count; }
+
+static void dc_index_drop(void) {
+    dc_index = NULL;
+    dc_index_count = 0;
+    dc_index_tried = 0;
+    free(dc_index_memory);
+    dc_index_memory = NULL;
+}
+
+static void dc_index_load(void) {
+    iso_dirent_t *de;
+    uint32_t extent, size, sectors, count;
+    uint64_t dc_t0;
+
+    dc_index_tried = 1;
+    de = find_object("dcindex.bin", 0, root_extent, root_size);
+    if(!de) return;
+    extent = iso_733(de->extent);
+    size = iso_733(de->size);
+    if(size < 16 || size > 512 * 1024) return;
+    sectors = (size + 2047) / 2048;
+    dc_index_memory = aligned_alloc(32, sectors * 2048);
+    if(!dc_index_memory) return;
+    dc_t0 = timer_us_gettime64();
+    dc_sim_drive(extent, (int)sectors);
+    if(cdrom_read_sectors_ex(dc_index_memory, extent + 150, (int)sectors, CDROM_READ_DMA) != ERR_OK) {
+        free(dc_index_memory);
+        dc_index_memory = NULL;
+        return;
+    }
+    dc_cdlog_add_read('x', extent, sectors, dc_t0);
+    memcpy(&count, dc_index_memory + 8, 4);
+    if(memcmp(dc_index_memory, "DCIX\1\0\0\0", 8) != 0 || count == 0 || 16 + count * 16 > size) {
+        dbglog(DBG_NOTICE, "fs_iso9660: no usable file index on this disc\n");
+        free(dc_index_memory);
+        dc_index_memory = NULL;
+        return;
+    }
+    dc_index = (dc_index_entry_t *)(dc_index_memory + 16);
+    dc_index_count = count;
+    dbglog(DBG_NOTICE, "fs_iso9660: file index, %lu entries\n", (unsigned long)count);
+}
+
+/* 1 found, 0 not in the index, -1 no index (or an empty path: the root) */
+static int dc_index_find(const char *fn, size_t len, int dir, uint32_t *extent, uint32_t *size) {
+    uint32_t h1, h2, lo, hi;
+
+    if(!dc_index_tried) dc_index_load();
+    if(!dc_index) return -1;
+    if(!dc_path_hash(fn, len, dir, &h1, &h2)) return -1;
+    lo = 0;
+    hi = dc_index_count;
+    while(lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        const dc_index_entry_t *e = &dc_index[mid];
+        if(e->h1 < h1 || (e->h1 == h1 && e->h2 < h2)) lo = mid + 1;
+        else hi = mid;
+    }
+    if(lo < dc_index_count && dc_index[lo].h1 == h1 && dc_index[lo].h2 == h2) {
+        *extent = dc_index[lo].extent;
+        *size = dc_index[lo].size;
+        return 1;
+    }
+    return 0;
 }
 
 /* What is remembered about the first `len` characters of `fn`: 1 found, 0 not on the disc,
@@ -828,6 +926,14 @@ static int dc_find_path(const char *fn, int dir, uint32_t *extent, uint32_t *siz
     iso_dirent_t *de;
     int known;
 
+    int indexed;
+
+    indexed = dc_index_find(fn, whole, dir, extent, size);
+    if(indexed > 0 || (indexed == 0 && !dc_index_verify)) {
+        dc_path_hits++;
+        return indexed;
+    }
+
     known = dc_path_known(fn, whole, dir, extent, size);
     if(known >= 0) {
         dc_path_hits++;
@@ -873,6 +979,10 @@ static int dc_find_path(const char *fn, int dir, uint32_t *extent, uint32_t *siz
     }
     else if(!dir) {
         return 0;
+    }
+    if(indexed == 0) {
+        dc_index_wrong++;
+        printf("INDEX has no entry for %s (%s), which is on the disc\n", fn, dir ? "directory" : "file");
     }
     *extent = cur_extent;
     *size = cur_size;

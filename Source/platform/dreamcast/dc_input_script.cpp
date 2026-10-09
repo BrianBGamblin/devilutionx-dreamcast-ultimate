@@ -35,6 +35,9 @@ void dc_memtrack_dump(void);
 extern int dc_sim_slow_drive;
 extern int dc_cdlog_live;
 extern unsigned dc_path_hits, dc_path_misses;
+extern int dc_index_verify;
+extern unsigned dc_index_wrong;
+unsigned dc_index_entries(void);
 extern unsigned dc_sim_seeks;
 unsigned int SDL_DC_AudioLateBuffers(unsigned int *worst_gap_ms);
 // dc_aligncheck.c
@@ -273,6 +276,7 @@ void StartHangWatchdog()
 	// Scripts are timed from the main menu, so the intro videos are skipped unless the script
 	// asks for them with "0 y 1".
 	TestSetShowIntro(false);
+	dc_index_verify = 1;
 	char line[96];
 	while (std::fgets(line, sizeof(line), f) != nullptr) {
 		unsigned ms;
@@ -294,6 +298,9 @@ void StartHangWatchdog()
 			TestZoomOn = (code & 128) != 0;
 			TestFilterOnVga = (code & 256) != 0;
 			TestFailVideoMemoryStep = (code & 512) != 0 ? 4 : 0;
+			// loading-time runs: use the disc's index as a console does, without checking it
+			if ((code & 1024) != 0)
+				dc_index_verify = 0;
 			std::printf("SAFE MODE from script: vram heap %s, page flip %s\n", DisableVramHeap ? "off" : "on", DisablePageFlip ? "off" : "on");
 		}
 		if (type == 'p') {
@@ -324,6 +331,12 @@ void PumpInputScript()
 {
 	// once per event poll, i.e. at least once a frame, with or without a script
 	UpdateVmuScreen();
+	{
+		// how long the game was away from its main loop (a load): the wait a player sits through
+		const uint64_t nowMs = timer_ms_gettime64();
+		if (!Script.empty() && LastPollMs != 0 && nowMs - LastPollMs > 1500)
+			std::printf("STALL %u ms, back at t=%u\n", static_cast<unsigned>(nowMs - LastPollMs), static_cast<unsigned>(SDL_GetTicks() - StartTicks));
+	}
 	LastPollMs = timer_ms_gettime64();
 	if (!Loaded)
 		Load();
@@ -352,7 +365,7 @@ void PumpInputScript()
 				unsigned worstGapMs = 0;
 				const unsigned late = SDL_DC_AudioLateBuffers(&worstGapMs);
 				std::printf("AUDIO late_buffers=%u worst_gap_ms=%u seeks=%u stream_waits=%u\n", late, worstGapMs, dc_sim_seeks, StreamBufferWaits());
-				std::printf("PATHS remembered %u, looked up on the disc %u\n", dc_path_hits, dc_path_misses);
+				std::printf("PATHS known %u, looked up on the disc %u; disc index %u entries, wrong %u\n", dc_path_hits, dc_path_misses, dc_index_entries(), dc_index_wrong);
 			}
 			dc_aligncheck_dump();
 			if (entry.code != 0)

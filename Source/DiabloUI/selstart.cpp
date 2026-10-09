@@ -27,6 +27,11 @@ void ItemSelected(size_t value)
 	auto option = static_cast<StartUpGameMode>(vecDialogItems[value]->m_value);
 	GetOptions().GameMode.gameMode.SetValue(option);
 	GetOptions().Mods.SetHellfireEnabled(option == StartUpGameMode::Hellfire);
+#ifdef __DREAMCAST__
+	// The "Play Hellfire" setting mirrors this choice. Set here, it goes to the memory card in
+	// the same write; set a moment later it cost a second write of several seconds.
+	GetOptions().Dreamcast.hellfire.SetValue(option == StartUpGameMode::Hellfire);
+#endif
 	SaveOptions();
 	endMenu = true;
 }

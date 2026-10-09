@@ -148,6 +148,12 @@ std::string GetIniPath()
 #ifdef __DREAMCAST__
 /** The settings live in the save store (and so on the memory card) as one small entry. */
 constexpr std::string_view DreamcastSettingsArchive = "/ram/dvx_cfg_";
+/**
+ * The settings as the memory card holds them. A card write takes seconds and stops the game
+ * while it runs, and the engine asks for the settings to be saved far more often than they
+ * change (twice on the way from the first screen to the main menu, with the same contents).
+ */
+std::string DreamcastSettingsOnCard;
 #endif
 
 void LoadIni()
@@ -162,6 +168,7 @@ void LoadIni()
 		tl::expected<Ini, std::string> result = Ini::parse(std::string_view(buffer.data(), buffer.size()));
 		if (!result.has_value()) app_fatal(result.error());
 		ini.emplace(std::move(result).value());
+		DreamcastSettingsOnCard = ini->serialize();
 		return;
 	}
 #endif
@@ -192,10 +199,28 @@ void SaveIni()
 #ifdef __DREAMCAST__
 	{
 		// Written to the card only when a setting really changed.
-		const std::string newContents = ini->serialize();
+		std::string newContents = ini->serialize();
+		if (newContents == DreamcastSettingsOnCard) {
+			ini->markAsUnchanged();
+			return;
+		}
+		{
+			// which setting it was (the serial log of a test run shows it)
+			size_t at = 0;
+			while (at < newContents.size() && at < DreamcastSettingsOnCard.size() && newContents[at] == DreamcastSettingsOnCard[at])
+				at++;
+			size_t lineStart = at;
+			while (lineStart > 0 && newContents[lineStart - 1] != '\n')
+				lineStart--;
+			size_t lineEnd = at;
+			while (lineEnd < newContents.size() && newContents[lineEnd] != '\n' && newContents[lineEnd] != '\r')
+				lineEnd++;
+			Log("Settings to the memory card; first change: {}", std::string_view(newContents).substr(lineStart, lineEnd - lineStart));
+		}
 		if (dc::SaveStoreWrite(DreamcastSettingsArchive, "ini", reinterpret_cast<const std::byte *>(newContents.data()), newContents.size())) {
 			dc::SaveStoreCommit(DreamcastSettingsArchive);
 			ini->markAsUnchanged();
+			DreamcastSettingsOnCard = std::move(newContents);
 		}
 		return;
 	}
