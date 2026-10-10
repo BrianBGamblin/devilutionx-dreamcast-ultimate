@@ -826,11 +826,12 @@ DreamcastOptions::DreamcastOptions()
     , picturePosition("Picture Position", OptionEntryFlags::None, N_("Picture Position"), N_("Moves the picture up (negative) or down by this many lines."), 0, { -24, -20, -16, -12, -8, -4, 0, 4, 8, 12, 16, 20, 24 })
     , pictureWidth("Picture Width", OptionEntryFlags::None, N_("Picture Width"), N_("Squeezes the picture into fewer columns if your television cuts off the left or right edge. 640 is the full picture."), 640, { 640, 624, 608, 592, 576, 560 })
     , pictureSide("Picture Side Position", OptionEntryFlags::None, N_("Picture Side Position"), N_("Moves the picture left (negative) or right by this many columns."), 0, { -24, -16, -8, 0, 8, 16, 24 })
-    , flickerFilter("Flicker Filter", OptionEntryFlags::None, N_("Flicker Filter"), N_("On a television, thin lines shimmer. This softens them: in the panel and the menus, or in the whole picture (costs speed). No effect with a VGA cable."), DcFlickerFilter::PanelAndMenus,
+    , flickerFilter("Flicker Filter", OptionEntryFlags::None, N_("Flicker Filter"), N_("On a television, thin lines shimmer. This softens them: in the panel and the menus, or in the whole picture (costs speed). Strong removes the shimmer altogether and blurs small text. No effect with a VGA cable."), DcFlickerFilter::PanelAndMenus,
           {
               { DcFlickerFilter::Off, N_("OFF") },
               { DcFlickerFilter::PanelAndMenus, N_("Panel and Menus") },
               { DcFlickerFilter::Everything, N_("Everything") },
+              { DcFlickerFilter::PanelAndMenusStrong, N_("Panel and Menus, Strong") },
           })
     , zoom("Zoom", OptionEntryFlags::None, N_("Zoom (faster)"), N_("Draws the view at double size, as the PlayStation version did. You see less of the level at once, and the game runs much faster."), false)
     , speedReport("Speed Report", OptionEntryFlags::None, N_("Speed Report"), N_("Measures where the console's time goes during the next 20 seconds of play, then shows a screen to photograph. Switches itself off again."), false)

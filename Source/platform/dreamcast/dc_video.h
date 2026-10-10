@@ -103,13 +103,22 @@ void SetPictureFit(int rows, int shift, int cols, int shiftX);
 
 /**
  * Takes the flicker out of one-line details on an interlaced (television) display by showing
- * each row as the mean of itself and the row below. 0 = off, 1 = the panel during play and
- * every other screen whole, 2 = everything. Does nothing on a progressive (VGA) display
- * unless `alsoOnVga` (for tests).
+ * each row mixed with the row below. 0 = off, 1 = the panel during play and every other
+ * screen whole, 2 = everything (both a quarter of the lower row), 3 = as 1 but half and half
+ * (no flicker left, thin strokes doubled). Does nothing on a progressive (VGA) display unless
+ * `alsoOnVga` (for tests).
  */
 void SetFlickerFilter(int mode, bool alsoOnVga = false);
 /** First row that mode 1 filters during play: the top of the main panel. */
 extern int FilterFromRowInGame;
+/**
+ * First row that, during play, is fitted to a smaller picture by mixing neighbouring rows and
+ * columns instead of leaving some out (text survives the first, not the second). The panel
+ * below the view; other screens are fitted that way whole.
+ */
+extern int TextFromRowInGame;
+/** Off while a video plays: its frames are all picture and need every millisecond. */
+void SetTextCare(bool on);
 
 /** Something else wrote to the screen (a report): every row is converted again. */
 void InvalidateScreen();
@@ -120,6 +129,8 @@ void InvalidateScreen();
  */
 void BeginPartialPresent();
 void MarkRowsForPresent(int top, int bottom);
+/** The same for a rectangle (left and top inside, right and bottom outside). */
+void MarkRectForPresent(int left, int top, int right, int bottom);
 
 /**
  * How many display refreshes each frame stays on screen at least: 1 (up to 60 frames a second)
@@ -131,6 +142,8 @@ extern volatile int MinRefreshesPerFrame;
 /** Microseconds the last PresentDirect spent converting the frame, and waiting for the display. */
 extern uint32_t LastConvertUs;
 extern uint32_t LastWaitUs;
+/** 16-pixel blocks of text rows the last PresentDirect fitted with care (a narrowed picture only). */
+extern uint32_t LastTextBlocks;
 
 /** Frames shown since power-on (the `f` script command measures frame rate with it). */
 extern uint32_t FramesPresented;

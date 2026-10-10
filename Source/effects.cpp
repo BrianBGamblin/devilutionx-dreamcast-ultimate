@@ -269,8 +269,27 @@ TSFX *PendingStreamSfx = nullptr;
 unsigned SfxBackgroundLoads = 0;
 unsigned SfxBackgroundLate = 0;
 
+/** How much of its stack the loading thread has used at most (its unused part keeps a pattern). */
+size_t SfxLoadStackPeak()
+{
+	const kthread_t *thread = SfxLoadThreadHandle;
+	if (thread == nullptr || thread->stack == nullptr)
+		return 0;
+	const auto *stack = static_cast<const uint8_t *>(thread->stack);
+	size_t untouched = 0;
+	while (untouched < thread->stack_size && stack[untouched] == 0xA5)
+		untouched++;
+	return thread->stack_size - untouched;
+}
+
 void *SfxLoadThread(void *)
 {
+	{
+		// (all of it but the top, where this function already is)
+		kthread_t *self = thd_get_current();
+		if (self->stack != nullptr && self->stack_size > 8192)
+			std::memset(self->stack, 0xA5, self->stack_size - 8192);
+	}
 	for (;;) {
 		sem_wait(&SfxLoadWake);
 		uint32_t id = 0;
@@ -773,10 +792,11 @@ void DcPreloadSfx(SfxID id)
 	}
 }
 
-void DcBackgroundSoundStats(unsigned *loads, unsigned *late)
+void DcBackgroundSoundStats(unsigned *loads, unsigned *late, unsigned *stackPeak)
 {
 	*loads = SfxBackgroundLoads;
 	*late = SfxBackgroundLate;
+	*stackPeak = static_cast<unsigned>(SfxLoadStackPeak());
 }
 
 void DcWarmCheckpoint()

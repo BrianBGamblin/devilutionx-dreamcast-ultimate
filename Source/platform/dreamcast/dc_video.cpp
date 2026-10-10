@@ -44,13 +44,23 @@ constexpr int ScreenRows = 480;
 constexpr uint32_t FrameBufferBytes = 640 * ScreenRows * 2;
 constexpr int NumFrameBuffers = 3;
 
-// Rows each buffer still has to receive. The game marks what it redrew (the play area every
-// frame, parts of the bottom panel only when they change); everything else that presents a
-// frame - menus, loading screens, fades - marks nothing and gets the whole screen. A row has to
-// reach both buffers, so each keeps its own list.
+// What each buffer still has to receive: per row of the frame, a range of 16-pixel blocks
+// [first, end); first >= end means the row is up to date. The game marks what it redrew (the
+// play area every frame, parts of the bottom panel only when they change, and of those only
+// the columns: a life orb is a seventh of the rows it sits in); everything else that presents
+// a frame - menus, loading screens, fades - marks nothing and gets the whole screen. A change
+// has to reach every buffer, so each keeps its own list.
 bool PartialPresent = false;
 bool PaletteChanged = true;
-uint8_t RowDirty[NumFrameBuffers][ScreenRows];
+constexpr int RowBlocks = 40;
+uint8_t RowFirst[NumFrameBuffers][ScreenRows];
+uint8_t RowEnd[NumFrameBuffers][ScreenRows];
+
+void MarkEverything()
+{
+	std::memset(RowFirst, 0, sizeof(RowFirst));
+	std::memset(RowEnd, RowBlocks, sizeof(RowEnd));
+}
 
 /** Buffer on screen. */
 volatile int FrontBuffer = 0;
@@ -235,23 +245,42 @@ uint32_t FramesPresented = 0;
 volatile int MinRefreshesPerFrame = 1;
 uint32_t LastConvertUs = 0;
 uint32_t LastWaitUs = 0;
+uint32_t LastTextBlocks = 0;
 int FilterFromRowInGame = 336;
+int TextFromRowInGame = 352;
 
 void BeginPartialPresent()
 {
 	PartialPresent = true;
 }
 
-void MarkRowsForPresent(int top, int bottom)
+void MarkRectForPresent(int left, int top, int right, int bottom)
 {
 	if (top < 0)
 		top = 0;
 	if (bottom > ScreenRows)
 		bottom = ScreenRows;
-	if (top >= bottom)
+	if (left < 0)
+		left = 0;
+	if (right > 640)
+		right = 640;
+	if (top >= bottom || left >= right)
 		return;
-	for (auto &rows : RowDirty)
-		std::memset(rows + top, 1, static_cast<size_t>(bottom - top));
+	const auto first = static_cast<uint8_t>(left / 16);
+	const auto end = static_cast<uint8_t>((right + 15) / 16);
+	for (int buffer = 0; buffer < NumFrameBuffers; buffer++) {
+		for (int y = top; y < bottom; y++) {
+			if (first < RowFirst[buffer][y])
+				RowFirst[buffer][y] = first;
+			if (end > RowEnd[buffer][y])
+				RowEnd[buffer][y] = end;
+		}
+	}
+}
+
+void MarkRowsForPresent(int top, int bottom)
+{
+	MarkRectForPresent(0, top, 640, bottom);
 }
 
 namespace {
@@ -266,6 +295,7 @@ int FitCols = ScreenCols;
 int FitShiftX = 0;
 int FlickerFilter = 0;
 bool FlickerFilterOnVga = false;
+bool TextCare = true;
 /** Buffers whose rows outside the picture still have to be blacked out. */
 bool BorderDirty[NumFrameBuffers];
 
@@ -276,14 +306,112 @@ bool BorderDirty[NumFrameBuffers];
 // the whole convert step (7.8 -> 16 ms). This costs what the plain row costs.
 int16_t HalfBase[80];
 
+// The rows that hold text (the panel in play, every row of the other screens) are not shown
+// that way: a letter that loses a column of its strokes, or a row, is a damaged letter, and the
+// small print of the panel was hard to read on a narrowed picture. There every screen pixel is
+// a mix of the two source columns it falls between (in quarters), and of two rows likewise.
+// Slower by a few times, on rows that are redrawn seldom.
+/** Per screen column: the left one of its two source columns (-1: outside the picture), and the quarters of the right one. */
+int16_t ColSrc[ScreenCols];
+uint8_t ColQuarters[ScreenCols];
+int PictureLeft = 0;
+int PictureCols = ScreenCols;
+/**
+ * Screen blocks that, in play, show nothing but the panel's two orbs and the figures under
+ * them (source columns 96-184 and 464-552): no text there, and the orbs are redrawn all the
+ * time in a fight. They are fitted the fast way.
+ */
+bool OrbBlock[40];
+
 void BuildColumnMap()
 {
 	// (the left edge on a multiple of 8, so that every stretch is wholly in or out)
 	const int left = ((ScreenCols - FitCols) / 2 + FitShiftX) & ~7;
 	const int cols = FitCols & ~7;
+	PictureLeft = left;
+	PictureCols = cols;
 	for (int half = 0; half < 80; half++) {
 		const int inPicture = half * 8 - left;
 		HalfBase[half] = inPicture < 0 || inPicture + 8 > cols ? -1 : static_cast<int16_t>(inPicture * ScreenCols / cols);
+	}
+	for (int block = 0; block < 40; block++) {
+		const auto inOrbBand = [](int column) {
+			return (column >= 96 && column + 8 <= 184) || (column >= 464 && column + 8 <= 552);
+		};
+		OrbBlock[block] = inOrbBand(HalfBase[block * 2]) && inOrbBand(HalfBase[block * 2 + 1]);
+	}
+	for (int x = 0; x < ScreenCols; x++) {
+		const int inPicture = x - left;
+		if (inPicture < 0 || inPicture >= cols) {
+			ColSrc[x] = -1;
+			ColQuarters[x] = 0;
+			continue;
+		}
+		const int position = inPicture * ScreenCols * 4 / cols;
+		int column = position >> 2;
+		int quarters = position & 3;
+		if (column >= ScreenCols - 1) {
+			column = ScreenCols - 1;
+			quarters = 0;
+		}
+		ColSrc[x] = static_cast<int16_t>(column);
+		ColQuarters[x] = static_cast<uint8_t>(quarters);
+	}
+}
+
+/** `quarters` (1 to 3) of b and the rest of a; for two packed pixels as for one. */
+inline uint32_t Mix(uint32_t a, uint32_t b, int quarters)
+{
+	const uint32_t mean = ((a & HalfMask) >> 1) + ((b & HalfMask) >> 1);
+	if (quarters == 2)
+		return mean;
+	const uint32_t nearer = quarters == 1 ? a : b;
+	return ((nearer & HalfMask) >> 1) + ((mean & HalfMask) >> 1);
+}
+
+alignas(32) uint16_t LineA[ScreenCols];
+alignas(32) uint16_t LineB[ScreenCols];
+
+/** A prepared line: which source row it holds and which screen columns of it are built. */
+struct PreparedLine {
+	uint16_t *pixels;
+	int row;
+	int from;
+	int to;
+};
+
+/** Screen columns [from, to) of a narrowed row, every pixel mixed from its two source columns. */
+void BuildLine(uint16_t *line, const uint8_t *s, int from, int to)
+{
+	for (int x = from; x < to; x++) {
+		const int column = ColSrc[x];
+		if (column < 0) {
+			line[x] = 0;
+			continue;
+		}
+		const uint32_t a = palette565[s[column]];
+		const int quarters = ColQuarters[x];
+		line[x] = static_cast<uint16_t>(quarters == 0 ? a : Mix(a, palette565[s[column + 1]], quarters));
+	}
+}
+
+/** Makes sure `line` holds screen columns [from, to) of source row `row` (pixels at `s`). */
+void PrepareLine(PreparedLine &line, const uint8_t *s, int row, int from, int to)
+{
+	if (line.row != row) {
+		line.row = row;
+		line.from = from;
+		line.to = to;
+		BuildLine(line.pixels, s, from, to);
+		return;
+	}
+	if (from < line.from) {
+		BuildLine(line.pixels, s, from, line.from);
+		line.from = from;
+	}
+	if (to > line.to) {
+		BuildLine(line.pixels, s, line.to, to);
+		line.to = to;
 	}
 }
 
@@ -298,11 +426,11 @@ inline void RowBlack(uint32_t *sq)
 	}
 }
 
-inline void RowPlain(uint32_t *sq, const uint8_t *s)
+inline void BlocksPlain(uint32_t *sq, const uint8_t *s, int blocks)
 {
 	const uint32_t *const first = palette565FirstWord;
 	const uint32_t *const second = palette565SecondWord;
-	for (int block = 40; block > 0; block--) {
+	for (; blocks > 0; blocks--) {
 		__builtin_prefetch(s + 32);
 		sq[0] = first[s[0]] | second[s[1]];
 		sq[1] = first[s[2]] | second[s[3]];
@@ -318,23 +446,48 @@ inline void RowPlain(uint32_t *sq, const uint8_t *s)
 	}
 }
 
-/** The mean of two rows: what takes the flicker out of one-line details on an interlaced display. */
-inline void RowBlend(uint32_t *sq, const uint8_t *s, const uint8_t *t)
+/**
+ * A row mixed with the one below it (`t`; `quarters` of it, 1 to 3). Half and half takes the
+ * flicker out of one-line details on an interlaced display but doubles every thin stroke; a
+ * quarter of the lower row leaves the stroke where it is and still halves the flicker.
+ */
+inline void BlocksBlend(uint32_t *sq, const uint8_t *s, const uint8_t *t, int blocks, int quarters)
 {
 	const uint32_t *const first = palette565FirstWord;
 	const uint32_t *const second = palette565SecondWord;
-	for (int block = 40; block > 0; block--) {
+	for (; blocks > 0; blocks--) {
 		__builtin_prefetch(s + 32);
 		__builtin_prefetch(t + 32);
 		for (int i = 0; i < 8; i++) {
 			const uint32_t a = first[s[2 * i]] | second[s[2 * i + 1]];
 			const uint32_t b = first[t[2 * i]] | second[t[2 * i + 1]];
-			sq[i] = ((a & HalfMask) >> 1) + ((b & HalfMask) >> 1);
+			sq[i] = Mix(a, b, quarters);
 		}
 		sq_flush(sq);
 		sq += 8;
 		s += 16;
 		t += 16;
+	}
+}
+
+/** Blocks [from, to) of a row out of one prepared line, or two mixed. */
+inline void BlocksFromLines(uint32_t *sq, const uint16_t *a, const uint16_t *b, int from, int to, int quarters)
+{
+	sq += from * 8;
+	const auto *upper = reinterpret_cast<const uint32_t *>(a + from * 16);
+	const auto *lower = reinterpret_cast<const uint32_t *>(b + from * 16);
+	for (int block = from; block < to; block++) {
+		if (quarters == 0) {
+			for (int i = 0; i < 8; i++)
+				sq[i] = upper[i];
+		} else {
+			for (int i = 0; i < 8; i++)
+				sq[i] = Mix(upper[i], lower[i], quarters);
+		}
+		sq_flush(sq);
+		sq += 8;
+		upper += 8;
+		lower += 8;
 	}
 }
 
@@ -441,9 +594,14 @@ void SetFlickerFilter(int mode, bool alsoOnVga)
 	InvalidateScreen();
 }
 
+void SetTextCare(bool on)
+{
+	TextCare = on;
+}
+
 void InvalidateScreen()
 {
-	std::memset(RowDirty, 1, sizeof(RowDirty));
+	MarkEverything();
 	for (bool &dirty : BorderDirty)
 		dirty = true;
 }
@@ -465,7 +623,7 @@ bool PresentDirect(const SDL_Surface *src)
 	// so a panel update the game did not announce cannot stay wrong for more than a second.
 	const bool gameFrame = PartialPresent;
 	if (!PartialPresent || PaletteChanged || (FramesPresented & 63) == 0)
-		std::memset(RowDirty, 1, sizeof(RowDirty));
+		MarkEverything();
 	PartialPresent = false;
 	PaletteChanged = false;
 
@@ -488,65 +646,114 @@ bool PresentDirect(const SDL_Surface *src)
 		irq_restore(irq);
 	}
 	const uint64_t convertStart = timer_us_gettime64();
-	uint8_t *const dirty = RowDirty[target];
+	uint8_t *const rowFirst = RowFirst[target];
+	uint8_t *const rowEnd = RowEnd[target];
 	const auto *pixels = static_cast<const uint8_t *>(src->pixels);
 	// video memory through the uncached range, where the store queues write
 	auto *const frameBuffer = reinterpret_cast<uint32_t *>(0xa5000000 + static_cast<uint32_t>(target) * FrameBufferBytes);
 
-	// The flicker filter: each row is shown as the mean of itself and the row below. In play
-	// only the panel gets it (it is redrawn rarely, so this costs next to nothing; the view
-	// above it changes every frame and has few one-line details); every other screen gets it
-	// whole. Mode 2 filters the view as well.
+	// The flicker filter: each row is shown mixed with the row below. In play only the panel
+	// gets it (it is redrawn rarely and in small pieces; the view above it changes every frame
+	// and has few one-line details); every other screen gets it whole. Mode 2 filters the view
+	// as well. Modes 1 and 2 take a quarter of the lower row, mode 3 (the first version) half.
 	const bool filterWanted = FlickerFilter != 0 && (FlickerFilterOnVga || (vid_mode->flags & VID_INTERLACE) != 0);
 	const int filterFrom = !filterWanted ? ScreenRows : ((FlickerFilter == 2 || !gameFrame) ? 0 : FilterFromRowInGame);
-	const bool fitted = FitRows != ScreenRows || FitShift != 0 || FitCols != ScreenCols || FitShiftX != 0;
+	const int filterQuarters = FlickerFilter == 3 ? 2 : 1;
+	// Rows from here on hold text and are fitted with care (a video is all picture: none).
+	const int textFrom = gameFrame ? TextFromRowInGame : (TextCare ? 0 : ScreenRows);
+	const bool narrowed = FitCols != ScreenCols || FitShiftX != 0;
+	const int top = (ScreenRows - FitRows) / 2 + FitShift;
+	const bool border = BorderDirty[target];
+	BorderDirty[target] = false;
+	// (for the narrowed picture's text rows)
+	PreparedLine lineA { LineA, -1, 0, 0 };
+	PreparedLine lineB { LineB, -1, 0, 0 };
+	uint32_t textBlocks = 0;
 
-	if (fitted || filterWanted) {
-		const bool mapped = FitCols != ScreenCols || FitShiftX != 0;
-		const int top = (ScreenRows - FitRows) / 2 + FitShift;
-		const bool border = BorderDirty[target];
-		BorderDirty[target] = false;
-		uint32_t *const sqBase = sq_lock(frameBuffer);
-		for (int out = 0; out < ScreenRows; out++) {
-			uint32_t *const sq = sqBase + out * 320;
-			const int inPicture = out - top;
-			if (inPicture < 0 || inPicture >= FitRows) {
-				if (border)
-					RowBlack(sq);
-				continue;
-			}
-			const int y = inPicture * ScreenRows / FitRows;
-			const bool blend = y >= filterFrom && y + 1 < ScreenRows;
-			if (dirty[y] == 0 && !(blend && dirty[y + 1] != 0))
-				continue;
-			const uint8_t *s = pixels + y * 640;
-			if (mapped && blend)
-				RowMappedBlend(sq, s, s + 640);
-			else if (mapped)
-				RowMapped(sq, s);
-			else if (blend)
-				RowBlend(sq, s, s + 640);
-			else
-				RowPlain(sq, s);
-		}
-		sq_unlock();
-	} else
-	for (int y = 0; y < ScreenRows;) {
-		if (dirty[y] == 0) {
-			y++;
+	uint32_t *const sqBase = sq_lock(frameBuffer);
+	for (int out = 0; out < ScreenRows; out++) {
+		uint32_t *const sq = sqBase + out * 320;
+		const int inPicture = out - top;
+		if (inPicture < 0 || inPicture >= FitRows) {
+			if (border)
+				RowBlack(sq);
 			continue;
 		}
-		int end = y + 1;
-		while (end < ScreenRows && dirty[end] != 0)
-			end++;
-		uint32_t *sq = sq_lock(frameBuffer + y * 320);
-		for (; y < end; y++) {
-			RowPlain(sq, pixels + y * 640);
-			sq += 320;
+		// the source row, and how much of the one below it goes in (quarters)
+		int y = inPicture;
+		int quarters = 0;
+		if (FitRows != ScreenRows) {
+			const int position = inPicture * ScreenRows * 4 / FitRows;
+			y = position >> 2;
+			quarters = position & 3;
 		}
-		sq_unlock();
+		const bool text = y >= textFrom;
+		if (!text)
+			quarters = 0; // the view: the nearest row, as fast as can be
+		if (quarters == 0 && y >= filterFrom)
+			quarters = filterQuarters;
+		if (y + 1 >= ScreenRows)
+			quarters = 0;
+		int first = rowFirst[y];
+		int end = rowEnd[y];
+		if (quarters != 0) {
+			if (rowFirst[y + 1] < first)
+				first = rowFirst[y + 1];
+			if (rowEnd[y + 1] > end)
+				end = rowEnd[y + 1];
+		}
+		if (first >= end)
+			continue;
+		const uint8_t *s = pixels + y * 640;
+		if (!narrowed) {
+			if (quarters == 0)
+				BlocksPlain(sq + first * 8, s + first * 16, end - first);
+			else
+				BlocksBlend(sq + first * 8, s + first * 16, s + 640 + first * 16, end - first, quarters);
+			continue;
+		}
+		if (!text) {
+			if (quarters == 0)
+				RowMapped(sq, s);
+			else
+				RowMappedBlend(sq, s, s + 640);
+			continue;
+		}
+		// Narrowed, with care: the screen columns these source blocks land on, a pixel more
+		// on each side (a mixed pixel takes from its neighbour), in whole blocks.
+		int from = (PictureLeft + first * 16 * PictureCols / ScreenCols - 1) / 16;
+		int to = (PictureLeft + (end * 16 * PictureCols + ScreenCols - 1) / ScreenCols + 1 + 15) / 16;
+		if (first == 0 || from < 0)
+			from = 0;
+		if (end == RowBlocks || to > RowBlocks)
+			to = RowBlocks;
+		// (the lower line of one row is usually the upper line of the next)
+		if (lineB.row == y)
+			std::swap(lineA, lineB);
+		for (int block = from; block < to;) {
+			if (gameFrame && OrbBlock[block]) {
+				uint32_t *const blockSq = sq + block * 8;
+				HalfPlain(blockSq, s, HalfBase[block * 2]);
+				HalfPlain(blockSq + 4, s, HalfBase[block * 2 + 1]);
+				sq_flush(blockSq);
+				block++;
+				continue;
+			}
+			int runEnd = block + 1;
+			while (runEnd < to && !(gameFrame && OrbBlock[runEnd]))
+				runEnd++;
+			PrepareLine(lineA, s, y, block * 16, runEnd * 16);
+			if (quarters != 0)
+				PrepareLine(lineB, s + 640, y + 1, block * 16, runEnd * 16);
+			BlocksFromLines(sq, lineA.pixels, lineB.pixels, block, runEnd, quarters);
+			textBlocks += static_cast<uint32_t>(runEnd - block);
+			block = runEnd;
+		}
 	}
-	std::memset(dirty, 0, ScreenRows);
+	sq_unlock();
+	LastTextBlocks = textBlocks;
+	std::memset(rowFirst, RowBlocks, ScreenRows);
+	std::memset(rowEnd, 0, ScreenRows);
 	const uint64_t convertEnd = timer_us_gettime64();
 	LastConvertUs = static_cast<uint32_t>(convertEnd - convertStart);
 	LastWaitUs = 0;

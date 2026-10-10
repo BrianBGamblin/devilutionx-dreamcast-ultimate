@@ -22,6 +22,7 @@
 #include "dc_stream_buffer.hpp"
 #include "game_mode.hpp"
 #include "lua/lua_global.hpp"
+#include "movie.h"
 #include "dc_video.h"
 #include "control/control.hpp"
 #include "diablo.h"
@@ -284,6 +285,7 @@ void UpdateVmuScreen()
 	MinRefreshesPerFrame = FramePacing(*settings.steady30 ? DcFramePacing::Steady30 : *settings.framePacing);
 	SetPictureFit(*settings.pictureHeight, *settings.picturePosition, *settings.pictureWidth, *settings.pictureSide);
 	SetFlickerFilter(static_cast<int>(*settings.flickerFilter), TestFilterOnVga);
+	SetTextCare(!movie_playing);
 	// The Zoom setting here and the engine's own switch (which a key can also flip) are one.
 	{
 		static bool lastZoom = *settings.zoom;

@@ -43,8 +43,8 @@ void sound_init();
 void DcWarmCheckpoint();
 /** Loads an effect (and the ones it alternates with) now, if spare video memory has room. */
 void DcPreloadSfx(SfxID id);
-/** Sounds fetched in the background so far, and how many of them came too late to be played. */
-void DcBackgroundSoundStats(unsigned *loads, unsigned *late);
+/** Sounds fetched in the background so far, and how many of them came too late to be played; the most its thread has used of its stack. */
+void DcBackgroundSoundStats(unsigned *loads, unsigned *late, unsigned *stackPeak);
 #endif
 void ui_sound_init();
 void effects_play_sound(SfxID);

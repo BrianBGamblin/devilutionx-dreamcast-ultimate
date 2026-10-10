@@ -1561,6 +1561,48 @@ void DrawFPS(const Surface &out)
 /**
  * @brief Update part of the screen from the back buffer
  */
+#ifdef __DREAMCAST__
+/**
+ * Parts of the panel are redrawn far more often than they change: the description box in
+ * every frame while something is targeted, which in a fight is all the time. A redrawn part
+ * that looks as it did the last time is not shown again (each of the display's buffers has
+ * already been told about the last change). A sum over the pixels decides; should two
+ * different pictures ever give the same sum, the whole screen is shown once a second anyway.
+ */
+bool DcPanelPartUnchanged(const Rectangle &area)
+{
+	struct Seen {
+		int16_t x, y, width, height;
+		uint32_t sum;
+	};
+	static Seen seen[8];
+	static unsigned next = 0;
+	if (PalSurface == nullptr || PalSurface->pitch != 640 || area.size.width <= 0 || area.size.height <= 0)
+		return false;
+	const int left = std::max(area.position.x, 0) & ~3;
+	const int right = std::min((area.position.x + area.size.width + 3) & ~3, 640);
+	const int bottom = std::min(area.position.y + area.size.height, static_cast<int>(gnScreenHeight));
+	if (left >= right)
+		return false;
+	uint32_t sum = 0;
+	for (int y = area.position.y; y < bottom; y++) {
+		const auto *words = reinterpret_cast<const uint32_t *>(static_cast<const uint8_t *>(PalSurface->pixels) + y * 640 + left);
+		for (int i = (right - left) / 4; i > 0; i--)
+			sum = ((sum << 5) | (sum >> 27)) + (*words++ ^ sum);
+	}
+	for (Seen &entry : seen) {
+		if (entry.x == area.position.x && entry.y == area.position.y && entry.width == area.size.width && entry.height == area.size.height) {
+			const bool unchanged = entry.sum == sum;
+			entry.sum = sum;
+			return unchanged;
+		}
+	}
+	seen[next++ % 8] = { static_cast<int16_t>(area.position.x), static_cast<int16_t>(area.position.y),
+		static_cast<int16_t>(area.size.width), static_cast<int16_t>(area.size.height), sum };
+	return false;
+}
+#endif
+
 void DoBlitScreen(Rectangle area)
 {
 #ifdef DEBUG_DO_BLIT_SCREEN
@@ -1575,7 +1617,9 @@ void DoBlitScreen(Rectangle area)
 	// The frame is drawn straight into the output surface; the present step only has to
 	// convert the rows that changed.
 	if (RenderDirectlyToOutputSurface) {
-		dc::MarkRowsForPresent(area.position.y, area.position.y + area.size.height);
+		if (area.position.y >= gnViewportHeight && DcPanelPartUnchanged(area))
+			return;
+		dc::MarkRectForPresent(area.position.x, area.position.y, area.position.x + area.size.width, area.position.y + area.size.height);
 		return;
 	}
 #endif

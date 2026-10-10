@@ -14,7 +14,7 @@
 
 namespace devilution {
 // effects.h (which this directory's include path cannot take in whole)
-void DcBackgroundSoundStats(unsigned *loads, unsigned *late);
+void DcBackgroundSoundStats(unsigned *loads, unsigned *late, unsigned *stackPeak);
 } // namespace devilution
 
 #include <assert.h>
@@ -392,11 +392,12 @@ void PumpInputScript()
 				{
 					unsigned loads = 0;
 					unsigned lateLoads = 0;
-					DcBackgroundSoundStats(&loads, &lateLoads);
-					std::printf("SFXBG sounds loaded in the background %u, of them too late to play %u\n", loads, lateLoads);
+					unsigned stackPeak = 0;
+					DcBackgroundSoundStats(&loads, &lateLoads, &stackPeak);
+					std::printf("SFXBG sounds loaded in the background %u, of them too late to play %u, loader stack peak %u\n", loads, lateLoads, stackPeak);
 				}
-				std::printf("PERF t=%u logic %u draw %u show %u wait %u frame %u us\n", static_cast<unsigned>(now), static_cast<unsigned>(PerfShownUs(0)),
-				    static_cast<unsigned>(PerfShownUs(1)), static_cast<unsigned>(PerfShownUs(2)), static_cast<unsigned>(PerfShownUs(3)), static_cast<unsigned>(PerfShownUs(4)));
+				std::printf("PERF t=%u logic %u draw %u show %u wait %u frame %u us, text blocks %u\n", static_cast<unsigned>(now), static_cast<unsigned>(PerfShownUs(0)),
+				    static_cast<unsigned>(PerfShownUs(1)), static_cast<unsigned>(PerfShownUs(2)), static_cast<unsigned>(PerfShownUs(3)), static_cast<unsigned>(PerfShownUs(4)), static_cast<unsigned>(LastTextBlocks));
 				std::printf("VIDEO frames drawn %u of %u, %u ms of work in all\n", VideoFramesDrawn, VideoFramesDecoded, VideoMs);
 				std::printf("PATHS known %u, looked up on the disc %u; disc index %u entries, wrong %u\n", dc_path_hits, dc_path_misses, dc_index_entries(), dc_index_wrong);
 			}

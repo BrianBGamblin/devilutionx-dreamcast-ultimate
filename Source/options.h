@@ -870,6 +870,7 @@ enum class DcFlickerFilter : uint8_t {
 	Off,
 	PanelAndMenus,
 	Everything,
+	PanelAndMenusStrong,
 };
 
 struct DreamcastOptions : OptionCategoryBase {
