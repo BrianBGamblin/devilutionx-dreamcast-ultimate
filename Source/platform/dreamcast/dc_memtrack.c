@@ -10,6 +10,8 @@
  * The tables (about 450 KB) live in the top 512 KB of video memory (see dc_vram_heap.hpp), so
  * the tracker does not change how much main RAM the game has. Built only with DC_MEMTRACK=1.
  */
+#include <stdint.h>
+
 #ifdef DC_MEMTRACK
 
 #include <malloc.h>
