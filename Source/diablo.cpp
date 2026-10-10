@@ -2518,6 +2518,19 @@ void InitPadmapActions()
 	    N_("Shows where each frame's time goes and how much memory is left."),
 	    { ControllerButton_BUTTON_START, ControllerButton_BUTTON_LEFTSHOULDER },
 	    [] { dc::PerfCycleMode(); });
+	// Start + R: Zoom in and out (the Zoom setting follows; dc_extras.cpp keeps the two as one).
+	// Its own action, so that a card whose stored pad mapping has "Zoom" unbound still gets it.
+	options.Padmapper.AddAction(
+	    "DreamcastZoom",
+	    N_("Zoom in / out"),
+	    N_("Draws the view at double size (much faster), or at full size."),
+	    { ControllerButton_BUTTON_START, ControllerButton_BUTTON_RIGHTSHOULDER },
+	    [] {
+		    GetOptions().Graphics.zoom.SetValue(!*GetOptions().Graphics.zoom);
+		    CalcViewportGeometry();
+	    },
+	    nullptr,
+	    CanPlayerTakeAction);
 #endif
 	options.Padmapper.AddAction(
 	    "QuickSave",
