@@ -937,11 +937,21 @@ void LoadPlrGFX(Player &player, player_graphic graphic);
 void InitPlayerGFX(Player &player);
 #ifdef __DREAMCAST__
 /**
- * At the end of a level's loading: what the local hero is about to need for the first time
- * (his cries, his readied spells' sounds and graphics, his death animation), as far as memory
- * has room, so that none of it stops the game for a disc read in play.
+ * What the local hero is about to need for the first time, loaded with the level so that
+ * none of it stops the game for a disc read in play. The sounds (his cries, his readied
+ * spells') at the start of the loading, with the level's other sounds: a sound that stays
+ * over level changes keeps small blocks of the heap, and made at the end of a load they sat
+ * above the level and split the heap for good. The graphics (readied spells, the cast and
+ * death animations) at the end, when it is known how much room the level has left.
  */
+void DcPreloadHeroSounds();
 void DcPreloadHeroAssets();
+/**
+ * A level is being left: the hero's animations go with it (InitPlayerGFX loads them again).
+ * What DcPreloadHeroAssets loaded last sits above the level in the heap and would split the
+ * room the next level's largest file needs.
+ */
+void DcFreeHeroGraphics();
 #endif
 void ResetPlayerGFX(Player &player);
 

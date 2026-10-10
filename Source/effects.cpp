@@ -25,8 +25,6 @@
 #include "engine/random.hpp"
 #include "engine/sound.h"
 #ifdef __DREAMCAST__
-#include <deque>
-
 #include <kos/mutex.h>
 #include <kos/sem.h>
 #include <kos/thread.h>
@@ -238,14 +236,18 @@ bool LoadSfxForPlayback(TSFX *sfx, bool stream)
 /** An effect that arrives later than this after it was asked for is kept but not played. */
 constexpr uint32_t LateEffectMs = 700;
 
+// (Nothing here may take memory from the heap while a level is running: a block made then
+// sits above the level and is still there when the level has gone, in the middle of the room
+// the next one needs. So a fixed table of requests, and the file's name in the request.)
 struct SfxLoadRequest {
+	/** 0: the slot is free. */
 	uint32_t id = 0;
 	size_t index = 0;
 	/** Of the effects table when asked: a result for an older table is thrown away. */
 	uint32_t tableSerial = 0;
 	/** Of the speech wanted when asked: only the latest speech line is played. */
 	uint32_t streamSerial = 0;
-	std::string path;
+	char path[120] = {};
 	bool stream = false;
 	int volume = 0;
 	int pan = 0;
@@ -258,8 +260,8 @@ struct SfxLoadRequest {
 
 mutex_t SfxLoadMutex = MUTEX_INITIALIZER;
 semaphore_t SfxLoadWake = SEM_INITIALIZER(0);
-/** Guarded by SfxLoadMutex. */
-std::deque<SfxLoadRequest> SfxLoadQueue;
+/** Guarded by SfxLoadMutex. Served in the order of the ids. */
+std::array<SfxLoadRequest, 8> SfxLoadQueue;
 kthread_t *SfxLoadThreadHandle = nullptr;
 uint32_t SfxLoadNextId = 1;
 uint32_t SfxTableSerial = 1;
@@ -293,27 +295,31 @@ void *SfxLoadThread(void *)
 	for (;;) {
 		sem_wait(&SfxLoadWake);
 		uint32_t id = 0;
-		std::string path;
+		char path[sizeof(SfxLoadRequest::path)];
 		bool stream = false;
 		bool wanted = true;
 		mutex_lock(&SfxLoadMutex);
-		for (SfxLoadRequest &request : SfxLoadQueue) {
-			if (request.taken)
-				continue;
-			request.taken = true;
-			id = request.id;
-			path = request.path;
-			stream = request.stream;
-			// a speech line that another has replaced meanwhile is not worth the drive's time
-			wanted = !stream || request.streamSerial == WantedStreamSerial;
-			break;
+		{
+			SfxLoadRequest *oldest = nullptr;
+			for (SfxLoadRequest &request : SfxLoadQueue) {
+				if (request.id != 0 && !request.taken && (oldest == nullptr || request.id < oldest->id))
+					oldest = &request;
+			}
+			if (oldest != nullptr) {
+				oldest->taken = true;
+				id = oldest->id;
+				std::memcpy(path, oldest->path, sizeof(path));
+				stream = oldest->stream;
+				// a speech line that another has replaced meanwhile is not worth the drive's time
+				wanted = !stream || oldest->streamSerial == WantedStreamSerial;
+			}
 		}
 		mutex_unlock(&SfxLoadMutex);
 		if (id == 0)
 			continue;
 		std::unique_ptr<TSnd> result;
 		if (wanted)
-			result = sound_file_load(path.c_str(), stream);
+			result = sound_file_load(path, stream);
 		mutex_lock(&SfxLoadMutex);
 		for (SfxLoadRequest &request : SfxLoadQueue) {
 			if (request.id != id)
@@ -328,6 +334,27 @@ void *SfxLoadThread(void *)
 	return nullptr;
 }
 
+/**
+ * Started with the game's sound, not at the first request: its stack is there for good, and
+ * made in the middle of a level it sat in the middle of the heap ever after (Hellfire then
+ * found no room for the town's tile set on the way up from level 24).
+ */
+void StartSfxLoadThread()
+{
+	if (SfxLoadThreadHandle != nullptr)
+		return;
+	kthread_attr_t attr {};
+	// Opening a FLAC speech file takes 79 KB of it (measured: the SFXBG line of a test run);
+	// with 64 KB the console restarted without a word.
+	attr.stack_size = 112 * 1024;
+	// Like the read-ahead threads, ahead of the game: on a console the game uses every
+	// millisecond it is given. Nearly all of this thread's time is waiting for the drive.
+	attr.prio = PRIO_DEFAULT - 1;
+	attr.label = "sfxload";
+	attr.create_detached = true;
+	SfxLoadThreadHandle = thd_create_ex(&attr, SfxLoadThread, nullptr);
+}
+
 /** Whether a sound that is not loaded is fetched in the background (in play) or at once. */
 bool LoadsInBackground()
 {
@@ -340,33 +367,34 @@ void RequestSfxLoad(TSFX *sfx, bool stream, int volume, int pan, int userVolume)
 	const size_t index = GetSfxIndex(sfx);
 	if (index < SfxLoadRetryAfterMs.size() && SDL_GetTicks() < SfxLoadRetryAfterMs[index])
 		return;
-	if (SfxLoadThreadHandle == nullptr) {
-		kthread_attr_t attr {};
-		attr.stack_size = 256 * 1024;
-		// Like the read-ahead threads, ahead of the game: on a console the game uses every
-		// millisecond it is given. Nearly all of this thread's time is waiting for the drive.
-		attr.prio = PRIO_DEFAULT - 1;
-		attr.label = "sfxload";
-		attr.create_detached = true;
-		SfxLoadThreadHandle = thd_create_ex(&attr, SfxLoadThread, nullptr);
-		if (SfxLoadThreadHandle == nullptr)
-			return;
-	}
+	StartSfxLoadThread();
+	if (SfxLoadThreadHandle == nullptr)
+		return;
 	const bool speech = (sfx->bFlags & sfx_STREAM) != 0;
 	EvictLeastRecentlyUsedSounds(sfx, speech, speech ? DreamcastMaxLoadedSpeech : DreamcastMaxLoadedEffects - 1);
+	if (sfx->pszName.size() >= sizeof(SfxLoadRequest::path))
+		return;
 	mutex_lock(&SfxLoadMutex);
-	bool queued = SfxLoadQueue.size() >= 8;
-	for (const SfxLoadRequest &request : SfxLoadQueue) {
-		if (request.index == index && request.tableSerial == SfxTableSerial && (!stream || request.streamSerial == WantedStreamSerial))
+	bool queued = false;
+	SfxLoadRequest *freeSlot = nullptr;
+	for (SfxLoadRequest &request : SfxLoadQueue) {
+		if (request.id == 0)
+			freeSlot = &request;
+		else if (request.index == index && request.tableSerial == SfxTableSerial && (!stream || request.streamSerial == WantedStreamSerial))
 			queued = true;
 	}
+	// (a full table: the sound is not played this time)
+	if (freeSlot == nullptr)
+		queued = true;
 	if (!queued) {
-		SfxLoadRequest &request = SfxLoadQueue.emplace_back();
+		SfxLoadRequest &request = *freeSlot;
 		request.id = SfxLoadNextId++;
+		request.taken = false;
+		request.finished = false;
 		request.index = index;
 		request.tableSerial = SfxTableSerial;
 		request.streamSerial = WantedStreamSerial;
-		request.path = sfx->pszName;
+		std::memcpy(request.path, sfx->pszName.c_str(), sfx->pszName.size() + 1);
 		request.stream = stream;
 		request.volume = volume;
 		request.pan = pan;
@@ -385,11 +413,12 @@ void FinishBackgroundLoads()
 		SfxLoadRequest done;
 		bool found = false;
 		mutex_lock(&SfxLoadMutex);
-		for (auto it = SfxLoadQueue.begin(); it != SfxLoadQueue.end(); ++it) {
-			if (!it->finished)
+		for (SfxLoadRequest &request : SfxLoadQueue) {
+			if (request.id == 0 || !request.finished)
 				continue;
-			done = std::move(*it);
-			SfxLoadQueue.erase(it);
+			done = std::move(request);
+			request.id = 0;
+			request.result = nullptr;
 			found = true;
 			break;
 		}
@@ -792,6 +821,17 @@ void DcPreloadSfx(SfxID id)
 	}
 }
 
+void DcMoveKeptSoundsDown()
+{
+	for (TSFX &sfx : sgSFX) {
+		if (sfx.pSnd == nullptr || (sfx.bFlags & sfx_STREAM) != 0 || sfx.pSnd->isPlaying() || !sfx.pSnd->DSB.IsLoaded())
+			continue;
+		std::unique_ptr<TSnd> fresh = DcRemakeSound(*sfx.pSnd);
+		if (fresh != nullptr)
+			sfx.pSnd = std::move(fresh);
+	}
+}
+
 void DcBackgroundSoundStats(unsigned *loads, unsigned *late, unsigned *stackPeak)
 {
 	*loads = SfxBackgroundLoads;
@@ -864,6 +904,10 @@ void sound_init()
 
 void ui_sound_init()
 {
+#ifdef __DREAMCAST__
+	if (gbSndInited)
+		StartSfxLoadThread();
+#endif
 	PrivSoundInit(sfx_UI);
 }
 

@@ -351,6 +351,9 @@ void DoLoad(interface_mode uMsg)
 {
 	IncProgress();
 	sound_init();
+#ifdef __DREAMCAST__
+	DcPreloadHeroSounds();
+#endif
 	IncProgress();
 
 	Player &myPlayer = *MyPlayer;
@@ -665,6 +668,8 @@ void ShowProgress(interface_mode uMsg)
 	if (IsNoneOf(uMsg, WM_DIABLOADGAME, WM_DIABNEWGAME)) {
 		SaveOldLevel();
 		FreeGameMem();
+		DcFreeHeroGraphics();
+		DcMoveKeptSoundsDown();
 		OldLevelUnloaded = true;
 	}
 #endif

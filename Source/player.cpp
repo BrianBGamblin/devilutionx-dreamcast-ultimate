@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 #ifdef USE_SDL3
 #include <SDL3/SDL_events.h>
@@ -2115,7 +2116,8 @@ bool DreamcastPreloading = false;
  * shown without weapon and armour then.)
  */
 struct {
-	std::string name;
+	/** (not a std::string: nothing of this may take a block of the heap that outlives the level) */
+	char name[256];
 	OptionalOwnedClxSpriteSheet sprites;
 } DreamcastDeathStash;
 #endif
@@ -2193,7 +2195,7 @@ void LoadPlrGFX(Player &player, player_graphic graphic)
 	GetPlayerGraphicsPath(path, std::string_view(prefixBuf, 3), szCel, pszName);
 	const uint16_t animationWidth = GetPlayerSpriteWidth(cls, graphic, animWeaponId);
 #ifdef __DREAMCAST__
-	if (graphic == player_graphic::Death && DreamcastDeathStash.sprites && DreamcastDeathStash.name == pszName) {
+	if (graphic == player_graphic::Death && DreamcastDeathStash.sprites && std::strcmp(DreamcastDeathStash.name, pszName) == 0) {
 		animationData.sprites = std::move(DreamcastDeathStash.sprites);
 		DreamcastDeathStash.sprites = std::nullopt;
 	} else
@@ -2210,6 +2212,33 @@ void LoadPlrGFX(Player &player, player_graphic graphic)
 }
 
 #ifdef __DREAMCAST__
+void DcPreloadHeroSounds()
+{
+	if (HeadlessMode || MyPlayer == nullptr || !MyPlayer->plractive)
+		return;
+	const Player &player = *MyPlayer;
+	// his cries when he is hit and when he dies
+	DcPreloadSfx(GetHeroSound(player._pClass, HeroSpeech::ArghClang));
+	DcPreloadSfx(GetHeroSound(player._pClass, HeroSpeech::AuughUh));
+	// the sounds of the spells he has ready: the one on the button and the quick-spell slots
+	const auto preloadSpell = [](SpellID id) {
+		if (id == SpellID::Null || id == SpellID::Invalid)
+			return;
+		const SpellData &spell = GetSpellData(id);
+		DcPreloadSfx(spell.sSFX);
+		for (const MissileID missile : spell.sMissiles) {
+			if (missile == MissileID::Null)
+				continue;
+			const MissileData &data = GetMissileData(missile);
+			DcPreloadSfx(data.castSound);
+			DcPreloadSfx(data.hitSound);
+		}
+	};
+	preloadSpell(player._pRSpell);
+	for (const SpellID id : player._pSplHotKey)
+		preloadSpell(id);
+}
+
 void DcPreloadHeroAssets()
 {
 	if (HeadlessMode || MyPlayer == nullptr)
@@ -2217,13 +2246,12 @@ void DcPreloadHeroAssets()
 	Player &player = *MyPlayer;
 	if (!player.plractive || player.hasNoLife())
 		return;
-	constexpr size_t RoomForAnimation = 1536 * 1024;
-	constexpr size_t RoomForSpellGraphics = 2 * 1024 * 1024;
+	// Only on levels with room to spare, measured when everything else of the level is in:
+	// Hellfire's deepest have 2.3 MB then and need most of it for the fights to come (with
+	// 2.5 and 3 MB here, level 24 still took them and ended 0.25 MB from the top).
+	constexpr size_t RoomForAnimation = 3 * 1024 * 1024;
+	constexpr size_t RoomForSpellGraphics = 3584 * 1024;
 	DreamcastPreloading = true;
-
-	// his cries when he is hit and when he dies
-	DcPreloadSfx(GetHeroSound(player._pClass, HeroSpeech::ArghClang));
-	DcPreloadSfx(GetHeroSound(player._pClass, HeroSpeech::AuughUh));
 
 	if (leveltype != DTYPE_TOWN) {
 		// The spells he has ready: the one on the button and the quick-spell slots. Their
@@ -2234,13 +2262,10 @@ void DcPreloadHeroAssets()
 			if (id == SpellID::Null || id == SpellID::Invalid)
 				return;
 			const SpellData &spell = GetSpellData(id);
-			DcPreloadSfx(spell.sSFX);
 			for (const MissileID missile : spell.sMissiles) {
 				if (missile == MissileID::Null)
 					continue;
 				const MissileData &data = GetMissileData(missile);
-				DcPreloadSfx(data.castSound);
-				DcPreloadSfx(data.hitSound);
 				if (data.graphic != MissileGraphicID::None && dc::MainMemorySpare() >= RoomForSpellGraphics)
 					GetMissileSpriteData(data.graphic);
 				// what it turns into where it lands
@@ -2284,11 +2309,20 @@ void DcPreloadHeroAssets()
 		char name[256];
 		GetPlayerGraphicsPath(spriteData.classPath.c_str(), std::string_view(prefixBuf, 3), "dt", name);
 		if (!DreamcastDeathStash.sprites && dc::MainMemorySpare() >= RoomForAnimation) {
-			DreamcastDeathStash.name = name;
+			std::memcpy(DreamcastDeathStash.name, name, sizeof(name));
 			DreamcastDeathStash.sprites = LoadCl2Sheet(name, GetPlayerSpriteWidth(cls, player_graphic::Death, PlayerWeaponGraphic::Unarmed));
 		}
 	}
 	DreamcastPreloading = false;
+}
+#endif
+
+#ifdef __DREAMCAST__
+void DcFreeHeroGraphics()
+{
+	DreamcastDeathStash.sprites = std::nullopt;
+	if (MyPlayer != nullptr)
+		ResetPlayerGFX(*MyPlayer);
 }
 #endif
 

@@ -274,6 +274,19 @@ std::unique_ptr<TSnd> sound_file_load(const char *path, bool stream)
 	return std::move(result).value();
 }
 
+#ifdef __DREAMCAST__
+std::unique_ptr<TSnd> DcRemakeSound(TSnd &old)
+{
+	auto fresh = std::make_unique<TSnd>();
+	fresh->start_tc = old.start_tc;
+#ifndef NOSOUND
+	if (fresh->DSB.DuplicateFrom(old.DSB) != 0)
+		return nullptr;
+#endif
+	return fresh;
+}
+#endif
+
 TSnd::~TSnd()
 {
 	if (DSB.IsLoaded())
