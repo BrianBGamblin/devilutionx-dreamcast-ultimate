@@ -60,6 +60,7 @@
 #include "engine/sound.h"
 #include "game_mode.hpp"
 #include "gamemenu.h"
+#include "engine/render/text_render.hpp"
 #include "gmenu.h"
 #include "headless_mode.hpp"
 #include "help.h"
@@ -192,8 +193,16 @@ void StartGame(interface_mode uMsg)
 	music_stop();
 	InitMonsterHealthBar();
 	InitXPBar();
+#ifdef __DREAMCAST__
+	// Before the level rather than after it: read as the first frame was due, with the music
+	// just started, these were a second of standing picture and broken sound on entering the game.
+	gmenu_init_menu();
+	PreloadGameFonts();
+	ShowProgress(uMsg);
+#else
 	ShowProgress(uMsg);
 	gmenu_init_menu();
+#endif
 	InitLevelCursor();
 	sgnTimeoutCurs = CURSOR_NONE;
 	sgbMouseDown = CLICK_NONE;
@@ -3090,8 +3099,14 @@ void LoadGameLevelStopMusic(_music_id neededTrack)
 
 void LoadGameLevelStartMusic(_music_id neededTrack)
 {
+#ifdef __DREAMCAST__
+	// The music comes up with the picture instead of starting at full volume on a black screen.
+	if (sgnMusicTrack != neededTrack)
+		DcMusicStartFaded(neededTrack);
+#else
 	if (sgnMusicTrack != neededTrack)
 		music_start(neededTrack);
+#endif
 
 	if (MinimizePaused) {
 		music_mute();
@@ -3488,6 +3503,9 @@ tl::expected<void, std::string> LoadGameLevel(bool firstflag, lvl_entry lvldir)
 
 #ifndef USE_SDL1
 	ActivateVirtualGamepad();
+#endif
+#ifdef __DREAMCAST__
+	DcPreloadHeroAssets();
 #endif
 	LoadGameLevelStartMusic(neededTrack);
 

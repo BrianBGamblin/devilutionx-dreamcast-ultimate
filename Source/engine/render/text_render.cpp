@@ -628,6 +628,18 @@ void LoadSmallSelectionSpinner()
 	pSPentSpn2Cels = LoadCel("data\\pentspn2", 12);
 }
 
+void PreloadGameFonts()
+{
+	for (size_t color = 0; color < ColorTranslations.size(); color++) {
+		if (ColorTranslations[color] != nullptr && !ColorTranslationsData[color]) {
+			ColorTranslationsData[color].emplace();
+			LoadFileInMem(ColorTranslations[color], *ColorTranslationsData[color]);
+		}
+	}
+	for (const GameFontTables size : { GameFont12, GameFont24, GameFont30, GameFont42, GameFont46 })
+		LoadFont(size, ColorDialogWhite, 0);
+}
+
 void UnloadFonts()
 {
 	Fonts.clear();

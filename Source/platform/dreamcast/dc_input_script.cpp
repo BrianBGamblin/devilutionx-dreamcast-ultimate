@@ -12,6 +12,11 @@
 #include "dc_vram_heap.hpp"
 #include "engine/render/dun_render.hpp"
 
+namespace devilution {
+// effects.h (which this directory's include path cannot take in whole)
+void DcBackgroundSoundStats(unsigned *loads, unsigned *late);
+} // namespace devilution
+
 #include <assert.h>
 #include <exception>
 #include <cstdint>
@@ -340,10 +345,25 @@ void PumpInputScript()
 		const uint64_t nowMs = timer_ms_gettime64();
 		if (!Script.empty() && LastPollMs != 0 && nowMs - LastPollMs > 1500)
 			std::printf("STALL %u ms, back at t=%u\n", static_cast<unsigned>(nowMs - LastPollMs), static_cast<unsigned>(SDL_GetTicks() - StartTicks));
+		// and the short ones in play: a frame that waited for the drive
+		else if (!Script.empty() && LastPollMs != 0 && nowMs - LastPollMs > 110)
+			std::printf("HITCH %u ms at t=%u\n", static_cast<unsigned>(nowMs - LastPollMs), static_cast<unsigned>(SDL_GetTicks() - StartTicks));
 	}
 	LastPollMs = timer_ms_gettime64();
 	if (!Loaded)
 		Load();
+	if (!Script.empty()) {
+		// every break in the sound as it happens, so a run shows where they fall
+		static unsigned lateSeen = 0;
+		static unsigned drySeen = 0;
+		const unsigned late = SDL_DC_AudioLateBuffers(nullptr);
+		const unsigned dry = StreamBufferWaits();
+		if (late != lateSeen || dry != drySeen) {
+			std::printf("SOUNDBREAK at t=%u: late buffers +%u, read-ahead dry +%u\n", static_cast<unsigned>(SDL_GetTicks() - StartTicks), late - lateSeen, dry - drySeen);
+			lateSeen = late;
+			drySeen = dry;
+		}
+	}
 	if (Script.empty())
 		return;
 	const Uint32 now = SDL_GetTicks() - StartTicks;
@@ -369,6 +389,12 @@ void PumpInputScript()
 				unsigned worstGapMs = 0;
 				const unsigned late = SDL_DC_AudioLateBuffers(&worstGapMs);
 				std::printf("AUDIO late_buffers=%u worst_gap_ms=%u seeks=%u stream_waits=%u\n", late, worstGapMs, dc_sim_seeks, StreamBufferWaits());
+				{
+					unsigned loads = 0;
+					unsigned lateLoads = 0;
+					DcBackgroundSoundStats(&loads, &lateLoads);
+					std::printf("SFXBG sounds loaded in the background %u, of them too late to play %u\n", loads, lateLoads);
+				}
 				std::printf("PERF t=%u logic %u draw %u show %u wait %u frame %u us\n", static_cast<unsigned>(now), static_cast<unsigned>(PerfShownUs(0)),
 				    static_cast<unsigned>(PerfShownUs(1)), static_cast<unsigned>(PerfShownUs(2)), static_cast<unsigned>(PerfShownUs(3)), static_cast<unsigned>(PerfShownUs(4)));
 				std::printf("VIDEO frames drawn %u of %u, %u ms of work in all\n", VideoFramesDrawn, VideoFramesDecoded, VideoMs);

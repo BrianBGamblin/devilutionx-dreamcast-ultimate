@@ -25,6 +25,12 @@
 #include "engine/random.hpp"
 #include "engine/sound.h"
 #ifdef __DREAMCAST__
+#include <deque>
+
+#include <kos/mutex.h>
+#include <kos/sem.h>
+#include <kos/thread.h>
+
 #include "platform/dreamcast/dc_vram_heap.hpp"
 #endif
 #include "engine/sound_defs.hpp"
@@ -221,6 +227,191 @@ bool LoadSfxForPlayback(TSFX *sfx, bool stream)
 	}
 	return true;
 }
+
+// --- Loading in the background ------------------------------------------------------------
+// The first use of a sound stopped the game while the drive fetched it: half a second and
+// more on a console, picture and music standing still (a speech line has to wait for its
+// first 64 KB as well). In play the request now goes to a thread of its own. The game goes
+// on; the sound is played when it has arrived - an effect only if that is soon enough to
+// still belong to what caused it, speech always.
+
+/** An effect that arrives later than this after it was asked for is kept but not played. */
+constexpr uint32_t LateEffectMs = 700;
+
+struct SfxLoadRequest {
+	uint32_t id = 0;
+	size_t index = 0;
+	/** Of the effects table when asked: a result for an older table is thrown away. */
+	uint32_t tableSerial = 0;
+	/** Of the speech wanted when asked: only the latest speech line is played. */
+	uint32_t streamSerial = 0;
+	std::string path;
+	bool stream = false;
+	int volume = 0;
+	int pan = 0;
+	int userVolume = 0;
+	uint32_t requestedMs = 0;
+	bool taken = false;
+	bool finished = false;
+	std::unique_ptr<TSnd> result;
+};
+
+mutex_t SfxLoadMutex = MUTEX_INITIALIZER;
+semaphore_t SfxLoadWake = SEM_INITIALIZER(0);
+/** Guarded by SfxLoadMutex. */
+std::deque<SfxLoadRequest> SfxLoadQueue;
+kthread_t *SfxLoadThreadHandle = nullptr;
+uint32_t SfxLoadNextId = 1;
+uint32_t SfxTableSerial = 1;
+volatile uint32_t WantedStreamSerial = 1;
+/** The speech line that is on its way, if any. */
+TSFX *PendingStreamSfx = nullptr;
+unsigned SfxBackgroundLoads = 0;
+unsigned SfxBackgroundLate = 0;
+
+void *SfxLoadThread(void *)
+{
+	for (;;) {
+		sem_wait(&SfxLoadWake);
+		uint32_t id = 0;
+		std::string path;
+		bool stream = false;
+		bool wanted = true;
+		mutex_lock(&SfxLoadMutex);
+		for (SfxLoadRequest &request : SfxLoadQueue) {
+			if (request.taken)
+				continue;
+			request.taken = true;
+			id = request.id;
+			path = request.path;
+			stream = request.stream;
+			// a speech line that another has replaced meanwhile is not worth the drive's time
+			wanted = !stream || request.streamSerial == WantedStreamSerial;
+			break;
+		}
+		mutex_unlock(&SfxLoadMutex);
+		if (id == 0)
+			continue;
+		std::unique_ptr<TSnd> result;
+		if (wanted)
+			result = sound_file_load(path.c_str(), stream);
+		mutex_lock(&SfxLoadMutex);
+		for (SfxLoadRequest &request : SfxLoadQueue) {
+			if (request.id != id)
+				continue;
+			request.result = std::move(result);
+			request.finished = true;
+			break;
+		}
+		mutex_unlock(&SfxLoadMutex);
+		// (a request that is gone from the queue: `result` is released here)
+	}
+	return nullptr;
+}
+
+/** Whether a sound that is not loaded is fetched in the background (in play) or at once. */
+bool LoadsInBackground()
+{
+	return gbRunGame;
+}
+
+void RequestSfxLoad(TSFX *sfx, bool stream, int volume, int pan, int userVolume)
+{
+	MarkSfxUsed(sfx);
+	const size_t index = GetSfxIndex(sfx);
+	if (index < SfxLoadRetryAfterMs.size() && SDL_GetTicks() < SfxLoadRetryAfterMs[index])
+		return;
+	if (SfxLoadThreadHandle == nullptr) {
+		kthread_attr_t attr {};
+		attr.stack_size = 256 * 1024;
+		// Like the read-ahead threads, ahead of the game: on a console the game uses every
+		// millisecond it is given. Nearly all of this thread's time is waiting for the drive.
+		attr.prio = PRIO_DEFAULT - 1;
+		attr.label = "sfxload";
+		attr.create_detached = true;
+		SfxLoadThreadHandle = thd_create_ex(&attr, SfxLoadThread, nullptr);
+		if (SfxLoadThreadHandle == nullptr)
+			return;
+	}
+	const bool speech = (sfx->bFlags & sfx_STREAM) != 0;
+	EvictLeastRecentlyUsedSounds(sfx, speech, speech ? DreamcastMaxLoadedSpeech : DreamcastMaxLoadedEffects - 1);
+	mutex_lock(&SfxLoadMutex);
+	bool queued = SfxLoadQueue.size() >= 8;
+	for (const SfxLoadRequest &request : SfxLoadQueue) {
+		if (request.index == index && request.tableSerial == SfxTableSerial && (!stream || request.streamSerial == WantedStreamSerial))
+			queued = true;
+	}
+	if (!queued) {
+		SfxLoadRequest &request = SfxLoadQueue.emplace_back();
+		request.id = SfxLoadNextId++;
+		request.index = index;
+		request.tableSerial = SfxTableSerial;
+		request.streamSerial = WantedStreamSerial;
+		request.path = sfx->pszName;
+		request.stream = stream;
+		request.volume = volume;
+		request.pan = pan;
+		request.userVolume = userVolume;
+		request.requestedMs = SDL_GetTicks();
+	}
+	mutex_unlock(&SfxLoadMutex);
+	if (!queued)
+		sem_signal(&SfxLoadWake);
+}
+
+/** Once a frame: takes over what the thread has loaded and plays what is still wanted. */
+void FinishBackgroundLoads()
+{
+	for (;;) {
+		SfxLoadRequest done;
+		bool found = false;
+		mutex_lock(&SfxLoadMutex);
+		for (auto it = SfxLoadQueue.begin(); it != SfxLoadQueue.end(); ++it) {
+			if (!it->finished)
+				continue;
+			done = std::move(*it);
+			SfxLoadQueue.erase(it);
+			found = true;
+			break;
+		}
+		mutex_unlock(&SfxLoadMutex);
+		if (!found)
+			return;
+		if (done.tableSerial != SfxTableSerial || done.index >= sgSFX.size())
+			continue;
+		TSFX &sfx = sgSFX[done.index];
+		const bool latestSpeech = done.stream && done.streamSerial == WantedStreamSerial;
+		if (latestSpeech)
+			PendingStreamSfx = nullptr;
+		if (done.result == nullptr) {
+			if (done.index < SfxLoadRetryAfterMs.size() && (!done.stream || latestSpeech))
+				SfxLoadRetryAfterMs[done.index] = SDL_GetTicks() + DreamcastMissingLoadRetryMs;
+			continue;
+		}
+		if (sfx.pSnd != nullptr || (done.stream && !latestSpeech))
+			continue;
+		sfx.pSnd = std::move(done.result);
+		SfxBackgroundLoads++;
+		if (!sfx.pSnd->DSB.IsLoaded())
+			continue;
+		if (done.stream) {
+			sfx.pSnd->DSB.PlayWithVolumeAndPan(done.volume, sound_get_or_set_sound_volume(1), done.pan);
+			sgpStreamSFX = &sfx;
+		} else if (SDL_GetTicks() - done.requestedMs <= LateEffectMs && gbSoundOn) {
+			snd_play_snd(sfx.pSnd.get(), done.volume, done.pan, done.userVolume);
+		} else {
+			SfxBackgroundLate++;
+		}
+	}
+}
+
+/** The effects table is about to change or be emptied: nothing on its way belongs to it any more. */
+void ForgetBackgroundLoads()
+{
+	SfxTableSerial++;
+	WantedStreamSerial = WantedStreamSerial + 1;
+	PendingStreamSfx = nullptr;
+}
 #endif
 
 void StreamPlay(TSFX *pSFX, int lVolume, int lPan)
@@ -233,6 +424,12 @@ void StreamPlay(TSFX *pSFX, int lVolume, int lPan)
 		if (lVolume > VOLUME_MAX)
 			lVolume = VOLUME_MAX;
 #ifdef __DREAMCAST__
+		if (pSFX->pSnd == nullptr && LoadsInBackground()) {
+			// (stream_stop above has already made every earlier request stale)
+			PendingStreamSfx = pSFX;
+			RequestSfxLoad(pSFX, AllowStreaming, lVolume, lPan, 0);
+			return;
+		}
 		if (!LoadSfxForPlayback(pSFX, AllowStreaming))
 			return;
 		if (pSFX->pSnd->DSB.IsLoaded())
@@ -278,7 +475,15 @@ void PlaySfxPriv(TSFX *pSFX, bool loc, Point position)
 		return;
 	}
 
+	const auto id = static_cast<SfxID>(pSFX - sgSFX.data());
+	const bool useCuesVolume = (id >= SfxID::AccessibilityWeapon && id <= SfxID::AccessibilityInteract);
+	const int userVolume = useCuesVolume ? *GetOptions().Audio.audioCuesVolume : *GetOptions().Audio.soundVolume;
+
 #ifdef __DREAMCAST__
+	if (pSFX->pSnd == nullptr && LoadsInBackground()) {
+		RequestSfxLoad(pSFX, /*stream=*/false, lVolume, lPan, userVolume);
+		return;
+	}
 	if (!LoadSfxForPlayback(pSFX, /*stream=*/false))
 		return;
 #else
@@ -289,9 +494,6 @@ void PlaySfxPriv(TSFX *pSFX, bool loc, Point position)
 	if (pSFX->pSnd == nullptr || !pSFX->pSnd->DSB.IsLoaded())
 		return;
 
-	const auto id = static_cast<SfxID>(pSFX - sgSFX.data());
-	const bool useCuesVolume = (id >= SfxID::AccessibilityWeapon && id <= SfxID::AccessibilityInteract);
-	const int userVolume = useCuesVolume ? *GetOptions().Audio.audioCuesVolume : *GetOptions().Audio.soundVolume;
 	snd_play_snd(pSFX->pSnd.get(), lVolume, lPan, userVolume);
 }
 
@@ -348,6 +550,7 @@ void LoadEffectsData()
 	}
 	sgSFX.shrink_to_fit();
 #ifdef __DREAMCAST__
+	ForgetBackgroundLoads();
 	SfxLoadRetryAfterMs.fill(0);
 	SfxLastUsedMs.fill(0);
 #endif
@@ -443,6 +646,11 @@ bool effect_is_playing(SfxID nSFX)
 	if (!gbSndInited) return false;
 
 	TSFX *sfx = &sgSFX[static_cast<int16_t>(nSFX)];
+#ifdef __DREAMCAST__
+	// a speech line that is still on its way from the disc has not finished
+	if (sfx == PendingStreamSfx)
+		return true;
+#endif
 	if (sfx->pSnd != nullptr)
 		return sfx->pSnd->isPlaying();
 
@@ -454,6 +662,10 @@ bool effect_is_playing(SfxID nSFX)
 
 void stream_stop()
 {
+#ifdef __DREAMCAST__
+	WantedStreamSerial = WantedStreamSerial + 1;
+	PendingStreamSfx = nullptr;
+#endif
 	if (sgpStreamSFX != nullptr) {
 		sgpStreamSFX->pSnd = nullptr;
 		sgpStreamSFX = nullptr;
@@ -504,12 +716,19 @@ void sound_update()
 		return;
 	}
 
+#ifdef __DREAMCAST__
+	FinishBackgroundLoads();
+	DcMusicFadeUpdate();
+#endif
 	StreamUpdate();
 }
 
 void effects_cleanup_sfx(bool fullUnload)
 {
 	sound_stop();
+#ifdef __DREAMCAST__
+	ForgetBackgroundLoads();
+#endif
 
 	if (fullUnload) {
 		sgSFX.clear();
@@ -524,6 +743,42 @@ void effects_cleanup_sfx(bool fullUnload)
 }
 
 #ifdef __DREAMCAST__
+void DcPreloadSfx(SfxID id)
+{
+	if (!gbSndInited || id == SfxID::None)
+		return;
+	// (with the others RndSFX picks among)
+	size_t count = 1;
+	switch (id) {
+	case SfxID::Warrior69:
+	case SfxID::Sorceror69:
+	case SfxID::Rogue69:
+	case SfxID::Monk69:
+	case SfxID::Swing:
+	case SfxID::SpellAcid:
+	case SfxID::OperateShrine:
+		count = 2;
+		break;
+	default:
+		break;
+	}
+	for (size_t i = 0; i < count; i++) {
+		const size_t index = static_cast<size_t>(static_cast<int16_t>(id)) + i;
+		if (index >= sgSFX.size() || (sgSFX[index].bFlags & sfx_STREAM) != 0 || sgSFX[index].pSnd != nullptr)
+			continue;
+		// only into video memory, as the level's other preloaded effects
+		if (dc::VramKeptLargestFree() < 72 * 1024)
+			return;
+		LoadSfxForPlayback(&sgSFX[index], /*stream=*/false);
+	}
+}
+
+void DcBackgroundSoundStats(unsigned *loads, unsigned *late)
+{
+	*loads = SfxBackgroundLoads;
+	*late = SfxBackgroundLate;
+}
+
 void DcWarmCheckpoint()
 {
 	static size_t savedSoundsLength = static_cast<size_t>(-1);

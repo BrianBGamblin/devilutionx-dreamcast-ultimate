@@ -41,6 +41,10 @@ void sound_init();
  * during play). Leaving a menu or the game saves it in any case.
  */
 void DcWarmCheckpoint();
+/** Loads an effect (and the ones it alternates with) now, if spare video memory has room. */
+void DcPreloadSfx(SfxID id);
+/** Sounds fetched in the background so far, and how many of them came too late to be played. */
+void DcBackgroundSoundStats(unsigned *loads, unsigned *late);
 #endif
 void ui_sound_init();
 void effects_play_sound(SfxID);

@@ -935,6 +935,14 @@ bool IsPlayerUnarmed(Player &player);
 
 void LoadPlrGFX(Player &player, player_graphic graphic);
 void InitPlayerGFX(Player &player);
+#ifdef __DREAMCAST__
+/**
+ * At the end of a level's loading: what the local hero is about to need for the first time
+ * (his cries, his readied spells' sounds and graphics, his death animation), as far as memory
+ * has room, so that none of it stops the game for a disc read in play.
+ */
+void DcPreloadHeroAssets();
+#endif
 void ResetPlayerGFX(Player &player);
 
 /**

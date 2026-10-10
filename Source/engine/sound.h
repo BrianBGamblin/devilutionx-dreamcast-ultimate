@@ -77,6 +77,11 @@ void sound_disable_music(bool disable);
 int sound_get_or_set_music_volume(int volume);
 int sound_get_or_set_sound_volume(int volume);
 int SoundGetOrSetAudioCuesVolume(int volume);
+#ifdef __DREAMCAST__
+/** Starts a track silent; DcMusicFadeUpdate (every frame, and during the picture's fade) brings it up. */
+void DcMusicStartFaded(_music_id nTrack);
+void DcMusicFadeUpdate();
+#endif
 void music_mute();
 void music_unmute();
 
