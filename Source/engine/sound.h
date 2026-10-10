@@ -82,10 +82,6 @@ int SoundGetOrSetAudioCuesVolume(int volume);
 void DcMusicStartFaded(_music_id nTrack);
 void DcMusicFadeUpdate();
 #endif
-#ifdef __DREAMCAST__
-/** The same loaded sound in newly made objects (sharing the sample data), or null. */
-std::unique_ptr<TSnd> DcRemakeSound(TSnd &old);
-#endif
 void music_mute();
 void music_unmute();
 

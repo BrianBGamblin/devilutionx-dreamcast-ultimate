@@ -43,14 +43,6 @@ void sound_init();
 void DcWarmCheckpoint();
 /** Loads an effect (and the ones it alternates with) now, if spare video memory has room. */
 void DcPreloadSfx(SfxID id);
-/**
- * A level has just been unloaded. Every effect that stays loaded gets its small control
- * blocks made anew (the samples themselves are shared, nothing is read): the old ones were
- * made whenever the effect was first used, often high in the heap in the middle of a level,
- * and would now sit in the middle of the room the next level needs. The new ones are taken
- * from the bottom of what has just been freed.
- */
-void DcMoveKeptSoundsDown();
 /** Sounds fetched in the background so far, and how many of them came too late to be played; the most its thread has used of its stack. */
 void DcBackgroundSoundStats(unsigned *loads, unsigned *late, unsigned *stackPeak);
 #endif

@@ -264,7 +264,7 @@ inline void DrawStringWithColors(const Surface &out, std::string_view fmt, std::
 }
 
 uint8_t PentSpn2Spin();
-/** Loads the Latin glyphs of every size and all text colours now (they load on first use otherwise). */
+/** Loads the Latin glyphs of the sizes used in play and all text colours now (they load on first use otherwise). */
 void PreloadGameFonts();
 
 void UnloadFonts();

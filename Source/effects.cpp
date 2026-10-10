@@ -821,17 +821,6 @@ void DcPreloadSfx(SfxID id)
 	}
 }
 
-void DcMoveKeptSoundsDown()
-{
-	for (TSFX &sfx : sgSFX) {
-		if (sfx.pSnd == nullptr || (sfx.bFlags & sfx_STREAM) != 0 || sfx.pSnd->isPlaying() || !sfx.pSnd->DSB.IsLoaded())
-			continue;
-		std::unique_ptr<TSnd> fresh = DcRemakeSound(*sfx.pSnd);
-		if (fresh != nullptr)
-			sfx.pSnd = std::move(fresh);
-	}
-}
-
 void DcBackgroundSoundStats(unsigned *loads, unsigned *late, unsigned *stackPeak)
 {
 	*loads = SfxBackgroundLoads;

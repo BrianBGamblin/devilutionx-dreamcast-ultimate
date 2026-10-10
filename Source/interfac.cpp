@@ -347,6 +347,10 @@ void FreeOldLevel()
 		FreeGameMem();
 }
 
+#ifdef __DREAMCAST__
+extern "C" void dc_memtrack_layout(uint32_t span);
+#endif
+
 void DoLoad(interface_mode uMsg)
 {
 	IncProgress();
@@ -669,7 +673,7 @@ void ShowProgress(interface_mode uMsg)
 		SaveOldLevel();
 		FreeGameMem();
 		DcFreeHeroGraphics();
-		DcMoveKeptSoundsDown();
+		dc_memtrack_layout(4 * 1024 * 1024);
 		OldLevelUnloaded = true;
 	}
 #endif
