@@ -65,6 +65,9 @@
 
 #ifdef __DREAMCAST__
 #include <SDL_dreamcast.h>
+
+#include "platform/dreamcast/dc_init.hpp"
+#include "platform/dreamcast/dc_video.h"
 #endif
 
 namespace devilution {
@@ -611,6 +614,10 @@ bool SpawnWindow(const char *lpWindowName)
 #ifdef USE_SDL1
 	SDL_WM_SetCaption(lpWindowName, WINDOW_ICON_NAME);
 	SetVideoModeToPrimary(*GetOptions().Graphics.fullscreen, windowSize.width, windowSize.height);
+#ifdef __DREAMCAST__
+	if (dc::UseVideoChip)
+		dc::StartVideoChip();
+#endif
 	if (*GetOptions().Gameplay.grabInput)
 		SDL_WM_GrabInput(SDL_GRAB_ON);
 	atexit(SDL_VideoQuit); // Without this video mode is not restored after fullscreen.

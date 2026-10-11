@@ -49,6 +49,14 @@ const char *GetVmuPath();
 extern bool DisableVramHeap;
 extern bool DisablePageFlip;
 /**
+ * The video chip (PowerVR) shows the picture instead of the processor writing it to the
+ * screen (dc_video.h, StartVideoChip). From the Video Chip setting; decided once, at start-up,
+ * because the chip takes video memory for itself and the heap there has to move.
+ */
+extern bool UseVideoChip;
+/** Test scripts: as if the Video Chip setting were on. */
+extern bool TestVideoChipOn;
+/**
  * Hold B at start-up for a hardware report on screen (press A to go on). It also appears by
  * itself, for six seconds, when the video-memory test fails and the heap there is turned off.
  */

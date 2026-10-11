@@ -19,6 +19,8 @@
 #include <kos.h>
 
 #include "dc_init.hpp"
+#include "dc_stream_buffer.hpp"
+#include "dc_vram_heap.hpp"
 
 namespace devilution {
 namespace dc {
@@ -80,8 +82,12 @@ void ShowFrameBuffer(int buffer)
 /** Display refreshes since the picture last changed. */
 volatile int RefreshesSinceFlip = 0;
 
+volatile int ChipRefreshes = 0;
+
 void VblankFlip(uint32_t, void *)
 {
+	ChipRefreshes = ChipRefreshes + 1;
+	genwait_wake_all(const_cast<int *>(&ChipRefreshes));
 	if (RefreshesSinceFlip < 100)
 		RefreshesSinceFlip = RefreshesSinceFlip + 1;
 	if (PendingBuffer < 0 || RefreshesSinceFlip < MinRefreshesPerFrame)
@@ -567,6 +573,212 @@ void RowMappedBlend(uint32_t *sq, const uint8_t *s, const uint8_t *t)
 		base += 2;
 	}
 }
+
+// ---- The video chip shows the frame (StartVideoChip) ----
+bool ChipOn = false;
+// Two textures, used in turn: the chip may still be drawing the last frame from the other one.
+constexpr int NumChipTextures = 2;
+constexpr int ChipTextureWidth = 1024;
+constexpr int ChipTextureHeight = 512;
+pvr_ptr_t ChipTexture[NumChipTextures];
+int ChipTarget = 0;
+/** Bit i of the index at bit 2i. */
+uint32_t SpreadBits[128];
+/** ChipRefreshes (display refreshes, counted by the blank interrupt) when the last frame was handed over. */
+int ChipLastFrameAt = 0;
+
+/** Four texels (x,y) (x,y+1) (x+1,y) (x+1,y+1) from two rows' pixels x and x+1. */
+inline uint32_t PackTexels(uint32_t upper, uint32_t lower)
+{
+	return (upper & 0xFF) | ((lower & 0xFF) << 8) | ((upper & 0xFF00) << 8) | ((lower & 0xFF00) << 16);
+}
+
+/**
+ * Copies the marked parts of the frame into a texture. A texture of palette indices has to be
+ * stored in the chip's own pixel order ("twiddled": the bits of x and y interleaved), in which
+ * 4 columns by 8 rows are 32 bytes in a row: one store queue block, built from eight words of
+ * the picture. The 640 columns lie in the first 512x512 square and 128 columns of the second.
+ */
+void ChipUpload(const uint8_t *pixels, pvr_ptr_t texture, const uint8_t *rowFirst, const uint8_t *rowEnd)
+{
+	uint32_t *const base = sq_lock(texture);
+	for (int group = 0; group < ScreenRows / 8; group++) {
+		int first = RowBlocks;
+		int end = 0;
+		for (int row = group * 8; row < group * 8 + 8; row++) {
+			if (rowFirst[row] < first)
+				first = rowFirst[row];
+			if (rowEnd[row] > end)
+				end = rowEnd[row];
+		}
+		if (first >= end)
+			continue;
+		const auto *r = reinterpret_cast<const uint32_t *>(pixels + group * 8 * ScreenCols) + first * 4;
+		const uint32_t rowBits = SpreadBits[group] << 6;
+		for (int block = first * 4; block < end * 4; block++, r++) {
+			const uint32_t offset = static_cast<uint32_t>(block >> 7) * (512 * 512) + (rowBits | (SpreadBits[block & 127] << 5));
+			uint32_t *const sq = base + offset / 4;
+			const uint32_t r0 = r[0], r1 = r[160], r2 = r[320], r3 = r[480];
+			const uint32_t r4 = r[640], r5 = r[800], r6 = r[960], r7 = r[1120];
+			sq[0] = PackTexels(r0, r1);
+			sq[1] = PackTexels(r2, r3);
+			sq[2] = PackTexels(r0 >> 16, r1 >> 16);
+			sq[3] = PackTexels(r2 >> 16, r3 >> 16);
+			sq[4] = PackTexels(r4, r5);
+			sq[5] = PackTexels(r6, r7);
+			sq[6] = PackTexels(r4 >> 16, r5 >> 16);
+			sq[7] = PackTexels(r6 >> 16, r7 >> 16);
+			sq_flush(sq);
+		}
+	}
+	sq_unlock();
+}
+
+bool ChipPresent(const uint8_t *pixels)
+{
+	const uint64_t start = timer_us_gettime64();
+	// Frame pacing, and the display's own pace when the game is ahead of it.
+	{
+		const int irq = irq_disable();
+		while (ChipRefreshes - ChipLastFrameAt < MinRefreshesPerFrame) {
+			if (genwait_wait(const_cast<int *>(&ChipRefreshes), "chip", 100, nullptr) < 0)
+				break;
+		}
+		ChipLastFrameAt = ChipRefreshes;
+		irq_restore(irq);
+	}
+	pvr_wait_ready();
+	const uint64_t ready = timer_us_gettime64();
+
+	// (one frame in 64 whole, as without the chip)
+	if (!PartialPresent || (FramesPresented & 63) == 0)
+		MarkEverything();
+	PartialPresent = false;
+	const int target = ChipTarget;
+	ChipTarget = (ChipTarget + 1) % NumChipTextures;
+	ChipUpload(pixels, ChipTexture[target], RowFirst[target], RowEnd[target]);
+	std::memset(RowFirst[target], RowBlocks, ScreenRows);
+	std::memset(RowEnd[target], 0, ScreenRows);
+	if (PaletteChanged) {
+		PaletteChanged = false;
+		for (int i = 0; i < 256; i++)
+			pvr_set_pal_entry(i, palette565[i]);
+	}
+
+	// The picture as one rectangle, fitted by its corners. At its own size every texel is one
+	// pixel; squeezed, the chip mixes neighbours instead of leaving rows and columns out.
+	const bool fitted = FitRows != ScreenRows || PictureCols != ScreenCols;
+	pvr_poly_cxt_t context;
+	pvr_poly_cxt_txr(&context, PVR_LIST_OP_POLY, PVR_TXRFMT_PAL8BPP | PVR_TXRFMT_8BPP_PAL(0),
+	    ChipTextureWidth, ChipTextureHeight, ChipTexture[target], fitted ? PVR_FILTER_BILINEAR : PVR_FILTER_NEAREST);
+	context.gen.culling = PVR_CULLING_NONE;
+	pvr_poly_hdr_t header;
+	pvr_poly_compile(&header, &context);
+
+	const float left = static_cast<float>(PictureLeft);
+	const float right = static_cast<float>(PictureLeft + PictureCols);
+	const float top = static_cast<float>((ScreenRows - FitRows) / 2 + FitShift);
+	const float bottom = top + static_cast<float>(FitRows);
+	const float uMax = static_cast<float>(ScreenCols) / ChipTextureWidth;
+	const float vMax = static_cast<float>(ScreenRows) / ChipTextureHeight;
+	pvr_vertex_t vertex {};
+	vertex.flags = PVR_CMD_VERTEX;
+	vertex.z = 1.0f;
+	vertex.argb = 0xFFFFFFFF;
+	pvr_scene_begin();
+	pvr_list_begin(PVR_LIST_OP_POLY);
+	pvr_prim(&header, sizeof(header));
+	vertex.x = left;
+	vertex.y = top;
+	vertex.u = 0.0f;
+	vertex.v = 0.0f;
+	pvr_prim(&vertex, sizeof(vertex));
+	vertex.x = right;
+	vertex.u = uMax;
+	pvr_prim(&vertex, sizeof(vertex));
+	vertex.x = left;
+	vertex.y = bottom;
+	vertex.u = 0.0f;
+	vertex.v = vMax;
+	pvr_prim(&vertex, sizeof(vertex));
+	vertex.x = right;
+	vertex.u = uMax;
+	vertex.flags = PVR_CMD_VERTEX_EOL;
+	pvr_prim(&vertex, sizeof(vertex));
+	pvr_list_finish();
+	pvr_scene_finish();
+
+	const uint64_t end = timer_us_gettime64();
+	LastWaitUs = static_cast<uint32_t>(ready - start);
+	LastConvertUs = static_cast<uint32_t>(end - ready);
+	LastTextBlocks = 0;
+	return true;
+}
+} // namespace
+
+bool VideoChipRunning()
+{
+	return ChipOn;
+}
+
+bool StartVideoChip()
+{
+	if (ChipOn)
+		return true;
+	if (GetVramHeapStats().used != 0) {
+		printf("VIDEO CHIP not started: the video-memory heap is already in use\n");
+		InitStreamBuffers();
+		return false;
+	}
+	// One list (solid polygons) in the smallest bins and a small vertex buffer: one rectangle a frame.
+	pvr_init_params_t params {};
+	params.opb_sizes[PVR_LIST_OP_POLY] = PVR_BINSIZE_16;
+	params.vertex_buf_size = 64 * 1024;
+	if (pvr_init(&params) < 0) {
+		printf("VIDEO CHIP not started: pvr_init failed\n");
+		InitStreamBuffers();
+		return false;
+	}
+	// (on a television cable KOS turns on a blur over the whole picture: not wanted)
+	pvr_set_vertical_scale(1.0f);
+	vid_set_dithering(false);
+	pvr_set_bg_color(0.0f, 0.0f, 0.0f);
+	pvr_set_pal_format(PVR_PAL_RGB565);
+	for (pvr_ptr_t &texture : ChipTexture) {
+		texture = pvr_mem_malloc(ChipTextureWidth * ChipTextureHeight);
+		if (texture != nullptr)
+			sq_set(texture, 0, ChipTextureWidth * ChipTextureHeight);
+	}
+	// The heap for sounds and animations: as large as without the chip, out of the chip's
+	// texture memory, read through the cached address range as before.
+	constexpr size_t HeapBytes = 0x780000 - 0x260000;
+	bool heapMoved = false;
+	if (!DisableVramHeap) {
+		if (void *heap = pvr_mem_malloc(HeapBytes); heap != nullptr)
+			heapMoved = SetVramHeapRange((reinterpret_cast<uintptr_t>(heap) & 0x00FFFFFF) | 0x84000000, HeapBytes);
+		if (!heapMoved)
+			DisableVramHeap = true; // its old place now belongs to the chip
+	}
+	for (int i = 0; i < 128; i++) {
+		uint32_t spread = 0;
+		for (int bit = 0; bit < 7; bit++)
+			spread |= ((static_cast<uint32_t>(i) >> bit) & 1U) << (2 * bit);
+		SpreadBits[i] = spread;
+	}
+	if (!FlipHandlerInstalled) {
+		FlipHandlerInstalled = true;
+		vblank_handler_add(VblankFlip, nullptr);
+	}
+	PaletteChanged = true;
+	MarkEverything();
+	ChipOn = ChipTexture[0] != nullptr && ChipTexture[1] != nullptr;
+	printf("VIDEO CHIP %s: heap in video memory %s, %u KB of texture memory left\n", ChipOn ? "on" : "has no room for its textures",
+	    heapMoved ? "moved" : "off", static_cast<unsigned>(pvr_mem_available() / 1024));
+	InitStreamBuffers();
+	return ChipOn;
+}
+
+namespace {
 } // namespace
 
 void SetPictureFit(int rows, int shift, int cols, int shiftX)
@@ -609,6 +821,14 @@ void InvalidateScreen()
 bool PresentDirect(const SDL_Surface *src)
 {
 	FramesPresented++;
+	if (ChipOn) {
+		// (anything but the game's frame is left out: SDL's own way to the screen would write
+		// into what is now the chip's memory)
+		if (src == nullptr || src->pixels == nullptr || src->format->BitsPerPixel != 8
+		    || src->w != 640 || src->h != 480 || src->pitch != 640)
+			return true;
+		return ChipPresent(static_cast<const uint8_t *>(src->pixels));
+	}
 	// Only the case the game uses: the full 640x480 8-bit frame, rows with no padding.
 	if (src == nullptr || src->pixels == nullptr || src->format->BitsPerPixel != 8
 	    || src->w != 640 || src->h != 480 || src->pitch != 640)
