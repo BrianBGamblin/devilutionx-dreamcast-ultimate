@@ -286,7 +286,7 @@ bool OnSharedScreen(const Player &player)
 	return player.plractive && IsLocalPlayer(player) && player.isOnActiveLevel() && !player._pLvlChanging && !player.hasNoLife();
 }
 
-/** How far apart two heroes may be, in screen pixels: a margin less than the view. */
+/** How far apart two heroes may be, in level pixels without Zoom: a margin less than the view. */
 constexpr int LeashWidth = 480;
 constexpr int LeashHeight = 220;
 
@@ -358,6 +358,10 @@ bool LocalCoopMayStep(const Player &player, Point tile)
 {
 	if (JoinedCount == 0)
 		return true;
+	// Zoom draws the view at double size: half as much of the level each way, half the leash.
+	const int zoomFactor = *GetOptions().Graphics.zoom ? 2 : 1;
+	const int leashWidth = LeashWidth / zoomFactor;
+	const int leashHeight = LeashHeight / zoomFactor;
 	const Point from = TilePixel(player.position.future);
 	const Point to = TilePixel(tile);
 	for (const Player &other : Players) {
@@ -368,7 +372,7 @@ bool LocalCoopMayStep(const Player &player, Point tile)
 		const int heightNow = std::abs(from.y - otherPixel.y);
 		const int width = std::abs(to.x - otherPixel.x);
 		const int height = std::abs(to.y - otherPixel.y);
-		if ((width > LeashWidth && width > widthNow) || (height > LeashHeight && height > heightNow))
+		if ((width > leashWidth && width > widthNow) || (height > leashHeight && height > heightNow))
 			return false;
 	}
 	return true;
