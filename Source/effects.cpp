@@ -268,6 +268,8 @@ uint32_t SfxTableSerial = 1;
 volatile uint32_t WantedStreamSerial = 1;
 /** The speech line that is on its way, if any. */
 TSFX *PendingStreamSfx = nullptr;
+/** Between leaving a level and the next one being ready: see DcPauseBackgroundSounds. */
+bool BackgroundLoadsPaused = false;
 unsigned SfxBackgroundLoads = 0;
 unsigned SfxBackgroundLate = 0;
 
@@ -361,7 +363,7 @@ void StartSfxLoadThread()
 /** Whether a sound that is not loaded is fetched in the background (in play) or at once. */
 bool LoadsInBackground()
 {
-	return gbRunGame;
+	return gbRunGame && !BackgroundLoadsPaused;
 }
 
 void RequestSfxLoad(TSFX *sfx, bool stream, int volume, int pan, int userVolume)
@@ -822,6 +824,37 @@ void DcPreloadSfx(SfxID id)
 			return;
 		LoadSfxForPlayback(&sgSFX[index], /*stream=*/false);
 	}
+}
+
+void DcPauseBackgroundSounds()
+{
+	BackgroundLoadsPaused = true;
+	PendingStreamSfx = nullptr;
+	if (SfxLoadThreadHandle == nullptr)
+		return;
+	for (;;) {
+		bool busy = false;
+		mutex_lock(&SfxLoadMutex);
+		for (SfxLoadRequest &request : SfxLoadQueue) {
+			if (request.id == 0)
+				continue;
+			if (request.taken && !request.finished) {
+				busy = true;
+				continue;
+			}
+			request.result = nullptr;
+			request.id = 0;
+		}
+		mutex_unlock(&SfxLoadMutex);
+		if (!busy)
+			break;
+		thd_sleep(5);
+	}
+}
+
+void DcResumeBackgroundSounds()
+{
+	BackgroundLoadsPaused = false;
 }
 
 void DcBackgroundSoundStats(unsigned *loads, unsigned *late, unsigned *stackPeak)

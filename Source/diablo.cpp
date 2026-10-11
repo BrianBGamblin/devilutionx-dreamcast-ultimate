@@ -3506,6 +3506,7 @@ tl::expected<void, std::string> LoadGameLevel(bool firstflag, lvl_entry lvldir)
 #endif
 #ifdef __DREAMCAST__
 	DcPreloadHeroAssets();
+	DcResumeBackgroundSounds();
 #endif
 	LoadGameLevelStartMusic(neededTrack);
 

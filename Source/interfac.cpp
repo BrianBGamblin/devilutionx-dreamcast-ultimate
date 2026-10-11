@@ -671,6 +671,7 @@ void ShowProgress(interface_mode uMsg)
 	DcWarmCheckpoint();
 	if (IsNoneOf(uMsg, WM_DIABLOADGAME, WM_DIABNEWGAME)) {
 		SaveOldLevel();
+		DcPauseBackgroundSounds();
 		FreeGameMem();
 		DcFreeHeroGraphics();
 		dc_memtrack_layout(4 * 1024 * 1024);

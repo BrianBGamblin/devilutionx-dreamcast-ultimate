@@ -43,6 +43,15 @@ void sound_init();
 void DcWarmCheckpoint();
 /** Loads an effect (and the ones it alternates with) now, if spare video memory has room. */
 void DcPreloadSfx(SfxID id);
+/**
+ * Leaving a level: waits for the sound being fetched in the background, throws away it and
+ * everything else on its way, and has sounds load at once until DcResumeBackgroundSounds. A
+ * sound that arrived while the level was unloaded and the next one loaded sat in the middle
+ * of the heap just then, and Hellfire found no room for the town's tile set (one run in a few).
+ */
+void DcPauseBackgroundSounds();
+/** The new level is in memory. */
+void DcResumeBackgroundSounds();
 /** Sounds fetched in the background so far, and how many of them came too late to be played; the most its thread has used of its stack. */
 void DcBackgroundSoundStats(unsigned *loads, unsigned *late, unsigned *stackPeak);
 #endif
