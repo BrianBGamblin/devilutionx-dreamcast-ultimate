@@ -347,9 +347,12 @@ void StartSfxLoadThread()
 	// Opening a FLAC speech file takes 79 KB of it (measured: the SFXBG line of a test run);
 	// with 64 KB the console restarted without a word.
 	attr.stack_size = 112 * 1024;
-	// Like the read-ahead threads, ahead of the game: on a console the game uses every
-	// millisecond it is given. Nearly all of this thread's time is waiting for the drive.
-	attr.prio = PRIO_DEFAULT - 1;
+	// The game's own priority, not ahead of it like the read-ahead threads: this thread takes
+	// SDL's locks (the audio library does, when a sound is made or released), and on the
+	// Dreamcast those are spinlocks. A thread ahead of the lock's holder spins on thd_pass()
+	// for ever, because the holder never runs again: the game stopped dead that way, once in
+	// about ten runs. At the same priority the pass goes to the holder.
+	attr.prio = PRIO_DEFAULT;
 	attr.label = "sfxload";
 	attr.create_detached = true;
 	SfxLoadThreadHandle = thd_create_ex(&attr, SfxLoadThread, nullptr);
