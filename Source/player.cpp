@@ -2205,6 +2205,10 @@ void LoadPlrGFX(Player &player, player_graphic graphic)
 	GetPlayerGraphicsPath(path, std::string_view(prefixBuf, 3), szCel, pszName);
 	const uint16_t animationWidth = GetPlayerSpriteWidth(cls, graphic, animWeaponId);
 #ifdef __DREAMCAST__
+	// Local co-op: a fallen hero keeps its gear, so its death is seldom the stashed file. The
+	// stash is not used then; one filled before the second hero joined goes here.
+	if (graphic == player_graphic::Death && IsLocalCoopActive())
+		DreamcastDeathStash.sprites = std::nullopt;
 	if (graphic == player_graphic::Death && DreamcastDeathStash.sprites && std::strcmp(DreamcastDeathStash.name, pszName) == 0) {
 		animationData.sprites = std::move(DreamcastDeathStash.sprites);
 		DreamcastDeathStash.sprites = std::nullopt;
@@ -2312,13 +2316,14 @@ void DcPreloadHeroAssets()
 		if (player._pBlockFlag && dc::MainMemorySpare() >= RoomForAnimation)
 			LoadPlrGFX(player, player_graphic::Block);
 
-		// and his death (in single player always the same file: no weapon, light armour)
+		// and his death (in single player always the same file: no weapon, light armour; not
+		// in local co-op, where he dies in the armour he wears and there is one stash for all)
 		const HeroClass cls = GetPlayerSpriteClass(player._pClass);
 		const PlayerSpriteData &spriteData = GetPlayerSpriteDataForClass(cls);
 		const char prefixBuf[3] = { spriteData.classChar, ArmourChar[0], WepChar[static_cast<std::size_t>(PlayerWeaponGraphic::Unarmed)] };
 		char name[256];
 		GetPlayerGraphicsPath(spriteData.classPath.c_str(), std::string_view(prefixBuf, 3), "dt", name);
-		if (!DreamcastDeathStash.sprites && dc::MainMemorySpare() >= RoomForAnimation) {
+		if (!IsLocalCoopActive() && !DreamcastDeathStash.sprites && dc::MainMemorySpare() >= RoomForAnimation) {
 			std::memcpy(DreamcastDeathStash.name, name, sizeof(name));
 			DreamcastDeathStash.sprites = LoadCl2Sheet(name, GetPlayerSpriteWidth(cls, player_graphic::Death, PlayerWeaponGraphic::Unarmed));
 		}
