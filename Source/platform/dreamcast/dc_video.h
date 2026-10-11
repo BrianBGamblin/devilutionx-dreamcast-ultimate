@@ -120,6 +120,20 @@ extern int TextFromRowInGame;
 /** Off while a video plays: its frames are all picture and need every millisecond. */
 void SetTextCare(bool on);
 
+/**
+ * From here on the video chip (PowerVR) shows the frames: PresentDirect copies what changed of
+ * the 8-bit picture into a texture of 256-colour pixels and the chip draws it as one rectangle
+ * with the game's palette. The processor no longer converts pixels to colours, and a palette
+ * change (a fade) costs 256 register writes instead of the whole screen again.
+ * Call once, after the display mode is set and while the video-memory heap is empty: the
+ * chip's start-up clears all of video memory and takes part of it, so the heap becomes a
+ * block of the chip's texture memory. Also allocates the stream buffers (dc_stream_buffer.hpp).
+ * @return false if the chip could not be started (the processor goes on showing the frames)
+ */
+bool StartVideoChip();
+/** For test output. */
+bool VideoChipRunning();
+
 /** Something else wrote to the screen (a report): every row is converted again. */
 void InvalidateScreen();
 

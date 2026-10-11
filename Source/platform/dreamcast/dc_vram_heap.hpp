@@ -18,9 +18,16 @@
 #ifdef __DREAMCAST__
 
 #include <cstddef>
+#include <cstdint>
 
 namespace devilution {
 namespace dc {
+
+/**
+ * Puts the heap somewhere else (cached address, 32-byte aligned). Only while nothing is in
+ * it; false otherwise.
+ */
+bool SetVramHeapRange(uintptr_t base, size_t size);
 
 /**
  * Returns nullptr when there is no block of that size; callers fall back to main RAM.

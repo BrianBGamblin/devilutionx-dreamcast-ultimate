@@ -310,6 +310,7 @@ void StartHangWatchdog()
 			if ((code & 1024) != 0)
 				dc_index_verify = 0;
 			TestNoVideoReadAhead = (code & 2048) != 0;
+			TestVideoChipOn = (code & 8192) != 0;
 			std::printf("SAFE MODE from script: vram heap %s, page flip %s\n", DisableVramHeap ? "off" : "on", DisablePageFlip ? "off" : "on");
 		}
 		if (type == 'p') {

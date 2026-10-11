@@ -77,6 +77,8 @@ namespace dc {
 
 bool DisableVramHeap = false;
 bool DisablePageFlip = false;
+bool UseVideoChip = false;
+bool TestVideoChipOn = false;
 bool ShowHardwareReport = false;
 bool StartupReportShown = false;
 bool SafeDefaultsRequested = false;

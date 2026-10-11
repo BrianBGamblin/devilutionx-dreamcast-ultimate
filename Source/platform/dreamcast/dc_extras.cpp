@@ -94,6 +94,7 @@ void ApplyStartupOptions()
 		options.Dreamcast.vmuScreen.SetValue(true);
 		options.Dreamcast.videoMemory.SetValue(true);
 		options.Dreamcast.pageFlipping.SetValue(true);
+		options.Dreamcast.videoChip.SetValue(false);
 		options.Dreamcast.hardwareReport.SetValue(false);
 		options.Dreamcast.steady30.SetValue(false);
 		options.Dreamcast.framePacing.SetValue(DcFramePacing::Auto);
@@ -123,8 +124,14 @@ void ApplyStartupOptions()
 		DisablePageFlip = true;
 	if (*options.Dreamcast.hardwareReport && !StartupReportShown)
 		ShowStartupReport(LastVideoMemoryTest, /*wait=*/true);
+	UseVideoChip = *options.Dreamcast.videoChip || TestVideoChipOn;
+#ifdef DC_MEMTRACK
+	UseVideoChip = false; // the tracker's tables sit where the chip's buffers go
+#endif
 	// Now that it is settled whether video memory is used: the first things to go into it.
-	InitStreamBuffers();
+	// (With the video chip the heap moves first, once the display is set up: StartVideoChip.)
+	if (!UseVideoChip)
+		InitStreamBuffers();
 }
 
 void RumbleForDamage(int damage, int maxLife)
