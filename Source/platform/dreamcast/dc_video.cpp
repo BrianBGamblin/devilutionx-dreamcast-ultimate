@@ -611,8 +611,18 @@ inline uint32_t PackTexels(uint32_t upper, uint32_t lower)
  * 4 columns by 8 rows are 32 bytes in a row: one store queue block, built from eight words of
  * the picture. The 640 columns lie in the first 512x512 square and 128 columns of the second.
  */
-void ChipUpload(const uint8_t *pixels, pvr_ptr_t texture, const uint8_t *rowFirst, const uint8_t *rowEnd)
+/**
+ * Per texture, per 8 rows, a bit per 16 columns: that piece of the texture is all key colour.
+ * With the chip drawing the tiles most of the view is key colour frame after frame, and a
+ * piece that is all key in the frame and already all key in the texture is not copied again.
+ */
+uint64_t ChipKeyPieces[NumChipTextures][ScreenRows / 8];
+unsigned ChipPiecesCopied = 0;
+unsigned ChipPiecesSkipped = 0;
+
+void ChipUpload(const uint8_t *pixels, pvr_ptr_t texture, const uint8_t *rowFirst, const uint8_t *rowEnd, uint64_t *keyPieces, bool whole)
 {
+	constexpr uint32_t KeyWord = ChipKeyColour * 0x01010101U;
 	uint32_t *const base = sq_lock(texture);
 	for (int group = 0; group < ScreenRows / 8; group++) {
 		int first = RowBlocks;
@@ -628,6 +638,27 @@ void ChipUpload(const uint8_t *pixels, pvr_ptr_t texture, const uint8_t *rowFirs
 		const auto *r = reinterpret_cast<const uint32_t *>(pixels + group * 8 * ScreenCols) + first * 4;
 		const uint32_t rowBits = SpreadBits[group] << 6;
 		for (int block = first * 4; block < end * 4; block++, r++) {
+			if ((block & 3) == 0) {
+				// a new piece of 16 columns: all key colour, in the frame and in the texture?
+				uint32_t same = KeyWord;
+				for (int row = 0; row < 8; row++) {
+					const uint32_t *w = r + row * (ScreenCols / 4);
+					same &= w[0] & w[1] & w[2] & w[3];
+				}
+				const uint64_t bit = uint64_t { 1 } << (block >> 2);
+				if (same == KeyWord) {
+					if ((keyPieces[group] & bit) != 0 && !whole) {
+						ChipPiecesSkipped++;
+						block += 3;
+						r += 3;
+						continue;
+					}
+					keyPieces[group] |= bit;
+				} else {
+					keyPieces[group] &= ~bit;
+				}
+				ChipPiecesCopied++;
+			}
 			const uint32_t offset = static_cast<uint32_t>(block >> 7) * (512 * 512) + (rowBits | (SpreadBits[block & 127] << 5));
 			uint32_t *const sq = base + offset / 4;
 			const uint32_t r0 = r[0], r1 = r[160], r2 = r[320], r3 = r[480];
@@ -751,12 +782,16 @@ bool ChipPresent(const uint8_t *pixels)
 	const uint64_t ready = timer_us_gettime64();
 
 	// (one frame in 64 whole, as without the chip)
-	if (!PartialPresent || (FramesPresented & 63) == 0)
+	const bool whole = !PartialPresent || (FramesPresented & 63) == 0;
+	if (whole)
 		MarkEverything();
 	PartialPresent = false;
 	const int target = ChipTarget;
 	ChipTarget = (ChipTarget + 1) % NumChipTextures;
-	ChipUpload(pixels, ChipTexture[target], RowFirst[target], RowEnd[target]);
+	// (a whole frame also refreshes the other texture's key pieces the next time round)
+	if (whole)
+		std::memset(ChipKeyPieces, 0, sizeof(ChipKeyPieces));
+	ChipUpload(pixels, ChipTexture[target], RowFirst[target], RowEnd[target], ChipKeyPieces[target], false);
 	std::memset(RowFirst[target], RowBlocks, ScreenRows);
 	std::memset(RowEnd[target], 0, ScreenRows);
 	// The key colour is see-through only while there is a floor behind it.
@@ -837,6 +872,10 @@ void SetChipFloorWanted(bool wanted)
 	FloorWanted = wanted;
 }
 
+bool ChipMarkOn = false;
+uint32_t ChipTouched[15];
+unsigned ChipWallCounts[3];
+
 bool ChipWallsActive()
 {
 	return ChipFloorActive() && WallsWanted;
@@ -852,6 +891,8 @@ void ChipFloorBegin()
 	NumFloorQuads = 0;
 	WallOrder = 0;
 	std::memset(BinCount, 0, sizeof(BinCount));
+	std::memset(ChipTouched, 0, sizeof(ChipTouched));
+	std::memset(ChipWallCounts, 0, sizeof(ChipWallCounts));
 	FloorFrame++;
 }
 
@@ -967,6 +1008,14 @@ void ChipWallStats(unsigned *walls, unsigned *binRefused)
 	*walls = WallOrder;
 	*binRefused = BinRefused;
 	BinRefused = 0;
+}
+
+void ChipUploadStats(unsigned *copied, unsigned *skipped)
+{
+	*copied = ChipPiecesCopied;
+	*skipped = ChipPiecesSkipped;
+	ChipPiecesCopied = 0;
+	ChipPiecesSkipped = 0;
 }
 
 void ChipFloorStats(unsigned *quads, unsigned *uploads, unsigned *refused)

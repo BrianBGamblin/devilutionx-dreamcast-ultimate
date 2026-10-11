@@ -14,6 +14,9 @@
 #include "utils/attributes.h"
 #include "utils/clx_decode.hpp"
 #include "utils/static_vector.hpp"
+#ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_video.h"
+#endif
 
 #ifdef DEBUG_CLX
 #include <fmt/format.h>
@@ -223,6 +226,13 @@ void DoRenderBackwards(
 	const ClipX clipX = CalculateClipX(position.x, srcWidth, out);
 	if (clipX.width <= 0)
 		return;
+#ifdef __DREAMCAST__
+	if (dc::ChipMarkOn) {
+		const int x = out.region.x + position.x;
+		const int y = out.region.y + position.y;
+		dc::ChipMarkTouched(x, y - static_cast<int>(srcHeight) + 1, x + static_cast<int>(srcWidth) - 1, y);
+	}
+#endif
 	const RenderSrc srcForBackwards { src, src + srcSize, static_cast<uint_fast16_t>(srcWidth) };
 	if (static_cast<std::size_t>(clipX.width) == srcWidth) {
 		DoRenderBackwardsClipY(
@@ -407,6 +417,13 @@ void RenderClxOutline(const Surface &out, Point position, ClxSprite sprite, uint
 	UpdateOutlinePixelsCache<SkipColorIndexZero>(sprite);
 	--position.x;
 	position.y -= sprite.height();
+#ifdef __DREAMCAST__
+	if (dc::ChipMarkOn) {
+		const int x = out.region.x + position.x;
+		const int y = out.region.y + position.y;
+		dc::ChipMarkTouched(x, y, x + sprite.width() + 2, y + sprite.height() + 2);
+	}
+#endif
 	if (position.x >= 0 && position.x + sprite.width() + 2 < out.w()
 	    && position.y >= 0 && position.y + sprite.height() + 2 < out.h()) {
 		for (const auto &[x, y] : OutlinePixelsCache.outlinePixels) {

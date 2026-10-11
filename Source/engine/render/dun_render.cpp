@@ -22,6 +22,9 @@
 #include "levels/dun_tile.hpp"
 #include "options.h"
 #include "utils/attributes.h"
+#ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_video.h"
+#endif
 #ifdef DEBUG_STR
 #include "engine/render/text_render.hpp"
 #endif
@@ -1188,6 +1191,14 @@ DVL_ATTRIBUTE_HOT void RenderTileFrame(const Surface &out, const Lightmap &light
 	uint8_t *dst = out.at(static_cast<int>(position.x + clip.left), static_cast<int>(position.y - clip.bottom));
 	const uint16_t dstPitch = out.pitch();
 
+#ifdef __DREAMCAST__
+	if (dc::ChipMarkOn) {
+		const int x = out.region.x + position.x;
+		const int y = out.region.y + position.y;
+		dc::ChipMarkTouched(x, y - static_cast<int>(height) + 1, x + DunFrameWidth - 1, y);
+	}
+#endif
+
 #ifdef DUN_RENDER_STATS
 	++DunRenderStats[DunRenderType { tile, maskType }];
 #endif
@@ -1243,6 +1254,10 @@ void world_draw_black_tile(const Surface &out, int sx, int sy)
 #endif
 	const Clip clipLeft = CalculateClip(sx, sy, Width, TriangleHeight, out);
 	if (clipLeft.height <= 0) return;
+#ifdef __DREAMCAST__
+	if (dc::ChipMarkOn)
+		dc::ChipMarkTouched(out.region.x + sx, out.region.y + sy - static_cast<int>(TriangleHeight) + 1, out.region.x + sx + 2 * static_cast<int>(Width) - 1, out.region.y + sy);
+#endif
 	Clip clipRight;
 	clipRight.top = clipLeft.top;
 	clipRight.bottom = clipLeft.bottom;

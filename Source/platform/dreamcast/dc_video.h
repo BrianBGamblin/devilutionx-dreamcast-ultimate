@@ -164,6 +164,48 @@ void SetChipWallsWanted(bool wanted);
 bool ChipWallAdd(int slot, int x, int y);
 /** Wall pieces in this frame; pieces refused for want of room at their place since the last call. */
 void ChipWallStats(unsigned *walls, unsigned *binRefused);
+
+/**
+ * Which 32x32 squares of the screen the processor has painted into since the frame's view was
+ * filled with the key colour (one row of bits per 32 screen rows). A wall piece handed to the
+ * chip keys its shape out of the frame only where something was painted; elsewhere the key
+ * colour is still there and there is nothing to do. Everything that paints into the view while
+ * the tiles are being drawn must mark its box: sprites, outlines, tiles the processor paints.
+ */
+/** 16x8 pieces of the frame copied to the chip, and left out as unchanged key colour, since the last call. */
+void ChipUploadStats(unsigned *copied, unsigned *skipped);
+
+extern bool ChipMarkOn;
+extern uint32_t ChipTouched[15];
+/** This frame's wall pieces that the processor painted: in full darkness, see-through; and pieces keyed out of the frame. */
+extern unsigned ChipWallCounts[3];
+
+/** @param x0,y0,x1,y1 the box on the 640x480 screen, corners included */
+inline void ChipMarkTouched(int x0, int y0, int x1, int y1)
+{
+	if (x1 < 0 || y1 < 0 || x0 >= 640 || y0 >= 480)
+		return;
+	const unsigned col0 = x0 < 0 ? 0U : static_cast<unsigned>(x0) >> 5;
+	const unsigned col1 = x1 >= 640 ? 19U : static_cast<unsigned>(x1) >> 5;
+	const uint32_t mask = ((2U << col1) - 1) & ~((1U << col0) - 1);
+	const int row1 = y1 >= 480 ? 14 : y1 >> 5;
+	for (int row = y0 < 0 ? 0 : y0 >> 5; row <= row1; row++)
+		ChipTouched[row] |= mask;
+}
+
+inline bool ChipIsTouched(int x0, int y0, int x1, int y1)
+{
+	if (x1 < 0 || y1 < 0 || x0 >= 640 || y0 >= 480)
+		return false;
+	const unsigned col0 = x0 < 0 ? 0U : static_cast<unsigned>(x0) >> 5;
+	const unsigned col1 = x1 >= 640 ? 19U : static_cast<unsigned>(x1) >> 5;
+	const uint32_t mask = ((2U << col1) - 1) & ~((1U << col0) - 1);
+	const int row1 = y1 >= 480 ? 14 : y1 >> 5;
+	uint32_t any = 0;
+	for (int row = y0 < 0 ? 0 : y0 >> 5; row <= row1; row++)
+		any |= ChipTouched[row] & mask;
+	return any != 0;
+}
 /** For test output: triangles in the current frame; tiles made and triangles refused since the last call. */
 void ChipFloorStats(unsigned *quads, unsigned *uploads, unsigned *refused);
 /** For test output: pixels of the key colour in a frame (should be none while the game draws everything). */

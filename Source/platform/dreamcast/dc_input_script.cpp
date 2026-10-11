@@ -502,7 +502,12 @@ void PumpInputScript()
 				ChipWallStats(&walls, &binRefused);
 				std::printf("FLOOR by the chip: %u triangles in this frame; since the last line %u tiles made, %u triangles refused; key-colour pixels in the frame %u\n",
 				    quads - walls, uploads, refused, CountKeyPixels(GlobalBackBuffer().surface));
-				std::printf("WALLS by the chip: %u pieces in this frame; since the last line %u pieces refused where the screen square was full\n", walls, binRefused);
+				unsigned copied = 0;
+				unsigned skipped = 0;
+				ChipUploadStats(&copied, &skipped);
+				std::printf("FRAME to the chip since the last line: %u pieces copied, %u left out (key colour as before)\n", copied, skipped);
+				std::printf("WALLS by the chip: %u pieces in this frame, %u of them keyed out of the frame; painted by the processor: %u dark, %u see-through; since the last line %u pieces refused where the screen square was full\n",
+				    walls, ChipWallCounts[2], ChipWallCounts[0], ChipWallCounts[1], binRefused);
 			}
 			const struct mallinfo mi = mallinfo();
 			const VramHeapStats vram = GetVramHeapStats();

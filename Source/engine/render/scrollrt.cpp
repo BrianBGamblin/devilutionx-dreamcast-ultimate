@@ -598,7 +598,11 @@ int ChipTileSlot(const Lightmap &lightmap, TileType type, const uint8_t *src, in
 		static OwnedSurface tile { 32, 32 };
 		for (int y = 0; y < 32; y++)
 			std::memset(tile.at(0, y), dc::ChipKeyColour, 32);
+		// (painted into a buffer of its own, not into the view)
+		const bool marking = dc::ChipMarkOn;
+		dc::ChipMarkOn = false;
 		RenderTileFrame(tile, lightmap, Point { 0, bottomRow }, type, src, height, MaskType::Solid, tbl);
+		dc::ChipMarkOn = marking;
 		dc::ChipFloorStore(slot, tile.at(0, 0), tile.pitch());
 	}
 	return slot;
@@ -620,9 +624,10 @@ bool ChipFloorTriangle(const Surface &out, const Lightmap &lightmap, Point posit
 }
 
 /**
- * One solid wall piece to the video chip instead of into the frame. In the frame its shape is
- * filled with the key colour: whatever was painted there before (a monster further back, a
- * piece the processor had to paint) lies behind this piece and must not show through it.
+ * One solid wall piece to the video chip instead of into the frame. Where something was painted
+ * into the frame before (a monster further back, a piece the processor had to paint), the
+ * piece's shape is filled with the key colour there: that lies behind this piece and must not
+ * show through it.
  * @param position of its bottom row, as for RenderTileFrame
  * @return false: paint it as usual (no room, or in full darkness, where painting is a plain fill)
  */
@@ -633,14 +638,21 @@ bool ChipWallTile(const Surface &out, const Lightmap &lightmap, Point position, 
 	const int top = position.y - bottomRow;
 	if (position.x + 32 <= 0 || position.x >= out.w() || position.y < 0 || top >= out.h())
 		return true; // out of view: nothing to paint either
-	if (lightmap.isFullyDarkLightTable(tbl))
+	if (lightmap.isFullyDarkLightTable(tbl)) {
+		dc::ChipWallCounts[0]++;
 		return false;
+	}
 	const int slot = ChipTileSlot(lightmap, type, src, height, bottomRow, tbl);
 	if (slot < 0)
 		return false;
-	if (!dc::ChipWallAdd(slot, out.region.x + position.x, out.region.y + top))
+	const int x = out.region.x + position.x;
+	const int y = out.region.y + top;
+	if (!dc::ChipWallAdd(slot, x, y))
 		return false;
-	RenderTileShape(out, lightmap, position, type, src, height, dc::ChipKeyColour);
+	if (dc::ChipIsTouched(x, y, x + 31, y + 31)) {
+		dc::ChipWallCounts[2]++;
+		RenderTileShape(out, lightmap, position, type, src, height, dc::ChipKeyColour);
+	}
 	return true;
 }
 
@@ -648,8 +660,12 @@ bool ChipWallTile(const Surface &out, const Lightmap &lightmap, Point position, 
 bool ChipWallPiece(const Surface &out, const Lightmap &lightmap, Point position, LevelCelBlock levelCelBlock, MaskType maskType, const uint8_t *tbl)
 {
 	// see-through pieces are mixed with what is in the frame: the processor's work
-	if (!ChipWallNow || maskType != MaskType::Solid)
+	if (!ChipWallNow)
 		return false;
+	if (maskType != MaskType::Solid) {
+		dc::ChipWallCounts[1]++;
+		return false;
+	}
 	const TileType tileType = levelCelBlock.type();
 	return ChipWallTile(out, lightmap, position, tileType, GetDunFrame(pDungeonCels.get(), levelCelBlock.frame()),
 	    (tileType == TileType::LeftTriangle || tileType == TileType::RightTriangle) ? DunFrameTriangleHeight : DunFrameHeight, tbl);
@@ -1516,9 +1532,15 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 		paletteTransparencyLookupBlack16[key | (static_cast<unsigned>(key) << 8U)] = static_cast<uint16_t>(key | (static_cast<unsigned>(key) << 8U));
 	}
 #endif
+#ifdef __DREAMCAST__
+	dc::ChipMarkOn = ChipWallNow;
+#endif
 	DrawFloor(out, lightmap, position, Point {} + offset, rows, columns);
 	DrawTileContent(out, lightmap, position, Point {} + offset, rows, columns);
 	DrawOOB(out, lightmap, position, Point {} + offset, rows, columns);
+#ifdef __DREAMCAST__
+	dc::ChipMarkOn = false;
+#endif
 
 	if (*GetOptions().Graphics.zoom) {
 		Zoom(fullOut.subregionY(0, gnViewportHeight));
