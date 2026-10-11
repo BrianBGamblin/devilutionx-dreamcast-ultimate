@@ -40,6 +40,8 @@ struct ReadAhead {
 	mutex_t ioMutex = MUTEX_INITIALIZER;
 	kthread_t *thread = nullptr;
 	volatile bool quit = false;
+	/** About to be closed (AbandonReadAhead): seeks and reads no longer wait for the drive. */
+	volatile bool abandoned = false;
 
 	size_t head = 0;  // ring index of the next byte to hand out
 	size_t count = 0; // bytes in the ring
@@ -182,7 +184,7 @@ int Read(SDL_RWops *context, void *ptr, int size, int maxnum)
 		}
 		if (got != 0)
 			continue;
-		if (atEnd)
+		if (atEnd || ra->abandoned)
 			break;
 		// The ring ran dry: the drive has been busy elsewhere for longer than it holds.
 		if (!waited) {
@@ -197,6 +199,8 @@ int Read(SDL_RWops *context, void *ptr, int size, int maxnum)
 int Seek(SDL_RWops *context, int offset, int whence)
 {
 	ReadAhead *ra = Self(context);
+	if (ra->abandoned)
+		return offset < 0 ? 0 : offset;
 	// (the reader's position in the file is behind the ring's by what the small buffer holds)
 	const int64_t localStart = ra->readPos - static_cast<int64_t>(ra->localLen);
 	int64_t target = offset;
@@ -306,6 +310,7 @@ SDL_RWops *WrapWithReadAhead(SDL_RWops *inner)
 	ra.inUse = true;
 	ra.inner = inner;
 	ra.quit = false;
+	ra.abandoned = false;
 	ra.head = 0;
 	ra.count = 0;
 	ra.readPos = 0;
@@ -349,6 +354,13 @@ SDL_RWops *WrapWithReadAhead(SDL_RWops *inner)
 		thd_sleep(5);
 	}
 	return wrapped;
+}
+
+void AbandonReadAhead(bool music)
+{
+	ReadAhead &ra = Buffers[music ? 0 : 1];
+	if (ra.inUse)
+		ra.abandoned = true;
 }
 
 void InitStreamBuffers()

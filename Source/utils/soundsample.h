@@ -101,6 +101,11 @@ public:
 
 	void Mute();
 	void Unmute();
+#ifdef __DREAMCAST__
+	/** Fades out and stops asking for data (a stream then leaves the drive alone); and back. */
+	void Pause(int fadeMs);
+	void Resume(int fadeMs);
+#endif
 
 	/**
 	 * @return Audio duration in ms

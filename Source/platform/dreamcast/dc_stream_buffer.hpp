@@ -32,6 +32,14 @@ SDL_RWops *WrapWithReadAhead(SDL_RWops *inner);
  */
 void InitStreamBuffers();
 
+/**
+ * The music (or the speech) is about to be stopped for good. The audio library rewinds a stream
+ * before it lets go of it, with the audio lock held: a seek to the start of the file and a
+ * wait for the drive, during which the sound thread could not run and the sound chip repeated
+ * its last moment. After this call the stream's seeks and reads return at once.
+ */
+void AbandonReadAhead(bool music);
+
 /** Test scripts: play videos without the read-ahead (to compare). */
 extern bool TestNoVideoReadAhead;
 

@@ -3,6 +3,9 @@
  *
  * Implementation of functions setting up the audio pipeline.
  */
+#ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_stream_buffer.hpp"
+#endif
 #include "engine/sound.h"
 
 #include <algorithm>
@@ -358,6 +361,9 @@ _music_id GetLevelMusic(dungeon_type dungeonType)
 
 void music_stop()
 {
+#ifdef __DREAMCAST__
+	dc::AbandonReadAhead(/*music=*/true);
+#endif
 	music.Release();
 	sgnMusicTrack = NUM_MUSIC;
 }
@@ -409,6 +415,18 @@ void DcMusicStartFaded(_music_id nTrack)
 		return;
 	music.SetVolume(VOLUME_MIN, VOLUME_MIN, VOLUME_MAX);
 	MusicFadeStartMs = 1;
+}
+
+void DcMusicPauseForLoad()
+{
+	if (music.IsLoaded())
+		music.Pause(250);
+}
+
+void DcMusicResumeAfterLoad()
+{
+	if (music.IsLoaded())
+		music.Resume(1500);
 }
 
 void DcMusicFadeUpdate()

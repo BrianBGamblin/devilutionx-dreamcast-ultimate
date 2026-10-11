@@ -56,6 +56,7 @@
 #ifdef __DREAMCAST__
 #include "platform/dreamcast/dc_extras.hpp"
 #include "platform/dreamcast/dc_perf.hpp"
+#include "platform/dreamcast/dc_video.h"
 #endif
 #include "engine/sound.h"
 #include "game_mode.hpp"
@@ -2688,8 +2689,31 @@ void SetCursorPos(Point position)
 		SDL_WarpMouseInWindow(ghMainWnd, position.x, position.y);
 }
 
+#ifdef __DREAMCAST__
+bool DcDeferMusic = false;
+_music_id DcDeferredMusic = NUM_MUSIC;
+
+void DcStartDeferredMusic()
+{
+	DcDeferMusic = false;
+	if (DcDeferredMusic == NUM_MUSIC || DcDeferredMusic == sgnMusicTrack) {
+		// the same music goes on
+		DcDeferredMusic = NUM_MUSIC;
+		DcMusicResumeAfterLoad();
+		return;
+	}
+	const _music_id track = DcDeferredMusic;
+	DcDeferredMusic = NUM_MUSIC;
+	if (sgnMusicTrack != track)
+		DcMusicStartFaded(track);
+}
+#endif
+
 void FreeGameMem()
 {
+#ifdef __DREAMCAST__
+	dc::ChipFloorReset(); // its tiles are named by their place in pDungeonCels
+#endif
 	pDungeonCels = nullptr;
 #ifdef DEVILUTIONX_LIT_TILE_CACHE
 	FreeLitTileCache();
@@ -3101,8 +3125,15 @@ void LoadGameLevelStartMusic(_music_id neededTrack)
 {
 #ifdef __DREAMCAST__
 	// The music comes up with the picture instead of starting at full volume on a black screen.
-	if (sgnMusicTrack != neededTrack)
-		DcMusicStartFaded(neededTrack);
+	// Inside a loading screen the drive still has work after this point, and a stream that
+	// starts then runs dry at once (the sound thread waits for it, and everything stutters):
+	// the music starts when the load is over (DcStartDeferredMusic).
+	if (sgnMusicTrack != neededTrack) {
+		if (DcDeferMusic)
+			DcDeferredMusic = neededTrack;
+		else
+			DcMusicStartFaded(neededTrack);
+	}
 #else
 	if (sgnMusicTrack != neededTrack)
 		music_start(neededTrack);

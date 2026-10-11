@@ -36,6 +36,7 @@
 #ifdef __DREAMCAST__
 #include "platform/dreamcast/dc_perf.hpp"
 #include "platform/dreamcast/dc_video.h"
+#include "utils/palette_blending.hpp"
 #endif
 #include "engine/render/light_render.hpp"
 #include "engine/render/text_render.hpp"
@@ -712,6 +713,35 @@ void DrawCell(const Surface &out, const Lightmap lightmap, Point tilePosition, P
 #endif
 }
 
+#ifdef __DREAMCAST__
+/** This frame's floor goes to the video chip. */
+bool ChipFloorNow = false;
+
+/**
+ * One floor triangle to the video chip instead of into the frame (dc_video.h).
+ * @return false: the chip has no room for it this frame, paint it as usual
+ */
+bool ChipFloorTriangle(const Surface &out, const Lightmap &lightmap, Point position, TileType type, const uint8_t *src, const uint8_t *tbl)
+{
+	// a tile in full darkness is black: nothing to draw, the background shows
+	if (lightmap.isFullyDarkLightTable(tbl))
+		return true;
+	bool needsPixels = false;
+	const int slot = dc::ChipFloorSlot(src, tbl, &needsPixels);
+	if (slot < 0)
+		return false;
+	if (needsPixels) {
+		static OwnedSurface tile { 32, 32 };
+		for (int y = 0; y < 32; y++)
+			std::memset(tile.at(0, y), dc::ChipKeyColour, 32);
+		RenderTileFrame(tile, lightmap, Point { 0, 31 }, type, src, DunFrameTriangleHeight, MaskType::Solid, tbl);
+		dc::ChipFloorStore(slot, tile.at(0, 0), tile.pitch());
+	}
+	dc::ChipFloorAdd(slot, out.region.x + position.x, out.region.y + position.y - 31);
+	return true;
+}
+#endif
+
 /**
  * @brief Render a floor tile.
  * @param out Target buffer
@@ -733,6 +763,9 @@ void DrawFloorTile(const Surface &out, const Lightmap &lightmap, Point tilePosit
 	{
 		const LevelCelBlock levelCelBlock { DPieceMicros[levelPieceId].mt[0] };
 		if (levelCelBlock.hasValue()) {
+#ifdef __DREAMCAST__
+			if (!ChipFloorNow || !ChipFloorTriangle(out, lightmap, targetBufferPosition, TileType::LeftTriangle, GetDunFrame(pDungeonCels.get(), levelCelBlock.frame()), tbl))
+#endif
 			RenderTileFrame(out, lightmap, targetBufferPosition, TileType::LeftTriangle,
 			    GetDunFrame(pDungeonCels.get(), levelCelBlock.frame()), DunFrameTriangleHeight, MaskType::Solid, tbl);
 		}
@@ -740,6 +773,9 @@ void DrawFloorTile(const Surface &out, const Lightmap &lightmap, Point tilePosit
 	{
 		const LevelCelBlock levelCelBlock { DPieceMicros[levelPieceId].mt[1] };
 		if (levelCelBlock.hasValue()) {
+#ifdef __DREAMCAST__
+			if (!ChipFloorNow || !ChipFloorTriangle(out, lightmap, targetBufferPosition + RightFrameDisplacement, TileType::RightTriangle, GetDunFrame(pDungeonCels.get(), levelCelBlock.frame()), tbl))
+#endif
 			RenderTileFrame(out, lightmap, targetBufferPosition + RightFrameDisplacement, TileType::RightTriangle,
 			    GetDunFrame(pDungeonCels.get(), levelCelBlock.frame()), DunFrameTriangleHeight, MaskType::Solid, tbl);
 		}
@@ -1356,6 +1392,31 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 	    out.at(0, 0), out.pitch(), LightTables, FullyLitLightTable, FullyDarkLightTable,
 	    dLight, MicroTileLen);
 
+#ifdef __DREAMCAST__
+	// The video chip draws the floor: the game's frame gets the key colour where the floor
+	// would be, and everything else is painted over that as always. (Not with Zoom, which
+	// draws small and enlarges; not in town, whose tiles are too many for the chip's memory.)
+	ChipFloorNow = dc::ChipFloorActive() && !*GetOptions().Graphics.zoom && leveltype != DTYPE_TOWN;
+	dc::ChipFloorBegin();
+	if (ChipFloorNow) {
+		for (int y = 0; y < out.h(); y++)
+			std::memset(out.at(0, y), dc::ChipKeyColour, out.w());
+		// What the game blends with the picture underneath (see-through walls, spells, the dark
+		// boxes behind text) would blend with the key colour where the floor is. Over the key a
+		// blended pixel is put down solid, and darkening the key leaves the key (the floor
+		// shows undarkened there).
+		const uint8_t key = dc::ChipKeyColour;
+		for (unsigned i = 0; i < 256; i++) {
+			paletteTransparencyLookup[key][i] = static_cast<uint8_t>(i);
+			paletteTransparencyLookup[i][key] = static_cast<uint8_t>(i);
+			const unsigned dark = paletteTransparencyLookup[0][i];
+			paletteTransparencyLookupBlack16[key | (i << 8U)] = static_cast<uint16_t>(key | (dark << 8U));
+			paletteTransparencyLookupBlack16[i | (static_cast<unsigned>(key) << 8U)] = static_cast<uint16_t>(dark | (static_cast<unsigned>(key) << 8U));
+		}
+		paletteTransparencyLookup[key][key] = key;
+		paletteTransparencyLookupBlack16[key | (static_cast<unsigned>(key) << 8U)] = static_cast<uint16_t>(key | (static_cast<unsigned>(key) << 8U));
+	}
+#endif
 	DrawFloor(out, lightmap, position, Point {} + offset, rows, columns);
 	DrawTileContent(out, lightmap, position, Point {} + offset, rows, columns);
 	DrawOOB(out, lightmap, position, Point {} + offset, rows, columns);

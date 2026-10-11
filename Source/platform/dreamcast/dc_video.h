@@ -134,6 +134,30 @@ bool StartVideoChip();
 /** For test output. */
 bool VideoChipRunning();
 
+/**
+ * The chip draws the dungeon floor (with the chip on, and unless switched off for a test).
+ * The game then leaves the floor out of its frame: it fills the view with ChipKeyColour before
+ * drawing (the chip shows its floor through those pixels), and for every floor triangle asks
+ * for the texture slot of that tile in that light (ChipFloorSlot; needsPixels: draw the tile
+ * into a 32x32 buffer of the key colour and hand it over with ChipFloorStore), then says
+ * where it goes (ChipFloorAdd, top left corner on the 640x480 screen). A slot of -1: no room
+ * this frame, draw the triangle the usual way.
+ */
+constexpr uint8_t ChipKeyColour = 255;
+bool ChipFloorActive();
+void SetChipFloorWanted(bool wanted);
+/** A new game frame starts: forget the last frame's floor. */
+void ChipFloorBegin();
+/** The level's tiles are gone, or a screen without a dungeon follows. */
+void ChipFloorReset();
+int ChipFloorSlot(const uint8_t *src, const uint8_t *tbl, bool *needsPixels);
+void ChipFloorStore(int slot, const uint8_t *pixels, int pitch);
+void ChipFloorAdd(int slot, int x, int y);
+/** For test output: triangles in the current frame; tiles made and triangles refused since the last call. */
+void ChipFloorStats(unsigned *quads, unsigned *uploads, unsigned *refused);
+/** For test output: pixels of the key colour in a frame (should be none while the game draws everything). */
+unsigned CountKeyPixels(const SDL_Surface *src);
+
 /** Something else wrote to the screen (a report): every row is converted again. */
 void InvalidateScreen();
 

@@ -10,6 +10,7 @@
 #include "dc_save_store.hpp"
 #include "dc_stream_buffer.hpp"
 #include "dc_vram_heap.hpp"
+#include "engine/dx.h"
 #include "engine/render/dun_render.hpp"
 
 namespace devilution {
@@ -73,6 +74,7 @@ std::vector<ScriptEntry> Script;
 bool Loaded = false;
 Uint32 StartTicks = 0;
 volatile uint64_t LastPollMs = 0;
+bool TestHeapProbe = false;
 uint32_t TestSeed = 0;
 // `f` command in progress: frame count and time at its start, and when it ends (0 = none)
 uint32_t FpsStartFrames = 0;
@@ -360,6 +362,9 @@ void StartHangWatchdog()
 				dc_index_verify = 0;
 			TestNoVideoReadAhead = (code & 2048) != 0;
 			TestVideoChipOn = (code & 8192) != 0;
+			// 16384: the chip shows the frame but the processor still draws the floor (step 1)
+			SetChipFloorWanted((code & 16384) == 0);
+			TestHeapProbe = (code & 32768) != 0;
 			std::printf("SAFE MODE from script: vram heap %s, page flip %s\n", DisableVramHeap ? "off" : "on", DisablePageFlip ? "off" : "on");
 		}
 		if (type == 'p') {
@@ -428,6 +433,38 @@ void PumpInputScript()
 		if (entry.done || now < entry.ms)
 			continue;
 		if (entry.type == 'm') {
+			if (TestHeapProbe) {
+				// Is anything writing into the video-memory heap? A large block of it holds a pattern.
+				static uint32_t *probe = nullptr;
+				static size_t words = 0;
+				if (probe == nullptr) {
+					const VramHeapStats stats = GetVramHeapStats();
+					words = (stats.largestFree - 65536) / 4;
+					probe = static_cast<uint32_t *>(VramAlloc(words * 4));
+					for (size_t i = 0; probe != nullptr && i < words; i++)
+						probe[i] = static_cast<uint32_t>(i) * 2654435761U;
+					std::printf("PROBE set at %p, %u KB\n", static_cast<void *>(probe), static_cast<unsigned>(words * 4 / 1024));
+				} else {
+					size_t bad = 0, first = 0, last = 0;
+					for (size_t i = 0; i < words; i++) {
+						if (probe[i] != static_cast<uint32_t>(i) * 2654435761U) {
+							if (bad == 0)
+								first = i;
+							last = i;
+							bad++;
+						}
+					}
+					std::printf("PROBE %u words changed, first at %p, last at %p\n", static_cast<unsigned>(bad), static_cast<void *>(probe + first), static_cast<void *>(probe + last));
+				}
+			}
+			{
+				unsigned quads = 0;
+				unsigned uploads = 0;
+				unsigned refused = 0;
+				ChipFloorStats(&quads, &uploads, &refused);
+				std::printf("FLOOR by the chip: %u triangles in this frame; since the last line %u tiles made, %u triangles refused; key-colour pixels in the frame %u\n",
+				    quads, uploads, refused, CountKeyPixels(GlobalBackBuffer().surface));
+			}
 			const struct mallinfo mi = mallinfo();
 			const VramHeapStats vram = GetVramHeapStats();
 			std::printf("MEM t=%u arena=%d used=%d free=%d game_stack_peak=%u vram_used=%u vram_free=%u vram_largest=%u\n", static_cast<unsigned>(now), mi.arena, mi.uordblks, mi.fordblks,
@@ -511,6 +548,11 @@ void PumpInputScript()
 #endif
 				entry.done = true;
 				continue;
+			}
+			if (entry.code == 4) {
+				// what a game that hangs looks like after a minute and a half
+				for (volatile uint32_t spin = 0;; spin = spin + 1) {
+				}
 			}
 			if (entry.code == 3) {
 				// what a processor fault looks like on screen: an instruction that does not exist

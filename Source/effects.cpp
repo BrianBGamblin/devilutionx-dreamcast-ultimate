@@ -3,6 +3,9 @@
  *
  * Implementation of functions for loading and playing sounds.
  */
+#ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_stream_buffer.hpp"
+#endif
 #include "effects.h"
 
 #include <cstring>
@@ -720,6 +723,9 @@ void stream_stop()
 	PendingStreamSfx = nullptr;
 #endif
 	if (sgpStreamSFX != nullptr) {
+#ifdef __DREAMCAST__
+		dc::AbandonReadAhead(/*music=*/false);
+#endif
 		sgpStreamSFX->pSnd = nullptr;
 		sgpStreamSFX = nullptr;
 	}
