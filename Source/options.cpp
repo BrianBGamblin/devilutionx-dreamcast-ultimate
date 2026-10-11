@@ -841,6 +841,7 @@ DreamcastOptions::DreamcastOptions()
     , vmuScreen("VMU Screen", OptionEntryFlags::None, N_("VMU Screen"), N_("Shows your life and mana on the memory card's screen."), true)
     , videoMemory("Video Memory", OptionEntryFlags::CantChangeInGame, N_("Use Video Memory"), N_("Keeps sounds and death animations in spare video memory. Turn off only if sounds or corpses look or sound wrong; deep levels will then run out of memory. Takes effect at the next start."), true)
     , pageFlipping("Page Flipping", OptionEntryFlags::CantChangeInGame, N_("Page Flipping"), N_("Draws without tearing. Turn off only if the picture is wrong. Takes effect at the next start."), true)
+    , backgroundSounds("Background Sounds", OptionEntryFlags::None, N_("Background Sounds"), N_("A sound heard for the first time loads while the game goes on, and plays a moment late. Off: the game waits for it, as earlier discs did."), true)
     , videoChip("Video Chip", OptionEntryFlags::CantChangeInGame, N_("Video Chip"), N_("The Dreamcast's video chip puts the picture on screen instead of the processor. Experimental. Takes effect at the next start."), false)
     , hardwareReport("Hardware Report", OptionEntryFlags::CantChangeInGame, N_("Hardware Report"), N_("Shows a report about your console and memory card every time the game starts."), false)
     , framePacing("Frame Pacing", OptionEntryFlags::None, N_("Frame Pacing"), N_("How long each picture stays on screen. Auto shows every picture for the same time when the console cannot keep up (30 or 20 a second, as the scene allows): evenly paced motion instead of a few more, uneven frames. OFF shows them as fast as they come."), DcFramePacing::Auto,
@@ -872,6 +873,7 @@ std::vector<OptionEntryBase *> DreamcastOptions::GetEntries()
 		&vmuScreen,
 		&videoMemory,
 		&pageFlipping,
+		&backgroundSounds,
 		&videoChip,
 		&hardwareReport,
 	};

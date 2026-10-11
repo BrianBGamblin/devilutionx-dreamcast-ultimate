@@ -6,6 +6,7 @@
 #ifdef __DREAMCAST__
 
 #include "dc_perf.hpp"
+#include "dc_video.h"
 
 #include <cstdio>
 #include <malloc.h>
@@ -145,10 +146,11 @@ void DrawPerfMeter(const Surface &out)
 	const unsigned spareKb = static_cast<unsigned>(((heapTop < HeapLimit ? HeapLimit - heapTop : 0) + static_cast<uintptr_t>(mi.fordblks)) / 1024);
 	const unsigned usedKb = static_cast<unsigned>(mi.uordblks) / 1024;
 	const VramHeapStats vram = GetVramHeapStats();
-	std::snprintf(text, sizeof(text), "ram %u.%u used %u.%u spare  vram %u.%u of %u.%u MB",
+	std::snprintf(text, sizeof(text), "ram %u.%u used %u.%u spare  vram %u.%u of %u.%u MB%s",
 	    usedKb / 1024, usedKb % 1024 * 10 / 1024, spareKb / 1024, spareKb % 1024 * 10 / 1024,
 	    static_cast<unsigned>(vram.used / 1048576), static_cast<unsigned>(vram.used % 1048576 * 10 / 1048576),
-	    static_cast<unsigned>((vram.used + vram.free) / 1048576), static_cast<unsigned>((vram.used + vram.free) % 1048576 * 10 / 1048576));
+	    static_cast<unsigned>((vram.used + vram.free) / 1048576), static_cast<unsigned>((vram.used + vram.free) % 1048576 * 10 / 1048576),
+	    VideoChipRunning() ? "  chip" : "");
 	DrawString(out, text, Point { Left, Top + rows + 2 }, { .flags = UiFlags::ColorWhite });
 
 	// Sound: buffers handed to the sound chip too late (each one is heard), the longest gap

@@ -95,6 +95,7 @@ void ApplyStartupOptions()
 		options.Dreamcast.videoMemory.SetValue(true);
 		options.Dreamcast.pageFlipping.SetValue(true);
 		options.Dreamcast.videoChip.SetValue(false);
+		options.Dreamcast.backgroundSounds.SetValue(true);
 		options.Dreamcast.hardwareReport.SetValue(false);
 		options.Dreamcast.steady30.SetValue(false);
 		options.Dreamcast.framePacing.SetValue(DcFramePacing::Auto);

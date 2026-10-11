@@ -363,7 +363,7 @@ void StartSfxLoadThread()
 /** Whether a sound that is not loaded is fetched in the background (in play) or at once. */
 bool LoadsInBackground()
 {
-	return gbRunGame && !BackgroundLoadsPaused;
+	return gbRunGame && !BackgroundLoadsPaused && *GetOptions().Dreamcast.backgroundSounds;
 }
 
 void RequestSfxLoad(TSFX *sfx, bool stream, int volume, int pan, int userVolume)

@@ -27,6 +27,7 @@ void DcBackgroundSoundStats(unsigned *loads, unsigned *late, unsigned *stackPeak
 #include <vector>
 
 #include <SDL.h>
+#include <arch/irq.h>
 #include <arch/timer.h>
 #include <kos/thread.h>
 #include <dc/maple.h>
@@ -94,6 +95,53 @@ void *WatchdogThread(void *)
 		thd_pslist(std::printf);
 	}
 	return nullptr;
+}
+
+// On a console: when the game has not come round its main loop for a minute and a half (the
+// longest load is a third of that), every thread and where it stands goes on the screen, and
+// the console stays that way. Runs ahead of everything, so a thread that spins cannot keep it
+// from waking; it sleeps otherwise.
+int ShowThreadLine(kthread_t *thread, void *)
+{
+	static const char *const States[] = { "zombie", "RUNNING", "ready", "waiting", "finished" };
+	const unsigned state = static_cast<unsigned>(thread->state);
+	ScreenReportLine("%-10.10s %-8s pc %08lx pr %08lx", thread->label, state < 5 ? States[state] : "?",
+	    static_cast<unsigned long>(thread->context.pc), static_cast<unsigned long>(thread->context.pr));
+	return 0;
+}
+
+void *ConsoleWatchdogThread(void *)
+{
+	constexpr uint64_t QuietMs = 90000;
+	for (;;) {
+		thd_sleep(3000);
+		const uint64_t last = LastPollMs;
+		const uint64_t now = timer_ms_gettime64();
+		if (last == 0 || now - last < QuietMs)
+			continue;
+		const int irq = irq_disable();
+		const struct mallinfo mi = mallinfo();
+		ScreenReportBegin();
+		ScreenReportLine("Diablo for Dreamcast stopped (no progress)");
+		ScreenReportLine("heap %d KB used, %d KB free", mi.uordblks / 1024, mi.fordblks / 1024);
+		thd_each(ShowThreadLine, nullptr);
+		ScreenReportLine("Please photograph this screen.");
+		for (;;) {
+		}
+		irq_restore(irq);
+	}
+	return nullptr;
+}
+
+void StartConsoleWatchdog()
+{
+	LastPollMs = timer_ms_gettime64();
+	kthread_attr_t attr {};
+	attr.stack_size = 16 * 1024;
+	attr.prio = PRIO_DEFAULT - 8;
+	attr.label = "watchscrn";
+	attr.create_detached = true;
+	thd_create_ex(&attr, ConsoleWatchdogThread, nullptr);
 }
 
 // Sampling profiler: every 10 ms, records where each thread is - program counter, return address,
@@ -274,6 +322,7 @@ uint32_t TestGameSeed()
 
 void StartHangWatchdog()
 {
+	StartConsoleWatchdog();
 	FILE *f = std::fopen("/cd/input.txt", "r");
 	if (f == nullptr)
 		return;

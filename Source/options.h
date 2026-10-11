@@ -905,6 +905,8 @@ struct DreamcastOptions : OptionCategoryBase {
 	OptionEntryBoolean videoMemory;
 	/** Tear-free picture through three frame buffers (dc_video.cpp). Next start. */
 	OptionEntryBoolean pageFlipping;
+	/** Sounds not yet in memory load on a second thread during play (effects.cpp); off: at once, as before disc 5. */
+	OptionEntryBoolean backgroundSounds;
 	/** The PowerVR chip shows the picture (dc_video.h, StartVideoChip). Next start. */
 	OptionEntryBoolean videoChip;
 	/** Show the hardware report (dc_diag.hpp) at every start. */
