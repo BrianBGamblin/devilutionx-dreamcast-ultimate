@@ -4,6 +4,7 @@
  * Implementation of functions for handling the engines color palette.
  */
 #include "engine/palette.h"
+#include "engine/sound.h"
 
 #include <algorithm>
 #include <array>
@@ -303,6 +304,9 @@ void PaletteFadeIn(int fr, const std::array<SDL_Color, 256> &srcPalette)
 			}
 			ApplyFadeLevel(i, system_palette.data(), palette.data());
 			SystemPaletteUpdated();
+#ifdef __DREAMCAST__
+			DcMusicFadeUpdate();
+#endif
 
 			// We can skip hardware cursor update for fade level 0 (everything is black).
 			if (i != 0 && IsHardwareCursor()) {

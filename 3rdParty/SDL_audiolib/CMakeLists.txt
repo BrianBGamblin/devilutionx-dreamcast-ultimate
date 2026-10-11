@@ -51,3 +51,9 @@ add_library(SDL_audiolib::SDL_audiolib ALIAS SDL_audiolib)
 
 # External library, disable warnings.
 target_compile_options(SDL_audiolib PRIVATE -w)
+
+# Dreamcast: the mixer runs all the time on its own thread (about a tenth of the console's
+# processor when built for size).
+if(DREAMCAST)
+  target_compile_options(SDL_audiolib PRIVATE -O2)
+endif()

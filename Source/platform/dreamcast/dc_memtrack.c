@@ -10,6 +10,8 @@
  * The tables (about 450 KB) live in the top 512 KB of video memory (see dc_vram_heap.hpp), so
  * the tracker does not change how much main RAM the game has. Built only with DC_MEMTRACK=1.
  */
+#include <stdint.h>
+
 #ifdef DC_MEMTRACK
 
 #include <malloc.h>
@@ -192,6 +194,10 @@ void *__wrap_realloc(void *old, size_t size)
 void __wrap_free(void *p)
 {
 	Remove(p);
+	/* What is freed is overwritten, so that anything still using it shows: a console faults on
+	   the stale pointers in it, an emulator does not. */
+	if (p != NULL)
+		memset(p, 0xDD, malloc_usable_size(p));
 	__real_free(p);
 }
 
@@ -218,7 +224,7 @@ void dc_memtrack_dump(void)
  * site) and one `MH` line per 256 KB of address space for the smaller ones. For finding what
  * splits the heap when a large file will not fit although enough is free in total.
  */
-void dc_memtrack_layout(void)
+void dc_memtrack_layout_whole(void)
 {
 	static uint32_t smallCount[64];
 	static uint32_t smallBytes[64];
@@ -247,14 +253,45 @@ void dc_memtrack_layout(void)
 	printf("ML end\n");
 }
 
+/*
+ * Every live block in the upper part of the heap (the top `span` bytes below the heap's end),
+ * with where it was allocated from. Called when a level has just been unloaded: what is
+ * still up there then is what stands in the way of the next level's largest file.
+ * tools/addr.py names the addresses.
+ */
+void dc_memtrack_layout(uint32_t span)
+{
+	extern void *sbrk(ptrdiff_t);
+	const uint32_t top = (uint32_t)(uintptr_t)sbrk(0);
+	const uint32_t from = top - span;
+	unsigned shown = 0;
+	printf("ML begin heap top %08lx, blocks above %08lx\n", (unsigned long)top, (unsigned long)from);
+	for (uint32_t i = 0; i < MT_SLOTS && shown < 600; i++) {
+		if (SlotPtr[i] <= MT_TOMBSTONE || SlotPtr[i] < from)
+			continue;
+		const MtSite *s = &Sites[SlotSite[i]];
+		printf("ML %08lx %u", (unsigned long)SlotPtr[i], (unsigned)SlotSize[i]);
+		for (int d = 0; d < MT_DEPTH; d++)
+			printf(" %08lx", (unsigned long)s->addr[d]);
+		printf("\n");
+		shown++;
+	}
+	printf("ML end\n");
+}
+
 #else
 
 void dc_memtrack_dump(void)
 {
 }
 
-void dc_memtrack_layout(void)
+void dc_memtrack_layout_whole(void)
 {
+}
+
+void dc_memtrack_layout(uint32_t span)
+{
+	(void)span;
 }
 
 #endif

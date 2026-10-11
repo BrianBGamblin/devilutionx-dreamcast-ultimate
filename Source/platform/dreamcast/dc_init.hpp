@@ -49,6 +49,14 @@ const char *GetVmuPath();
 extern bool DisableVramHeap;
 extern bool DisablePageFlip;
 /**
+ * The video chip (PowerVR) shows the picture instead of the processor writing it to the
+ * screen (dc_video.h, StartVideoChip). From the Video Chip setting; decided once, at start-up,
+ * because the chip takes video memory for itself and the heap there has to move.
+ */
+extern bool UseVideoChip;
+/** Test scripts: as if the Video Chip setting were on. */
+extern bool TestVideoChipOn;
+/**
  * Hold B at start-up for a hardware report on screen (press A to go on). It also appears by
  * itself, for six seconds, when the video-memory test fails and the heap there is turned off.
  */
@@ -61,6 +69,16 @@ extern bool SafeDefaultsRequested;
 extern bool TestHandPointerOn;
 /** Test scripts: turn the Steady 30 FPS setting on for this run. */
 extern bool TestSteady30On;
+/** Test scripts: Frame Pacing off, so a benchmark measures what the console can do. */
+extern bool TestPacingOff;
+/** Test scripts: turn the Zoom setting on; apply the flicker filter on a VGA display too. */
+extern bool TestZoomOn;
+extern bool TestFilterOnVga;
+/** The game's own thread, as a kthread_t pointer (the speed report samples it). */
+extern void *GameThread;
+
+/** Main RAM not in use, in bytes (what the performance meter shows as spare). */
+size_t MainMemorySpare();
 
 /** Deepest the game thread's stack has been so far, in bytes (0 if unknown). */
 size_t GameStackPeak();

@@ -37,6 +37,7 @@
 #ifdef __DREAMCAST__
 #include "platform/dreamcast/dc_perf.hpp"
 #include "platform/dreamcast/dc_video.h"
+#include "utils/palette_blending.hpp"
 #endif
 #include "engine/render/light_render.hpp"
 #include "engine/render/text_render.hpp"
@@ -713,6 +714,35 @@ void DrawCell(const Surface &out, const Lightmap lightmap, Point tilePosition, P
 #endif
 }
 
+#ifdef __DREAMCAST__
+/** This frame's floor goes to the video chip. */
+bool ChipFloorNow = false;
+
+/**
+ * One floor triangle to the video chip instead of into the frame (dc_video.h).
+ * @return false: the chip has no room for it this frame, paint it as usual
+ */
+bool ChipFloorTriangle(const Surface &out, const Lightmap &lightmap, Point position, TileType type, const uint8_t *src, const uint8_t *tbl)
+{
+	// a tile in full darkness is black: nothing to draw, the background shows
+	if (lightmap.isFullyDarkLightTable(tbl))
+		return true;
+	bool needsPixels = false;
+	const int slot = dc::ChipFloorSlot(src, tbl, &needsPixels);
+	if (slot < 0)
+		return false;
+	if (needsPixels) {
+		static OwnedSurface tile { 32, 32 };
+		for (int y = 0; y < 32; y++)
+			std::memset(tile.at(0, y), dc::ChipKeyColour, 32);
+		RenderTileFrame(tile, lightmap, Point { 0, 31 }, type, src, DunFrameTriangleHeight, MaskType::Solid, tbl);
+		dc::ChipFloorStore(slot, tile.at(0, 0), tile.pitch());
+	}
+	dc::ChipFloorAdd(slot, out.region.x + position.x, out.region.y + position.y - 31);
+	return true;
+}
+#endif
+
 /**
  * @brief Render a floor tile.
  * @param out Target buffer
@@ -734,6 +764,9 @@ void DrawFloorTile(const Surface &out, const Lightmap &lightmap, Point tilePosit
 	{
 		const LevelCelBlock levelCelBlock { DPieceMicros[levelPieceId].mt[0] };
 		if (levelCelBlock.hasValue()) {
+#ifdef __DREAMCAST__
+			if (!ChipFloorNow || !ChipFloorTriangle(out, lightmap, targetBufferPosition, TileType::LeftTriangle, GetDunFrame(pDungeonCels.get(), levelCelBlock.frame()), tbl))
+#endif
 			RenderTileFrame(out, lightmap, targetBufferPosition, TileType::LeftTriangle,
 			    GetDunFrame(pDungeonCels.get(), levelCelBlock.frame()), DunFrameTriangleHeight, MaskType::Solid, tbl);
 		}
@@ -741,6 +774,9 @@ void DrawFloorTile(const Surface &out, const Lightmap &lightmap, Point tilePosit
 	{
 		const LevelCelBlock levelCelBlock { DPieceMicros[levelPieceId].mt[1] };
 		if (levelCelBlock.hasValue()) {
+#ifdef __DREAMCAST__
+			if (!ChipFloorNow || !ChipFloorTriangle(out, lightmap, targetBufferPosition + RightFrameDisplacement, TileType::RightTriangle, GetDunFrame(pDungeonCels.get(), levelCelBlock.frame()), tbl))
+#endif
 			RenderTileFrame(out, lightmap, targetBufferPosition + RightFrameDisplacement, TileType::RightTriangle,
 			    GetDunFrame(pDungeonCels.get(), levelCelBlock.frame()), DunFrameTriangleHeight, MaskType::Solid, tbl);
 		}
@@ -1181,6 +1217,35 @@ void Zoom(const Surface &out)
 		}
 	}
 
+#ifdef __DREAMCAST__
+	// The usual case (the whole 640-wide view, an even height, rows on a 4-byte boundary)
+	// four source pixels at a time: two table look-ups and two 32-bit stores for eight
+	// pixels, instead of a byte read and two byte writes for every pixel. Bottom row first
+	// and right to left, so nothing is overwritten before it is read.
+	if (viewportOffsetX == 0 && (viewportWidth & 7) == 0 && (out.h() & 1) == 0
+	    && (reinterpret_cast<uintptr_t>(out.at(0, 0)) & 3) == 0 && (out.pitch() & 3) == 0) {
+		static uint16_t doubled[256];
+		if (doubled[1] == 0) {
+			for (unsigned i = 0; i < 256; i++)
+				doubled[i] = static_cast<uint16_t>(i | (i << 8));
+		}
+		const int halfWidth = viewportWidth / 2;
+		for (int row = out.h() / 2 - 1; row >= 0; row--) {
+			const auto *src = reinterpret_cast<const uint32_t *>(out.at(0, row)) + halfWidth / 4;
+			auto *dst = reinterpret_cast<uint32_t *>(out.at(0, row * 2 + 1)) + viewportWidth / 4;
+			for (int i = halfWidth / 4; i > 0; i--) {
+				const uint32_t four = *--src;
+				dst -= 2;
+				// (little-endian: the lowest byte is the leftmost pixel)
+				dst[0] = doubled[four & 0xFF] | (static_cast<uint32_t>(doubled[(four >> 8) & 0xFF]) << 16);
+				dst[1] = doubled[(four >> 16) & 0xFF] | (static_cast<uint32_t>(doubled[four >> 24]) << 16);
+			}
+			memcpy(out.at(0, row * 2), out.at(0, row * 2 + 1), static_cast<size_t>(viewportWidth));
+		}
+		return;
+	}
+#endif
+
 	// We round to even for the source width and height.
 	// If the width / height was odd, we copy just one extra pixel / row later on.
 	const int srcWidth = (viewportWidth + 1) / 2;
@@ -1352,6 +1417,31 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 	    out.at(0, 0), out.pitch(), LightTables, FullyLitLightTable, FullyDarkLightTable,
 	    dLight, MicroTileLen);
 
+#ifdef __DREAMCAST__
+	// The video chip draws the floor: the game's frame gets the key colour where the floor
+	// would be, and everything else is painted over that as always. (Not with Zoom, which
+	// draws small and enlarges; not in town, whose tiles are too many for the chip's memory.)
+	ChipFloorNow = dc::ChipFloorActive() && !*GetOptions().Graphics.zoom && leveltype != DTYPE_TOWN;
+	dc::ChipFloorBegin();
+	if (ChipFloorNow) {
+		for (int y = 0; y < out.h(); y++)
+			std::memset(out.at(0, y), dc::ChipKeyColour, out.w());
+		// What the game blends with the picture underneath (see-through walls, spells, the dark
+		// boxes behind text) would blend with the key colour where the floor is. Over the key a
+		// blended pixel is put down solid, and darkening the key leaves the key (the floor
+		// shows undarkened there).
+		const uint8_t key = dc::ChipKeyColour;
+		for (unsigned i = 0; i < 256; i++) {
+			paletteTransparencyLookup[key][i] = static_cast<uint8_t>(i);
+			paletteTransparencyLookup[i][key] = static_cast<uint8_t>(i);
+			const unsigned dark = paletteTransparencyLookup[0][i];
+			paletteTransparencyLookupBlack16[key | (i << 8U)] = static_cast<uint16_t>(key | (dark << 8U));
+			paletteTransparencyLookupBlack16[i | (static_cast<unsigned>(key) << 8U)] = static_cast<uint16_t>(dark | (static_cast<unsigned>(key) << 8U));
+		}
+		paletteTransparencyLookup[key][key] = key;
+		paletteTransparencyLookupBlack16[key | (static_cast<unsigned>(key) << 8U)] = static_cast<uint16_t>(key | (static_cast<unsigned>(key) << 8U));
+	}
+#endif
 	DrawFloor(out, lightmap, position, Point {} + offset, rows, columns);
 	DrawTileContent(out, lightmap, position, Point {} + offset, rows, columns);
 	DrawOOB(out, lightmap, position, Point {} + offset, rows, columns);
@@ -1557,6 +1647,48 @@ void DrawFPS(const Surface &out)
 /**
  * @brief Update part of the screen from the back buffer
  */
+#ifdef __DREAMCAST__
+/**
+ * Parts of the panel are redrawn far more often than they change: the description box in
+ * every frame while something is targeted, which in a fight is all the time. A redrawn part
+ * that looks as it did the last time is not shown again (each of the display's buffers has
+ * already been told about the last change). A sum over the pixels decides; should two
+ * different pictures ever give the same sum, the whole screen is shown once a second anyway.
+ */
+bool DcPanelPartUnchanged(const Rectangle &area)
+{
+	struct Seen {
+		int16_t x, y, width, height;
+		uint32_t sum;
+	};
+	static Seen seen[8];
+	static unsigned next = 0;
+	if (PalSurface == nullptr || PalSurface->pitch != 640 || area.size.width <= 0 || area.size.height <= 0)
+		return false;
+	const int left = std::max(area.position.x, 0) & ~3;
+	const int right = std::min((area.position.x + area.size.width + 3) & ~3, 640);
+	const int bottom = std::min(area.position.y + area.size.height, static_cast<int>(gnScreenHeight));
+	if (left >= right)
+		return false;
+	uint32_t sum = 0;
+	for (int y = area.position.y; y < bottom; y++) {
+		const auto *words = reinterpret_cast<const uint32_t *>(static_cast<const uint8_t *>(PalSurface->pixels) + y * 640 + left);
+		for (int i = (right - left) / 4; i > 0; i--)
+			sum = ((sum << 5) | (sum >> 27)) + (*words++ ^ sum);
+	}
+	for (Seen &entry : seen) {
+		if (entry.x == area.position.x && entry.y == area.position.y && entry.width == area.size.width && entry.height == area.size.height) {
+			const bool unchanged = entry.sum == sum;
+			entry.sum = sum;
+			return unchanged;
+		}
+	}
+	seen[next++ % 8] = { static_cast<int16_t>(area.position.x), static_cast<int16_t>(area.position.y),
+		static_cast<int16_t>(area.size.width), static_cast<int16_t>(area.size.height), sum };
+	return false;
+}
+#endif
+
 void DoBlitScreen(Rectangle area)
 {
 #ifdef DEBUG_DO_BLIT_SCREEN
@@ -1571,7 +1703,9 @@ void DoBlitScreen(Rectangle area)
 	// The frame is drawn straight into the output surface; the present step only has to
 	// convert the rows that changed.
 	if (RenderDirectlyToOutputSurface) {
-		dc::MarkRowsForPresent(area.position.y, area.position.y + area.size.height);
+		if (area.position.y >= gnViewportHeight && DcPanelPartUnchanged(area))
+			return;
+		dc::MarkRectForPresent(area.position.x, area.position.y, area.position.x + area.size.width, area.position.y + area.size.height);
 		return;
 	}
 #endif

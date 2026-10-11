@@ -6,6 +6,7 @@
 #ifdef __DREAMCAST__
 
 #include "dc_perf.hpp"
+#include "dc_video.h"
 
 #include <cstdio>
 #include <malloc.h>
@@ -21,6 +22,7 @@
 #include "engine/render/text_render.hpp"
 
 extern "C" unsigned int SDL_DC_AudioLateBuffers(unsigned int *worst_gap_ms);
+extern "C" unsigned long long SDL_DC_AudioCpuTime(void);
 
 namespace devilution {
 namespace dc {
@@ -47,6 +49,11 @@ uint64_t Sum[NumSections];
 uint32_t Shown[NumSections + 1]; // microseconds per frame; the last one is the whole frame
 int Frames = 0;
 uint64_t PeriodStart = 0;
+uint32_t WorkThisFrame = 0;
+uint32_t GameFrames = 0;
+uint32_t WorkAverage = 0;
+uint64_t SoundCpuAtStart = 0;
+unsigned SoundShare = 0; // percent of the processor the sound thread used in the last period
 
 const char *const Labels[NumSections + 1] = { "logic", "draw", "show", "wait", "frame" };
 const uint8_t Colors[NumSections + 1] = { PAL8_BLUE + 2, PAL8_YELLOW + 2, PAL8_ORANGE + 2, PAL16_GRAY + 6, PAL8_RED + 2 };
@@ -61,10 +68,26 @@ uint64_t PerfNowUs()
 void PerfAdd(PerfSection section, uint64_t microseconds)
 {
 	Sum[static_cast<size_t>(section)] += microseconds;
+	if (section != PerfSection::Wait)
+		WorkThisFrame += static_cast<uint32_t>(microseconds);
+}
+
+uint32_t PerfWorkUs()
+{
+	return WorkAverage;
+}
+
+uint32_t PerfGameFrames()
+{
+	return GameFrames;
 }
 
 void PerfFrameDone()
 {
+	GameFrames++;
+	// the work of a frame (everything but waiting for the display), averaged over a few frames
+	WorkAverage = WorkAverage == 0 ? WorkThisFrame : (WorkAverage * 7 + WorkThisFrame) / 8;
+	WorkThisFrame = 0;
 	if (++Frames < FramesPerUpdate)
 		return;
 	const uint64_t now = PerfNowUs();
@@ -73,8 +96,17 @@ void PerfFrameDone()
 		Sum[i] = 0;
 	}
 	Shown[NumSections] = PeriodStart != 0 ? static_cast<uint32_t>((now - PeriodStart) / FramesPerUpdate) : 0;
+	const uint64_t soundCpu = SDL_DC_AudioCpuTime();
+	if (PeriodStart != 0 && now > PeriodStart)
+		SoundShare = static_cast<unsigned>((soundCpu - SoundCpuAtStart) / 10 / (now - PeriodStart));
+	SoundCpuAtStart = soundCpu;
 	PeriodStart = now;
 	Frames = 0;
+}
+
+uint32_t PerfShownUs(int section)
+{
+	return section >= 0 && section <= static_cast<int>(NumSections) ? Shown[section] : 0;
 }
 
 void PerfCycleMode()
@@ -91,7 +123,7 @@ void DrawPerfMeter(const Surface &out)
 {
 	if (!Enabled)
 		return;
-	char text[64];
+	char text[96];
 	for (size_t i = 0; i <= NumSections; i++) {
 		const int y = Top + static_cast<int>(i) * RowHeight;
 		const uint32_t us = Shown[i];
@@ -114,10 +146,11 @@ void DrawPerfMeter(const Surface &out)
 	const unsigned spareKb = static_cast<unsigned>(((heapTop < HeapLimit ? HeapLimit - heapTop : 0) + static_cast<uintptr_t>(mi.fordblks)) / 1024);
 	const unsigned usedKb = static_cast<unsigned>(mi.uordblks) / 1024;
 	const VramHeapStats vram = GetVramHeapStats();
-	std::snprintf(text, sizeof(text), "ram %u.%u used %u.%u spare  vram %u.%u of %u.%u MB",
+	std::snprintf(text, sizeof(text), "ram %u.%u used %u.%u spare  vram %u.%u of %u.%u MB%s",
 	    usedKb / 1024, usedKb % 1024 * 10 / 1024, spareKb / 1024, spareKb % 1024 * 10 / 1024,
 	    static_cast<unsigned>(vram.used / 1048576), static_cast<unsigned>(vram.used % 1048576 * 10 / 1048576),
-	    static_cast<unsigned>((vram.used + vram.free) / 1048576), static_cast<unsigned>((vram.used + vram.free) % 1048576 * 10 / 1048576));
+	    static_cast<unsigned>((vram.used + vram.free) / 1048576), static_cast<unsigned>((vram.used + vram.free) % 1048576 * 10 / 1048576),
+	    VideoChipRunning() ? "  chip" : "");
 	DrawString(out, text, Point { Left, Top + rows + 2 }, { .flags = UiFlags::ColorWhite });
 
 	// Sound: buffers handed to the sound chip too late (each one is heard), the longest gap
@@ -129,7 +162,7 @@ void DrawPerfMeter(const Surface &out)
 	const unsigned late = SDL_DC_AudioLateBuffers(&gap);
 	if (gap > worstGapMs)
 		worstGapMs = gap;
-	std::snprintf(text, sizeof(text), "sound late %u gap %u ms dry %u  video %u/%u %u ms", late, worstGapMs, StreamBufferWaits(),
+	std::snprintf(text, sizeof(text), "sound %u%% late %u gap %u ms dry %u  video %u/%u %u ms", SoundShare, late, worstGapMs, StreamBufferWaits(),
 	    VideoFramesDrawn, VideoFramesDecoded, VideoFramesDecoded != 0 ? VideoMs / VideoFramesDecoded : 0);
 	DrawString(out, text, Point { Left, Top + rows + 2 + RowHeight }, { .flags = UiFlags::ColorWhite });
 	if (SDL_GetTicks() - lastGapLook > 5000) {

@@ -2,14 +2,22 @@
 
 #include "dc_input_script.hpp"
 
+#include "dc_diag.hpp"
 #include "dc_extras.hpp"
 #include "controls/local_coop.hpp"
 #include "dc_init.hpp"
+#include "dc_perf.hpp"
 #include "dc_video.h"
 #include "dc_save_store.hpp"
 #include "dc_stream_buffer.hpp"
 #include "dc_vram_heap.hpp"
+#include "engine/dx.h"
 #include "engine/render/dun_render.hpp"
+
+namespace devilution {
+// effects.h (which this directory's include path cannot take in whole)
+void DcBackgroundSoundStats(unsigned *loads, unsigned *late, unsigned *stackPeak);
+} // namespace devilution
 
 #include <assert.h>
 #include <exception>
@@ -21,6 +29,7 @@
 #include <vector>
 
 #include <SDL.h>
+#include <arch/irq.h>
 #include <arch/timer.h>
 #include <kos/thread.h>
 #include <dc/maple.h>
@@ -33,6 +42,11 @@ void dc_cdlog_dump(void);
 // dc_memtrack.c
 void dc_memtrack_dump(void);
 extern int dc_sim_slow_drive;
+extern int dc_cdlog_live;
+extern unsigned dc_path_hits, dc_path_misses;
+extern int dc_index_verify;
+extern unsigned dc_index_wrong;
+unsigned dc_index_entries(void);
 extern unsigned dc_sim_seeks;
 unsigned int SDL_DC_AudioLateBuffers(unsigned int *worst_gap_ms);
 // dc_aligncheck.c
@@ -61,6 +75,7 @@ std::vector<ScriptEntry> Script;
 bool Loaded = false;
 Uint32 StartTicks = 0;
 volatile uint64_t LastPollMs = 0;
+bool TestHeapProbe = false;
 uint32_t TestSeed = 0;
 // `f` command in progress: frame count and time at its start, and when it ends (0 = none)
 uint32_t FpsStartFrames = 0;
@@ -83,6 +98,53 @@ void *WatchdogThread(void *)
 		thd_pslist(std::printf);
 	}
 	return nullptr;
+}
+
+// On a console: when the game has not come round its main loop for a minute and a half (the
+// longest load is a third of that), every thread and where it stands goes on the screen, and
+// the console stays that way. Runs ahead of everything, so a thread that spins cannot keep it
+// from waking; it sleeps otherwise.
+int ShowThreadLine(kthread_t *thread, void *)
+{
+	static const char *const States[] = { "zombie", "RUNNING", "ready", "waiting", "finished" };
+	const unsigned state = static_cast<unsigned>(thread->state);
+	ScreenReportLine("%-10.10s %-8s pc %08lx pr %08lx", thread->label, state < 5 ? States[state] : "?",
+	    static_cast<unsigned long>(thread->context.pc), static_cast<unsigned long>(thread->context.pr));
+	return 0;
+}
+
+void *ConsoleWatchdogThread(void *)
+{
+	constexpr uint64_t QuietMs = 90000;
+	for (;;) {
+		thd_sleep(3000);
+		const uint64_t last = LastPollMs;
+		const uint64_t now = timer_ms_gettime64();
+		if (last == 0 || now - last < QuietMs)
+			continue;
+		const int irq = irq_disable();
+		const struct mallinfo mi = mallinfo();
+		ScreenReportBegin();
+		ScreenReportLine("Diablo for Dreamcast stopped (no progress)");
+		ScreenReportLine("heap %d KB used, %d KB free", mi.uordblks / 1024, mi.fordblks / 1024);
+		thd_each(ShowThreadLine, nullptr);
+		ScreenReportLine("Please photograph this screen.");
+		for (;;) {
+		}
+		irq_restore(irq);
+	}
+	return nullptr;
+}
+
+void StartConsoleWatchdog()
+{
+	LastPollMs = timer_ms_gettime64();
+	kthread_attr_t attr {};
+	attr.stack_size = 16 * 1024;
+	attr.prio = PRIO_DEFAULT - 8;
+	attr.label = "watchscrn";
+	attr.create_detached = true;
+	thd_create_ex(&attr, ConsoleWatchdogThread, nullptr);
 }
 
 // Sampling profiler: every 10 ms, records where each thread is - program counter, return address,
@@ -292,6 +354,7 @@ bool TestPadState(int pad, uint32_t &buttons, int &stickX, int &stickY, bool &le
 
 void StartHangWatchdog()
 {
+	StartConsoleWatchdog();
 	FILE *f = std::fopen("/cd/input.txt", "r");
 	if (f == nullptr)
 		return;
@@ -300,6 +363,8 @@ void StartHangWatchdog()
 	// Scripts are timed from the main menu, so the intro videos are skipped unless the script
 	// asks for them with "0 y 1".
 	TestSetShowIntro(false);
+	TestPacingOff = true;
+	dc_index_verify = 1;
 	char line[96];
 	while (std::fgets(line, sizeof(line), f) != nullptr) {
 		unsigned ms;
@@ -316,13 +381,28 @@ void StartHangWatchdog()
 			ShowHardwareReport = (code & 4) != 0;
 			TestHandPointerOn = (code & 8) != 0;
 			TestSteady30On = (code & 16) != 0;
+			TestPacingOff = (code & 4096) == 0; // 4096: Frame Pacing as the settings have it (Auto)
 			dc_sim_slow_drive = (code & 32) != 0 ? 1 : 0;
 			dc_sim_slow_video_ms = (code & 64) != 0 ? 90 : 0;
+			TestZoomOn = (code & 128) != 0;
+			TestFilterOnVga = (code & 256) != 0;
+			TestFailVideoMemoryStep = (code & 512) != 0 ? 4 : 0;
+			// loading-time runs: use the disc's index as a console does, without checking it
+			if ((code & 1024) != 0)
+				dc_index_verify = 0;
+			TestNoVideoReadAhead = (code & 2048) != 0;
+			TestVideoChipOn = (code & 8192) != 0;
+			// 16384: the chip shows the frame but the processor still draws the floor (step 1)
+			SetChipFloorWanted((code & 16384) == 0);
+			TestHeapProbe = (code & 32768) != 0;
 			std::printf("SAFE MODE from script: vram heap %s, page flip %s\n", DisableVramHeap ? "off" : "on", DisablePageFlip ? "off" : "on");
 		}
 		if (type == 'p') {
 			std::printf("PROF start at boot for %d ms\n", code);
 			StartProfiler(static_cast<uint32_t>(code));
+		} else if (type == 'a' && code == 2) {
+			// every file open printed as it happens: the input of tools/disc_order.py
+			dc_cdlog_live = 1;
 		} else if (type == 'a' && code != 0) {
 			std::printf("CDLOG start at boot\n");
 			dc_cdlog_start();
@@ -345,9 +425,30 @@ void PumpInputScript()
 {
 	// once per event poll, i.e. at least once a frame, with or without a script
 	UpdateVmuScreen();
+	{
+		// how long the game was away from its main loop (a load): the wait a player sits through
+		const uint64_t nowMs = timer_ms_gettime64();
+		if (!Script.empty() && LastPollMs != 0 && nowMs - LastPollMs > 1500)
+			std::printf("STALL %u ms, back at t=%u\n", static_cast<unsigned>(nowMs - LastPollMs), static_cast<unsigned>(SDL_GetTicks() - StartTicks));
+		// and the short ones in play: a frame that waited for the drive
+		else if (!Script.empty() && LastPollMs != 0 && nowMs - LastPollMs > 110)
+			std::printf("HITCH %u ms at t=%u\n", static_cast<unsigned>(nowMs - LastPollMs), static_cast<unsigned>(SDL_GetTicks() - StartTicks));
+	}
 	LastPollMs = timer_ms_gettime64();
 	if (!Loaded)
 		Load();
+	if (!Script.empty()) {
+		// every break in the sound as it happens, so a run shows where they fall
+		static unsigned lateSeen = 0;
+		static unsigned drySeen = 0;
+		const unsigned late = SDL_DC_AudioLateBuffers(nullptr);
+		const unsigned dry = StreamBufferWaits();
+		if (late != lateSeen || dry != drySeen) {
+			std::printf("SOUNDBREAK at t=%u: late buffers +%u, read-ahead dry +%u\n", static_cast<unsigned>(SDL_GetTicks() - StartTicks), late - lateSeen, dry - drySeen);
+			lateSeen = late;
+			drySeen = dry;
+		}
+	}
 	if (Script.empty())
 		return;
 	const Uint32 now = SDL_GetTicks() - StartTicks;
@@ -362,6 +463,38 @@ void PumpInputScript()
 		if (entry.done || now < entry.ms)
 			continue;
 		if (entry.type == 'm') {
+			if (TestHeapProbe) {
+				// Is anything writing into the video-memory heap? A large block of it holds a pattern.
+				static uint32_t *probe = nullptr;
+				static size_t words = 0;
+				if (probe == nullptr) {
+					const VramHeapStats stats = GetVramHeapStats();
+					words = (stats.largestFree - 65536) / 4;
+					probe = static_cast<uint32_t *>(VramAlloc(words * 4));
+					for (size_t i = 0; probe != nullptr && i < words; i++)
+						probe[i] = static_cast<uint32_t>(i) * 2654435761U;
+					std::printf("PROBE set at %p, %u KB\n", static_cast<void *>(probe), static_cast<unsigned>(words * 4 / 1024));
+				} else {
+					size_t bad = 0, first = 0, last = 0;
+					for (size_t i = 0; i < words; i++) {
+						if (probe[i] != static_cast<uint32_t>(i) * 2654435761U) {
+							if (bad == 0)
+								first = i;
+							last = i;
+							bad++;
+						}
+					}
+					std::printf("PROBE %u words changed, first at %p, last at %p\n", static_cast<unsigned>(bad), static_cast<void *>(probe + first), static_cast<void *>(probe + last));
+				}
+			}
+			{
+				unsigned quads = 0;
+				unsigned uploads = 0;
+				unsigned refused = 0;
+				ChipFloorStats(&quads, &uploads, &refused);
+				std::printf("FLOOR by the chip: %u triangles in this frame; since the last line %u tiles made, %u triangles refused; key-colour pixels in the frame %u\n",
+				    quads, uploads, refused, CountKeyPixels(GlobalBackBuffer().surface));
+			}
 			const struct mallinfo mi = mallinfo();
 			const VramHeapStats vram = GetVramHeapStats();
 			std::printf("MEM t=%u arena=%d used=%d free=%d game_stack_peak=%u vram_used=%u vram_free=%u vram_largest=%u\n", static_cast<unsigned>(now), mi.arena, mi.uordblks, mi.fordblks,
@@ -374,6 +507,17 @@ void PumpInputScript()
 				unsigned worstGapMs = 0;
 				const unsigned late = SDL_DC_AudioLateBuffers(&worstGapMs);
 				std::printf("AUDIO late_buffers=%u worst_gap_ms=%u seeks=%u stream_waits=%u\n", late, worstGapMs, dc_sim_seeks, StreamBufferWaits());
+				{
+					unsigned loads = 0;
+					unsigned lateLoads = 0;
+					unsigned stackPeak = 0;
+					DcBackgroundSoundStats(&loads, &lateLoads, &stackPeak);
+					std::printf("SFXBG sounds loaded in the background %u, of them too late to play %u, loader stack peak %u\n", loads, lateLoads, stackPeak);
+				}
+				std::printf("PERF t=%u logic %u draw %u show %u wait %u frame %u us, text blocks %u\n", static_cast<unsigned>(now), static_cast<unsigned>(PerfShownUs(0)),
+				    static_cast<unsigned>(PerfShownUs(1)), static_cast<unsigned>(PerfShownUs(2)), static_cast<unsigned>(PerfShownUs(3)), static_cast<unsigned>(PerfShownUs(4)), static_cast<unsigned>(LastTextBlocks));
+				std::printf("VIDEO frames drawn %u of %u, %u ms of work in all\n", VideoFramesDrawn, VideoFramesDecoded, VideoMs);
+				std::printf("PATHS known %u, looked up on the disc %u; disc index %u entries, wrong %u\n", dc_path_hits, dc_path_misses, dc_index_entries(), dc_index_wrong);
 			}
 			dc_aligncheck_dump();
 			if (entry.code != 0)
@@ -390,6 +534,20 @@ void PumpInputScript()
 		} else if (entry.type == 'F') {
 			// picture fit: rows, and the shift in the second number minus 100 (so it can be negative)
 			TestSetPicture(entry.code, static_cast<int>(entry.hold) - 100);
+			entry.done = true;
+		} else if (entry.type == 'G') {
+			// picture width, and the side shift in the second number minus 100
+			TestSetPictureSide(entry.code, static_cast<int>(entry.hold) - 100);
+			entry.done = true;
+		} else if (entry.type == 'A') {
+			TestCycleAutomap(entry.code);
+			entry.done = true;
+		} else if (entry.type == 'K') {
+			TestSetFlickerFilter(entry.code);
+			entry.done = true;
+		} else if (entry.type == 'R') {
+			std::printf("SPEEDREPORT requested t=%u\n", static_cast<unsigned>(now));
+			TestSpeedReport();
 			entry.done = true;
 		} else if (entry.type == 'D') {
 			// the drive takes as long as a real one from here on (kos_fs_iso9660.c)
@@ -419,6 +577,17 @@ void PumpInputScript()
 				const volatile uint32_t *odd = reinterpret_cast<const volatile uint32_t *>(bytes + 1);
 				std::printf("ALIGNTEST read %08lx\n", static_cast<unsigned long>(*odd));
 #endif
+				entry.done = true;
+				continue;
+			}
+			if (entry.code == 4) {
+				// what a game that hangs looks like after a minute and a half
+				for (volatile uint32_t spin = 0;; spin = spin + 1) {
+				}
+			}
+			if (entry.code == 3) {
+				// what a processor fault looks like on screen: an instruction that does not exist
+				__asm__ volatile(".word 0xfffd");
 				entry.done = true;
 				continue;
 			}

@@ -33,6 +33,28 @@ void sound_stop();
 void sound_update();
 void effects_cleanup_sfx(bool fullUnload = true);
 void sound_init();
+#ifdef __DREAMCAST__
+/**
+ * Call on the main thread as a loading screen begins: notes the sound effects and spell
+ * graphics in use, and writes the settings to the memory card when that list has grown
+ * noticeably (a card write stops the game for seconds, so not for every new sound, and never
+ * during play). Leaving a menu or the game saves it in any case.
+ */
+void DcWarmCheckpoint();
+/** Loads an effect (and the ones it alternates with) now, if spare video memory has room. */
+void DcPreloadSfx(SfxID id);
+/**
+ * Leaving a level: waits for the sound being fetched in the background, throws away it and
+ * everything else on its way, and has sounds load at once until DcResumeBackgroundSounds. A
+ * sound that arrived while the level was unloaded and the next one loaded sat in the middle
+ * of the heap just then, and Hellfire found no room for the town's tile set (one run in a few).
+ */
+void DcPauseBackgroundSounds();
+/** The new level is in memory. */
+void DcResumeBackgroundSounds();
+/** Sounds fetched in the background so far, and how many of them came too late to be played; the most its thread has used of its stack. */
+void DcBackgroundSoundStats(unsigned *loads, unsigned *late, unsigned *stackPeak);
+#endif
 void ui_sound_init();
 void effects_play_sound(SfxID);
 int GetSFXLength(SfxID nSFX);

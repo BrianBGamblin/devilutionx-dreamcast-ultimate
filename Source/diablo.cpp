@@ -57,10 +57,12 @@
 #ifdef __DREAMCAST__
 #include "platform/dreamcast/dc_extras.hpp"
 #include "platform/dreamcast/dc_perf.hpp"
+#include "platform/dreamcast/dc_video.h"
 #endif
 #include "engine/sound.h"
 #include "game_mode.hpp"
 #include "gamemenu.h"
+#include "engine/render/text_render.hpp"
 #include "gmenu.h"
 #include "headless_mode.hpp"
 #include "help.h"
@@ -136,7 +138,7 @@
 #endif
 
 #ifdef __DREAMCAST__
-extern "C" void dc_memtrack_layout(void);
+extern "C" void dc_memtrack_layout_whole(void);
 #endif
 
 namespace devilution {
@@ -197,8 +199,16 @@ void StartGame(interface_mode uMsg)
 	music_stop();
 	InitMonsterHealthBar();
 	InitXPBar();
+#ifdef __DREAMCAST__
+	// Before the level rather than after it: read as the first frame was due, with the music
+	// just started, these were a second of standing picture and broken sound on entering the game.
+	gmenu_init_menu();
+	PreloadGameFonts();
+	ShowProgress(uMsg);
+#else
 	ShowProgress(uMsg);
 	gmenu_init_menu();
+#endif
 	InitLevelCursor();
 	sgnTimeoutCurs = CURSOR_NONE;
 	sgbMouseDown = CLICK_NONE;
@@ -1266,6 +1276,12 @@ void ApplicationInit()
 
 void DiabloInit()
 {
+#ifdef __DREAMCAST__
+	// A memory card written by an earlier disc may still carry the switch.
+	if (*GetOptions().GameMode.shareware)
+		GetOptions().GameMode.shareware.SetValue(false);
+	gbIsSpawn = false;
+#endif
 	if (forceSpawn || *GetOptions().GameMode.shareware)
 		gbIsSpawn = true;
 
@@ -2528,6 +2544,19 @@ void InitPadmapActions()
 	    N_("Shows where each frame's time goes and how much memory is left."),
 	    { ControllerButton_BUTTON_START, ControllerButton_BUTTON_LEFTSHOULDER },
 	    [] { dc::PerfCycleMode(); });
+	// Start + R: Zoom in and out (the Zoom setting follows; dc_extras.cpp keeps the two as one).
+	// Its own action, so that a card whose stored pad mapping has "Zoom" unbound still gets it.
+	options.Padmapper.AddAction(
+	    "DreamcastZoom",
+	    N_("Zoom in / out"),
+	    N_("Draws the view at double size (much faster), or at full size."),
+	    { ControllerButton_BUTTON_START, ControllerButton_BUTTON_RIGHTSHOULDER },
+	    [] {
+		    GetOptions().Graphics.zoom.SetValue(!*GetOptions().Graphics.zoom);
+		    CalcViewportGeometry();
+	    },
+	    nullptr,
+	    CanPlayerTakeAction);
 #endif
 	options.Padmapper.AddAction(
 	    "QuickSave",
@@ -2676,8 +2705,31 @@ void SetCursorPos(Point position)
 		SDL_WarpMouseInWindow(ghMainWnd, position.x, position.y);
 }
 
+#ifdef __DREAMCAST__
+bool DcDeferMusic = false;
+_music_id DcDeferredMusic = NUM_MUSIC;
+
+void DcStartDeferredMusic()
+{
+	DcDeferMusic = false;
+	if (DcDeferredMusic == NUM_MUSIC || DcDeferredMusic == sgnMusicTrack) {
+		// the same music goes on
+		DcDeferredMusic = NUM_MUSIC;
+		DcMusicResumeAfterLoad();
+		return;
+	}
+	const _music_id track = DcDeferredMusic;
+	DcDeferredMusic = NUM_MUSIC;
+	if (sgnMusicTrack != track)
+		DcMusicStartFaded(track);
+}
+#endif
+
 void FreeGameMem()
 {
+#ifdef __DREAMCAST__
+	dc::ChipFloorReset(); // its tiles are named by their place in pDungeonCels
+#endif
 	pDungeonCels = nullptr;
 #ifdef DEVILUTIONX_LIT_TILE_CACHE
 	FreeLitTileCache();
@@ -3087,8 +3139,21 @@ void LoadGameLevelStopMusic(_music_id neededTrack)
 
 void LoadGameLevelStartMusic(_music_id neededTrack)
 {
+#ifdef __DREAMCAST__
+	// The music comes up with the picture instead of starting at full volume on a black screen.
+	// Inside a loading screen the drive still has work after this point, and a stream that
+	// starts then runs dry at once (the sound thread waits for it, and everything stutters):
+	// the music starts when the load is over (DcStartDeferredMusic).
+	if (sgnMusicTrack != neededTrack) {
+		if (DcDeferMusic)
+			DcDeferredMusic = neededTrack;
+		else
+			DcMusicStartFaded(neededTrack);
+	}
+#else
 	if (sgnMusicTrack != neededTrack)
 		music_start(neededTrack);
+#endif
 
 	if (MinimizePaused) {
 		music_mute();
@@ -3426,7 +3491,7 @@ tl::expected<void, std::string> LoadGameLevel(bool firstflag, lvl_entry lvldir)
 
 #ifdef __DREAMCAST__
 	// Test builds with the allocation tracker: what is in the heap as the tile set goes in.
-	dc_memtrack_layout();
+	dc_memtrack_layout_whole();
 #endif
 	RETURN_IF_ERROR(LoadLvlGFX());
 	SetDungeonMicros(pDungeonCels, MicroTileLen);
@@ -3489,6 +3554,10 @@ tl::expected<void, std::string> LoadGameLevel(bool firstflag, lvl_entry lvldir)
 
 #ifndef USE_SDL1
 	ActivateVirtualGamepad();
+#endif
+#ifdef __DREAMCAST__
+	DcPreloadHeroAssets();
+	DcResumeBackgroundSounds();
 #endif
 	LoadGameLevelStartMusic(neededTrack);
 

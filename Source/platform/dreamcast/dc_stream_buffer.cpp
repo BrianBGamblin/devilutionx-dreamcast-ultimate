@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <malloc.h>
@@ -22,15 +23,14 @@ namespace dc {
 
 namespace {
 
-/** What the reader thread asks the drive for at a time: 16 sectors, straight into main RAM. */
-constexpr size_t ChunkSize = 16 * 2048;
+/** What an empty ring is given first, and what a new stream waits for before it starts. */
+constexpr size_t FirstFetch = 32 * 2048;
 
 struct ReadAhead {
 	const char *label;
 	size_t capacity;
 
 	uint8_t *ring = nullptr;
-	uint8_t *chunk = nullptr;
 	bool inUse = false;
 
 	SDL_RWops *inner = nullptr;
@@ -40,6 +40,8 @@ struct ReadAhead {
 	mutex_t ioMutex = MUTEX_INITIALIZER;
 	kthread_t *thread = nullptr;
 	volatile bool quit = false;
+	/** About to be closed (AbandonReadAhead): seeks and reads no longer wait for the drive. */
+	volatile bool abandoned = false;
 
 	size_t head = 0;  // ring index of the next byte to hand out
 	size_t count = 0; // bytes in the ring
@@ -47,6 +49,12 @@ struct ReadAhead {
 	int64_t fetchPos = 0; // file position the drive will read next
 	int64_t fileSize = 0;
 	uint32_t generation = 0; // bumped by a seek: a read that was in flight is thrown away
+
+	// The consumer's own copy of the next few KB (touched by the consuming thread only).
+	// `readPos` is the file position after it.
+	size_t localPos = 0;
+	size_t localLen = 0;
+	uint8_t local[4096];
 };
 
 ReadAhead Buffers[] = {
@@ -56,26 +64,52 @@ ReadAhead Buffers[] = {
 };
 
 unsigned Waits = 0;
+} // namespace
+bool TestNoVideoReadAhead = false;
+namespace {
 
+/**
+ * Fetches when the ring is down to half, and then everything there is room for in one go.
+ * Topping it up 32 KB at a time, as the first version did, meant that while the game was
+ * loading something the drive went to and fro between the two all the time, a seek each way:
+ * the load took far longer and the ring still ran dry. An empty ring gets a first 64 KB at
+ * once, so a stream starts (or recovers) quickly.
+ */
 void *ReaderThread(void *param)
 {
 	auto *ra = static_cast<ReadAhead *>(param);
+	bool filling = true;
 	while (!ra->quit) {
 		mutex_lock(&ra->stateMutex);
-		const bool room = ra->count + ChunkSize <= ra->capacity;
+		const size_t room = ra->capacity - ra->count;
 		const bool more = ra->fetchPos < ra->fileSize;
 		const uint32_t generation = ra->generation;
-		const size_t want = more ? static_cast<size_t>(std::min<int64_t>(ChunkSize, ra->fileSize - ra->fetchPos)) : 0;
+		const size_t tail = (ra->head + ra->count) % ra->capacity;
+		if (ra->count * 2 <= ra->capacity)
+			filling = true;
+		// one stretch of the ring's memory, whole sectors (so the drive's reads stay
+		// aligned) except for the last bytes of the file
+		size_t want = std::min(room, ra->capacity - tail);
+		if (ra->count == 0)
+			want = std::min(want, FirstFetch);
+		if (more && static_cast<int64_t>(want) >= ra->fileSize - ra->fetchPos)
+			want = static_cast<size_t>(ra->fileSize - ra->fetchPos);
+		else
+			want &= ~static_cast<size_t>(2047);
 		mutex_unlock(&ra->stateMutex);
-		if (!room || !more) {
+		if (!more || want == 0)
+			filling = false;
+		if (!filling) {
 			thd_sleep(5);
 			continue;
 		}
 
+		// Straight into the ring: the audio thread only touches what `count` covers, and
+		// this is beyond it.
 		mutex_lock(&ra->ioMutex);
 		size_t got = 0;
 		if (generation == ra->generation)
-			got = SDL_RWread(ra->inner, ra->chunk, 1, want);
+			got = SDL_RWread(ra->inner, ra->ring + tail, 1, want);
 		mutex_unlock(&ra->ioMutex);
 
 		mutex_lock(&ra->stateMutex);
@@ -84,10 +118,6 @@ void *ReaderThread(void *param)
 				// a read error: treat what is left as missing rather than spin on it
 				ra->fileSize = ra->fetchPos;
 			} else {
-				const size_t tail = (ra->head + ra->count) % ra->capacity;
-				const size_t first = std::min(got, ra->capacity - tail);
-				std::memcpy(ra->ring + tail, ra->chunk, first);
-				std::memcpy(ra->ring, ra->chunk + first, got - first);
 				ra->count += got;
 				ra->fetchPos += static_cast<int64_t>(got);
 			}
@@ -102,6 +132,24 @@ ReadAhead *Self(SDL_RWops *context)
 	return static_cast<ReadAhead *>(context->hidden.unknown.data1);
 }
 
+/** Takes up to `want` bytes out of the ring; `atEnd` says whether the file ends there. */
+size_t TakeFromRing(ReadAhead *ra, uint8_t *out, size_t want, bool &atEnd)
+{
+	mutex_lock(&ra->stateMutex);
+	const size_t take = std::min(want, ra->count);
+	const size_t first = std::min(take, ra->capacity - ra->head);
+	std::memcpy(out, ra->ring + ra->head, first);
+	std::memcpy(out + first, ra->ring, take - first);
+	ra->head += take;
+	if (ra->head >= ra->capacity)
+		ra->head -= ra->capacity;
+	ra->count -= take;
+	ra->readPos += static_cast<int64_t>(take);
+	atEnd = ra->readPos >= ra->fileSize;
+	mutex_unlock(&ra->stateMutex);
+	return take;
+}
+
 int Read(SDL_RWops *context, void *ptr, int size, int maxnum)
 {
 	ReadAhead *ra = Self(context);
@@ -112,19 +160,31 @@ int Read(SDL_RWops *context, void *ptr, int size, int maxnum)
 	size_t done = 0;
 	bool waited = false;
 	while (need > 0) {
-		mutex_lock(&ra->stateMutex);
-		const size_t take = std::min(need, ra->count);
-		const size_t first = std::min(take, ra->capacity - ra->head);
-		std::memcpy(out + done, ra->ring + ra->head, first);
-		std::memcpy(out + done + first, ra->ring, take - first);
-		ra->head = (ra->head + take) % ra->capacity;
-		ra->count -= take;
-		ra->readPos += static_cast<int64_t>(take);
-		const bool atEnd = ra->readPos >= ra->fileSize;
-		mutex_unlock(&ra->stateMutex);
-		done += take;
-		need -= take;
-		if (need == 0 || atEnd)
+		// Small reads come out of the stream's own few KB without a lock: the video decoder
+		// asks for its data a byte at a time, and a lock per byte cost more than the decoding.
+		if (ra->localPos < ra->localLen) {
+			const size_t take = std::min(need, ra->localLen - ra->localPos);
+			std::memcpy(out + done, ra->local + ra->localPos, take);
+			ra->localPos += take;
+			done += take;
+			need -= take;
+			continue;
+		}
+		bool atEnd = false;
+		size_t got;
+		if (need >= sizeof(ra->local)) {
+			got = TakeFromRing(ra, out + done, need, atEnd);
+			done += got;
+			need -= got;
+			ra->localPos = ra->localLen = 0;
+		} else {
+			got = TakeFromRing(ra, ra->local, sizeof(ra->local), atEnd);
+			ra->localPos = 0;
+			ra->localLen = got;
+		}
+		if (got != 0)
+			continue;
+		if (atEnd || ra->abandoned)
 			break;
 		// The ring ran dry: the drive has been busy elsewhere for longer than it holds.
 		if (!waited) {
@@ -139,13 +199,25 @@ int Read(SDL_RWops *context, void *ptr, int size, int maxnum)
 int Seek(SDL_RWops *context, int offset, int whence)
 {
 	ReadAhead *ra = Self(context);
-	mutex_lock(&ra->stateMutex);
+	if (ra->abandoned)
+		return offset < 0 ? 0 : offset;
+	// (the reader's position in the file is behind the ring's by what the small buffer holds)
+	const int64_t localStart = ra->readPos - static_cast<int64_t>(ra->localLen);
 	int64_t target = offset;
 	if (whence == RW_SEEK_CUR)
-		target += ra->readPos;
+		target += localStart + static_cast<int64_t>(ra->localPos);
 	else if (whence == RW_SEEK_END)
 		target += ra->fileSize;
 	target = std::clamp<int64_t>(target, 0, ra->fileSize);
+	if (ra->localLen != 0 && target >= localStart && target <= ra->readPos) {
+		// Inside the small buffer, forwards or back (the decoders step back a little after
+		// looking at a header: that used to throw the whole ring away).
+		ra->localPos = static_cast<size_t>(target - localStart);
+		return static_cast<int>(target);
+	}
+	ra->localPos = ra->localLen = 0;
+
+	mutex_lock(&ra->stateMutex);
 	if (target >= ra->readPos && target <= ra->readPos + static_cast<int64_t>(ra->count)) {
 		// Inside what is buffered (the decoders skip ahead a little while reading headers).
 		const size_t skip = static_cast<size_t>(target - ra->readPos);
@@ -210,11 +282,9 @@ bool Prepare(ReadAhead &ra)
 		// Kept for good once made. Spare video memory first: the main heap is the tight one.
 		ra.ring = static_cast<uint8_t *>(VramAlloc(ra.capacity, /*high=*/true));
 		if (ra.ring == nullptr)
-			ra.ring = static_cast<uint8_t *>(std::malloc(ra.capacity));
+			ra.ring = static_cast<uint8_t *>(memalign(32, ra.capacity));
 	}
-	if (ra.chunk == nullptr)
-		ra.chunk = static_cast<uint8_t *>(memalign(32, ChunkSize));
-	return ra.ring != nullptr && ra.chunk != nullptr;
+	return ra.ring != nullptr;
 }
 
 } // namespace
@@ -240,12 +310,15 @@ SDL_RWops *WrapWithReadAhead(SDL_RWops *inner)
 	ra.inUse = true;
 	ra.inner = inner;
 	ra.quit = false;
+	ra.abandoned = false;
 	ra.head = 0;
 	ra.count = 0;
 	ra.readPos = 0;
 	ra.fetchPos = 0;
 	ra.fileSize = size;
 	ra.generation++;
+	ra.localPos = 0;
+	ra.localLen = 0;
 
 	wrapped->seek = Seek;
 	wrapped->read = Read;
@@ -255,7 +328,9 @@ SDL_RWops *WrapWithReadAhead(SDL_RWops *inner)
 
 	kthread_attr_t attr {};
 	attr.stack_size = 16 * 1024;
-	attr.prio = PRIO_DEFAULT;
+	// Above the game (PRIO_DEFAULT): on a console the game uses every millisecond it is given,
+	// and a reader that has to queue behind it lets the ring run dry.
+	attr.prio = PRIO_DEFAULT - 1;
 	attr.label = ra.label;
 	attr.create_detached = false;
 	ra.thread = thd_create_ex(&attr, ReaderThread, &ra);
@@ -269,7 +344,7 @@ SDL_RWops *WrapWithReadAhead(SDL_RWops *inner)
 	// Wait here, in the thread that asked for the sound, until the first stretch is in: the
 	// audio thread would otherwise sit on the empty ring while the drive seeks to the file,
 	// and every sound that is playing would stop with it.
-	const size_t enough = std::min<size_t>(static_cast<size_t>(size), 2 * ChunkSize);
+	const size_t enough = std::min<size_t>({ static_cast<size_t>(size), FirstFetch, ra.capacity });
 	for (int waitedMs = 0; waitedMs < 3000; waitedMs += 5) {
 		mutex_lock(&ra.stateMutex);
 		const bool ready = ra.count >= enough || ra.fetchPos >= ra.fileSize;
@@ -279,6 +354,13 @@ SDL_RWops *WrapWithReadAhead(SDL_RWops *inner)
 		thd_sleep(5);
 	}
 	return wrapped;
+}
+
+void AbandonReadAhead(bool music)
+{
+	ReadAhead &ra = Buffers[music ? 0 : 1];
+	if (ra.inUse)
+		ra.abandoned = true;
 }
 
 void InitStreamBuffers()

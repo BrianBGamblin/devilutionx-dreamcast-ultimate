@@ -9,6 +9,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -27,6 +28,10 @@
 #include "mpq/mpq_common.hpp"
 #include "sound_effect_enums.h"
 #include "tables/spelldat.h"
+#ifdef __DREAMCAST__
+#include "options.h"
+#include "platform/dreamcast/dc_init.hpp"
+#endif
 #include "utils/file_name_generator.hpp"
 #include "utils/status_macros.hpp"
 #include "utils/str_cat.hpp"
@@ -464,19 +469,77 @@ const MissileData &GetMissileData(MissileID missileId)
 	return MissilesData[static_cast<std::underlying_type_t<MissileID>>(missileId)];
 }
 
+#ifdef __DREAMCAST__
+namespace {
+/** The spell graphics the memory card remembers as used (options.h, warmMissiles), one bit each. */
+void ApplyWarmMissiles()
+{
+	const char *text = GetOptions().Dreamcast.warmMissiles;
+	for (size_t digit = 0; text[digit] != 0; digit++) {
+		const char c = text[digit];
+		const unsigned bits = static_cast<unsigned>(c >= 'a' ? c - 'a' + 10 : c - '0') & 15U;
+		for (size_t bit = 0; bit < 4; bit++) {
+			const size_t index = digit * 4 + bit;
+			if ((bits & (1U << bit)) != 0 && index < MissileSpriteData.size() && MissileSpriteData[index].flags != MissileGraphicsFlags::MonsterOwned)
+				MissileSpriteData[index].usedThisSession = true;
+		}
+	}
+}
+
+void RememberWarmMissiles()
+{
+	char *text = GetOptions().Dreamcast.warmMissiles;
+	const size_t room = sizeof(GetOptions().Dreamcast.warmMissiles) - 1;
+	size_t length = 0;
+	for (size_t digit = 0; digit < room && digit * 4 < MissileSpriteData.size(); digit++) {
+		unsigned bits = 0;
+		for (size_t bit = 0; bit < 4; bit++) {
+			const size_t index = digit * 4 + bit;
+			if (index < MissileSpriteData.size() && MissileSpriteData[index].usedThisSession)
+				bits |= 1U << bit;
+		}
+		text[digit] = "0123456789abcdef"[bits];
+		length = digit + 1;
+	}
+	// (trailing zeros are dropped, so nothing used gives an empty text)
+	while (length > 0 && text[length - 1] == '0')
+		length--;
+	text[length] = '\0';
+}
+} // namespace
+
+void DcRememberWarmMissiles()
+{
+	// (what the card already holds stays: at the start of a session nothing has been used yet)
+	ApplyWarmMissiles();
+	RememberWarmMissiles();
+}
+#endif
+
 tl::expected<void, std::string> InitMissileGFX()
 {
 	if (HeadlessMode)
 		return {};
+#ifdef __DREAMCAST__
+	ApplyWarmMissiles();
+	RememberWarmMissiles();
+#endif
 
 	for (MissileFileData &missileSprite : MissileSpriteData) {
 		if (missileSprite.flags == MissileGraphicsFlags::MonsterOwned)
 			continue;
 #ifdef __DREAMCAST__
-		if (!missileSprite.usedThisSession)
+		if (!missileSprite.usedThisSession || missileSprite.sprites)
+			continue;
+		// Only with room to spare: these sit in main RAM, and on the levels that need nearly
+		// all of it they load when a spell is cast, as before.
+		if (dc::MainMemorySpare() < 2 * 1024 * 1024)
 			continue;
 #endif
 		RETURN_IF_ERROR(missileSprite.LoadGFX());
+#ifdef __DREAMCAST__
+		std::printf("WARM spell graphics loaded with the level: %s\n", missileSprite.name.c_str());
+#endif
 	}
 	return {};
 }

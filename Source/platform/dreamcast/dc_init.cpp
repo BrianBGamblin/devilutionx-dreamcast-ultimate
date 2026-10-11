@@ -8,6 +8,7 @@
 #include <cassert>
 #include <exception>
 #include <malloc.h>
+#include <unistd.h>
 #include <cstdint>
 #include <cstdio>
 #include <dc/maple.h>
@@ -63,6 +64,69 @@ static void DcAssertHandler(const char *file, int line, const char *expr, const 
 	arch_abort();
 }
 
+/**
+ * A processor exception nobody handles (an address error from a misaligned access, which no
+ * emulator raises; a wild pointer; an illegal instruction). KOS writes the registers to the
+ * serial port and halts: on a console the picture and the sound simply stop. Put where it
+ * happened on the screen first.
+ */
+static void DcExceptionHandler(irq_t code, irq_context_t *context, void *)
+{
+	const kthread_t *thd = thd_get_current();
+	const char *label = thd != nullptr ? thd->label : "?";
+	const uint32_t sp = context->r[15];
+	printf("EXCEPTION %04x pc=%08lx pr=%08lx sp=%08lx thread %s\n", (unsigned)code,
+	    (unsigned long)context->pc, (unsigned long)context->pr, (unsigned long)sp, label);
+	using devilution::dc::ScreenReportLine;
+	devilution::dc::ScreenReportBegin();
+	ScreenReportLine("Diablo for Dreamcast stopped (processor fault)");
+	ScreenReportLine(" ");
+	ScreenReportLine("fault %04x  thread %.12s", (unsigned)code, label);
+	ScreenReportLine("pc %08lx  pr %08lx", (unsigned long)context->pc, (unsigned long)context->pr);
+	ScreenReportLine("r0 %08lx %08lx %08lx %08lx", (unsigned long)context->r[0], (unsigned long)context->r[1], (unsigned long)context->r[2], (unsigned long)context->r[3]);
+	ScreenReportLine("r4 %08lx %08lx %08lx %08lx", (unsigned long)context->r[4], (unsigned long)context->r[5], (unsigned long)context->r[6], (unsigned long)context->r[7]);
+	ScreenReportLine("r8 %08lx %08lx %08lx %08lx", (unsigned long)context->r[8], (unsigned long)context->r[9], (unsigned long)context->r[10], (unsigned long)context->r[11]);
+	ScreenReportLine("rc %08lx %08lx %08lx %08lx", (unsigned long)context->r[12], (unsigned long)context->r[13], (unsigned long)context->r[14], (unsigned long)sp);
+	int shown = 0;
+	uint32_t found[8] = {};
+	if (sp >= 0x8c010000 && sp < 0x8d000000) {
+		for (const uint32_t *p = reinterpret_cast<const uint32_t *>(sp & ~3U); shown < 8 && reinterpret_cast<uintptr_t>(p) < 0x8d000000; p++) {
+			if (*p >= 0x8c010000 && *p < 0x8c300000 && (*p & 1) == 0)
+				found[shown++] = *p;
+		}
+	}
+	ScreenReportLine("stack %08lx %08lx %08lx %08lx", (unsigned long)found[0], (unsigned long)found[1], (unsigned long)found[2], (unsigned long)found[3]);
+	ScreenReportLine("      %08lx %08lx %08lx %08lx", (unsigned long)found[4], (unsigned long)found[5], (unsigned long)found[6], (unsigned long)found[7]);
+	ScreenReportLine(" ");
+	ScreenReportLine("Please photograph this screen.");
+	for (volatile uint32_t spin = 0; spin < 900000000U; spin = spin + 1) {
+	}
+	// (KOS halts the console when this returns)
+}
+
+/**
+ * Replaces KOS's abort(), which halts the console without a word. The heap's own checks end
+ * here (a block freed twice, a damaged block header), and so does the C++ runtime.
+ */
+void abort(void)
+{
+	static char from[48];
+	const uint32_t local = 0;
+	const auto *sp = &local;
+	uint32_t callers[3] = {};
+	int found = 0;
+	for (const uint32_t *p = sp; found < 3 && reinterpret_cast<uintptr_t>(p) < 0x8d000000 && p < sp + 256; p++) {
+		if (*p >= 0x8c010000 && *p < 0x8c300000 && (*p & 1) == 0)
+			callers[found++] = *p;
+	}
+	snprintf(from, sizeof(from), "from %08lx %08lx %08lx %08lx", (unsigned long)(uintptr_t)__builtin_return_address(0),
+	    (unsigned long)callers[0], (unsigned long)callers[1], (unsigned long)callers[2]);
+	DcAssertHandler("abort", 0, "abort() called: damaged heap or a library's check", from, "");
+	arch_abort();
+	for (;;) {
+	}
+}
+
 static void DcEarlyInit()
 {
 	assert_set_handler(DcAssertHandler);
@@ -76,11 +140,17 @@ namespace dc {
 
 bool DisableVramHeap = false;
 bool DisablePageFlip = false;
+bool UseVideoChip = false;
+bool TestVideoChipOn = false;
 bool ShowHardwareReport = false;
 bool StartupReportShown = false;
 bool SafeDefaultsRequested = false;
 bool TestHandPointerOn = false;
 bool TestSteady30On = false;
+bool TestPacingOff = false;
+bool TestZoomOn = false;
+bool TestFilterOnVga = false;
+void *GameThread = nullptr;
 
 static bool g_vmuAvailable = false;
 static char g_vmuPath[32] = "/vmu/a1/";
@@ -137,6 +207,7 @@ bool InitDreamcast()
 	paths::SetPrefPath("/ram/");
 	paths::SetConfigPath("/ram/");
 	StartHangWatchdog();
+	irq_set_handler(EXC_UNHANDLED_EXC, DcExceptionHandler, nullptr);
 
 	// Video memory is about to hold sounds and animations: check first that this console
 	// really reads back what is written there, and fall back to main RAM alone if not.
@@ -173,11 +244,22 @@ struct GameMainArgs {
 void *GameMainThread(void *param)
 {
 	auto *args = static_cast<GameMainArgs *>(param);
+	GameThread = thd_get_current();
 	args->result = args->fn(args->argc, args->argv);
 	return nullptr;
 }
 
 } // namespace
+
+size_t MainMemorySpare()
+{
+	// free blocks inside the heap, plus what the heap can still grow by (the top of RAM, less
+	// the kernel's own stack there)
+	constexpr uintptr_t HeapLimit = 0x8d000000 - 64 * 1024;
+	const struct mallinfo mi = mallinfo();
+	const auto heapTop = reinterpret_cast<uintptr_t>(sbrk(0));
+	return (heapTop < HeapLimit ? HeapLimit - heapTop : 0) + static_cast<size_t>(mi.fordblks);
+}
 
 size_t GameStackPeak()
 {

@@ -1775,10 +1775,14 @@ void DrawAutomap(const Surface &out)
 
 	const int scale = (GetAutomapType() == AutomapType::Minimap) ? MinimapScale : AutoMapScale;
 	const int d = (scale * 64) / 100;
-	int cells = 2 * (gnScreenWidth / 2 / d) + 1;
-	if (((gnScreenWidth / 2) % d) != 0)
+	// The minimap only needs the cells that can fall inside its box. Sized for the whole
+	// screen (at the minimap's smaller scale, so even more cells than the full map), nearly
+	// all of them were drawn a pixel at a time and thrown away by the box test: 11 ms a frame.
+	const int viewWidth = GetAutomapType() == AutomapType::Minimap ? MinimapRect.size.width : gnScreenWidth;
+	int cells = 2 * (viewWidth / 2 / d) + 1;
+	if (((viewWidth / 2) % d) != 0)
 		cells++;
-	if (((gnScreenWidth / 2) % d) >= (scale * 32) / 100)
+	if (((viewWidth / 2) % d) >= (scale * 32) / 100)
 		cells++;
 	if ((myPlayerOffset.deltaX + myPlayerOffset.deltaY) != 0)
 		cells++;

@@ -139,6 +139,18 @@ void SoundSample::Stop()
 #endif
 }
 
+#ifdef __DREAMCAST__
+void SoundSample::Pause(int fadeMs)
+{
+	stream_->pause(std::chrono::milliseconds(fadeMs));
+}
+
+void SoundSample::Resume(int fadeMs)
+{
+	stream_->resume(std::chrono::milliseconds(fadeMs));
+}
+#endif
+
 void SoundSample::Mute()
 {
 #ifndef USE_SDL3

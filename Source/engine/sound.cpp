@@ -3,6 +3,9 @@
  *
  * Implementation of functions setting up the audio pipeline.
  */
+#ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_stream_buffer.hpp"
+#endif
 #include "engine/sound.h"
 
 #include <algorithm>
@@ -358,6 +361,9 @@ _music_id GetLevelMusic(dungeon_type dungeonType)
 
 void music_stop()
 {
+#ifdef __DREAMCAST__
+	dc::AbandonReadAhead(/*music=*/true);
+#endif
 	music.Release();
 	sgnMusicTrack = NUM_MUSIC;
 }
@@ -395,6 +401,58 @@ void music_start(_music_id nTrack)
 	sgnMusicTrack = nTrack;
 }
 
+#ifdef __DREAMCAST__
+namespace {
+/** 0: no fade running. 1: armed, starts at the next update. Otherwise the tick it started at. */
+uint32_t MusicFadeStartMs = 0;
+constexpr uint32_t MusicFadeMs = 1800;
+} // namespace
+
+void DcMusicStartFaded(_music_id nTrack)
+{
+	music_start(nTrack);
+	if (!music.IsLoaded())
+		return;
+	music.SetVolume(VOLUME_MIN, VOLUME_MIN, VOLUME_MAX);
+	MusicFadeStartMs = 1;
+}
+
+void DcMusicPauseForLoad()
+{
+	if (music.IsLoaded())
+		music.Pause(250);
+}
+
+void DcMusicResumeAfterLoad()
+{
+	if (music.IsLoaded())
+		music.Resume(1500);
+}
+
+void DcMusicFadeUpdate()
+{
+	if (MusicFadeStartMs == 0)
+		return;
+	if (!music.IsLoaded()) {
+		MusicFadeStartMs = 0;
+		return;
+	}
+	const uint32_t now = SDL_GetTicks() | 2U;
+	if (MusicFadeStartMs == 1)
+		MusicFadeStartMs = now;
+	const uint32_t elapsed = now - MusicFadeStartMs;
+	const int target = *GetOptions().Audio.musicVolume;
+	if (elapsed >= MusicFadeMs) {
+		music.SetVolume(target, VOLUME_MIN, VOLUME_MAX);
+		MusicFadeStartMs = 0;
+		return;
+	}
+	// (the scale is logarithmic: the first third of it is next to nothing, so start there)
+	const int from = VOLUME_MIN + (target - VOLUME_MIN) / 3;
+	music.SetVolume(from + static_cast<int>(static_cast<int64_t>(target - from) * elapsed / MusicFadeMs), VOLUME_MIN, VOLUME_MAX);
+}
+#endif
+
 void sound_disable_music(bool disable)
 {
 	if (disable) {
@@ -410,6 +468,9 @@ int sound_get_or_set_music_volume(int volume)
 		return *GetOptions().Audio.musicVolume;
 
 	GetOptions().Audio.musicVolume.SetValue(volume);
+#ifdef __DREAMCAST__
+	MusicFadeStartMs = 0;
+#endif
 
 	if (music.IsLoaded())
 		music.SetVolume(*GetOptions().Audio.musicVolume, VOLUME_MIN, VOLUME_MAX);

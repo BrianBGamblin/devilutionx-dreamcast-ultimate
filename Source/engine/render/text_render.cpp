@@ -628,6 +628,21 @@ void LoadSmallSelectionSpinner()
 	pSPentSpn2Cels = LoadCel("data\\pentspn2", 12);
 }
 
+void PreloadGameFonts()
+{
+	for (size_t color = 0; color < ColorTranslations.size(); color++) {
+		if (ColorTranslations[color] != nullptr && !ColorTranslationsData[color]) {
+			ColorTranslationsData[color].emplace();
+			LoadFileInMem(ColorTranslations[color], *ColorTranslationsData[color]);
+		}
+	}
+	// The small print, and the two sizes of "You have died": a wait there is a wait in play.
+	// The others (the game menu's, 0.14 MB) load when a menu is opened; kept for good they
+	// were more than Hellfire's deepest levels could spare.
+	for (const GameFontTables size : { GameFont12, GameFont30, GameFont42 })
+		LoadFont(size, ColorDialogWhite, 0);
+}
+
 void UnloadFonts()
 {
 	Fonts.clear();

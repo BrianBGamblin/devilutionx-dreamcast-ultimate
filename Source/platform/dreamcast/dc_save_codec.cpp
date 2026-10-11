@@ -18,7 +18,9 @@
 #include <string>
 #include <zlib.h>
 
+#include <SDL.h>
 #include <dc/fs_vmu.h>
+#include <kos/thread.h>
 #include <dc/vmu_pkg.h>
 #include <kos/fs.h>
 
@@ -370,6 +372,25 @@ bool WriteToVmu(const char *vmuPath, const char *filename,
 	pkg.icon_anim_speed = 0;
 	pkg.icon_data = g_icon;
 	pkg.eyecatch_type = VMUPKG_EC_NONE;
+
+	// While the card is written the sound thread gets no turn for up to a second, and the sound
+	// chip repeats its last fraction of a second over and over. Give it silence to repeat: the
+	// sound stops for the write and goes on afterwards where it was.
+	struct QuietWhileWriting {
+		bool wasPlaying = SDL_GetAudioStatus() == SDL_AUDIO_PLAYING;
+		QuietWhileWriting()
+		{
+			if (wasPlaying) {
+				SDL_PauseAudio(1);
+				thd_sleep(150);
+			}
+		}
+		~QuietWhileWriting()
+		{
+			if (wasPlaying)
+				SDL_PauseAudio(0);
+		}
+	} quiet;
 
 	const std::string fullPath = std::string(vmuPath) + filename;
 	fs_unlink(fullPath.c_str());

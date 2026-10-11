@@ -859,6 +859,20 @@ private:
 
 #ifdef __DREAMCAST__
 /** Settings that only exist on the Dreamcast; shown as their own section of the settings menu. */
+enum class DcFramePacing : uint8_t {
+	Auto,
+	Off,
+	Steady30,
+	Steady20,
+};
+
+enum class DcFlickerFilter : uint8_t {
+	Off,
+	PanelAndMenus,
+	Everything,
+	PanelAndMenusStrong,
+};
+
 struct DreamcastOptions : OptionCategoryBase {
 	DreamcastOptions();
 	std::vector<OptionEntryBase *> GetEntries() override;
@@ -869,6 +883,16 @@ struct DreamcastOptions : OptionCategoryBase {
 	OptionEntryInt<int> pictureHeight;
 	/** Rows the picture is moved down (negative: up). */
 	OptionEntryInt<int> picturePosition;
+	/** Columns of the screen the picture is squeezed into: 640 is the whole frame. */
+	OptionEntryInt<int> pictureWidth;
+	/** Columns the picture is moved right (negative: left). */
+	OptionEntryInt<int> pictureSide;
+	/** Blends neighbouring rows on a television so thin lines do not shimmer (dc_video.h). */
+	OptionEntryEnum<DcFlickerFilter> flickerFilter;
+	/** The view drawn at double size: a quarter of the pixels to draw (mirrors Graphics.zoom). */
+	OptionEntryBoolean zoom;
+	/** Measure where the processor's time goes for 20 seconds of play, then show it (dc_diag.hpp). */
+	OptionEntryBoolean speedReport;
 	/** The performance meter, as Start + L also toggles. */
 	OptionEntryBoolean performanceMeter;
 	/** Hold Start and move the stick to steer the hand; Start+B and Start+Y click. */
@@ -881,10 +905,24 @@ struct DreamcastOptions : OptionCategoryBase {
 	OptionEntryBoolean videoMemory;
 	/** Tear-free picture through three frame buffers (dc_video.cpp). Next start. */
 	OptionEntryBoolean pageFlipping;
+	/** Sounds not yet in memory load on a second thread during play (effects.cpp); off: at once, as before disc 5. */
+	OptionEntryBoolean backgroundSounds;
+	/** The PowerVR chip shows the picture (dc_video.h, StartVideoChip). Next start. */
+	OptionEntryBoolean videoChip;
 	/** Show the hardware report (dc_diag.hpp) at every start. */
 	OptionEntryBoolean hardwareReport;
 	/** Each frame stays up for two display refreshes: an even 30 instead of a varying 45-60. */
 	OptionEntryBoolean steady30;
+	/** How long each frame stays on screen (dc_extras.cpp, FramePacing). */
+	OptionEntryEnum<DcFramePacing> framePacing;
+	/**
+	 * Not in the menu: the sound effects and spell graphics this card's heroes have used, kept
+	 * so that every level loads them and the first swing, cast or opened tomb of a session
+	 * does not wait for the disc. Effect numbers, three hex digits each; spell graphics, one
+	 * bit each in hex.
+	 */
+	char warmSounds[160] = {};
+	char warmMissiles[48] = {};
 };
 #endif
 
@@ -910,13 +948,14 @@ struct Options {
 	[[nodiscard]] std::vector<OptionCategoryBase *> GetCategories()
 	{
 		return {
+#ifdef __DREAMCAST__
+			// first: it is what a console player comes to the settings for
+			&Dreamcast,
+#endif
 			&Language,
 			&Mods,
 			&GameMode,
 			&StartUp,
-#ifdef __DREAMCAST__
-			&Dreamcast,
-#endif
 			&Graphics,
 			&Audio,
 			&Diablo,

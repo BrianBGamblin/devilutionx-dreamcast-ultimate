@@ -348,10 +348,17 @@ void FreeOldLevel()
 		FreeGameMem();
 }
 
+#ifdef __DREAMCAST__
+extern "C" void dc_memtrack_layout(uint32_t span);
+#endif
+
 void DoLoad(interface_mode uMsg)
 {
 	IncProgress();
 	sound_init();
+#ifdef __DREAMCAST__
+	DcPreloadHeroSounds();
+#endif
 	IncProgress();
 
 	Player &myPlayer = *MyPlayer;
@@ -663,9 +670,21 @@ void ShowProgress(interface_mode uMsg)
 	// the middle of the heap when it goes, and the next level's tile set (2.3 MB for the
 	// town) finds no gap large enough although three times that is free.
 	OldLevelUnloaded = false;
+	// Coming from the menu: its music goes now, not when the town's starts. Left playing, it
+	// ran dry as soon as the load took the drive, and the sound thread stood still with it.
+	if (IsAnyOf(uMsg, WM_DIABLOADGAME, WM_DIABNEWGAME))
+		music_stop();
+	else
+		DcMusicPauseForLoad();
+	DcWarmCheckpoint();
+	DcDeferMusic = true;
+	DcDeferredMusic = NUM_MUSIC;
 	if (IsNoneOf(uMsg, WM_DIABLOADGAME, WM_DIABNEWGAME)) {
 		SaveOldLevel();
+		DcPauseBackgroundSounds();
 		FreeGameMem();
+		DcFreeHeroGraphics();
+		dc_memtrack_layout(4 * 1024 * 1024);
 		OldLevelUnloaded = true;
 	}
 #endif
@@ -747,6 +766,7 @@ void ShowProgress(interface_mode uMsg)
 		SDL_Delay(10);
 	}
 	thd_join(loadThread, nullptr);
+	DcStartDeferredMusic();
 	LogInfo("LOADTIME ShowProgress total {} ms", SDL_GetTicks() - ProgressEventHandlerState.loadStartedAt);
 #else
 	SdlThread loadThread = SdlThread([]() {

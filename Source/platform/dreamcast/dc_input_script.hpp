@@ -32,6 +32,11 @@
  * "0 n <mask>" turns hardware tricks off as holding X/Y at start-up does (dc_init.hpp):
  * 1 = no heap in video memory, 2 = no page flipping, 4 = show the hardware report for 6 s,
  * 8 = turn the Hand Pointer setting on, 16 = turn the Steady 30 FPS setting on.
+ * 128 = Zoom on, 256 = flicker filter on a VGA display too, 512 = report the video-memory test
+ * as failed (the fallback path).
+ *   <ms> G <cols> <100+shift>  picture width and side position (as F does for height)
+ *   <ms> K <mode>       flicker filter 0 off, 1 panel and menus, 2 everything
+ *   <ms> R 0            a 6-second speed report, shown for 3 seconds
  * "0 y 1" plays the intro videos at start-up; scripted runs skip them otherwise.
  * "0 s <seed>" fixes the game seed, so every run generates the same dungeon levels (benchmarks).
  * k, j and h take an optional fourth number: how long to hold, in ms (default 120).

@@ -21,8 +21,10 @@ namespace {
 
 // Video RAM through the cached address range, so repeated reads cost a cache line fill each
 // instead of a bus access per byte.
-constexpr uintptr_t HeapBase = 0x85260000;
-constexpr uintptr_t HeapEnd = 0x85780000;
+// (Variables: with the video chip showing the picture the heap is a block of the chip's own
+// texture memory instead, see SetVramHeapRange.)
+uintptr_t HeapBase = 0x85260000;
+uintptr_t HeapEnd = 0x85780000;
 constexpr size_t Alignment = 32; // one cache line: no block shares a line with its neighbour
 constexpr size_t MaxBlocks = 768;
 /**
@@ -35,8 +37,8 @@ constexpr size_t MaxBlocks = 768;
  * level's sprites no longer found blocks large enough and went to main RAM instead: the same
  * level cost 0.7 MB more of the main heap on a third visit than on the first.
  */
-constexpr uint32_t HighRegionSize = 640 * 1024;
-constexpr uint32_t Boundary = static_cast<uint32_t>(HeapEnd - HeapBase) - HighRegionSize;
+constexpr uint32_t DefaultHighRegionSize = 640 * 1024;
+uint32_t Boundary = static_cast<uint32_t>(HeapEnd - HeapBase) - DefaultHighRegionSize;
 
 /** Blocks in address order, covering the whole heap with no gaps. */
 struct Block {
@@ -63,6 +65,21 @@ void RemoveBlock(size_t index)
 }
 
 } // namespace
+
+bool SetVramHeapRange(uintptr_t base, size_t size)
+{
+	if (size < 2 * DefaultHighRegionSize)
+		return false;
+	for (size_t i = 0; i < NumBlocks; i++) {
+		if (Blocks[i].used)
+			return false;
+	}
+	NumBlocks = 0;
+	HeapBase = base;
+	HeapEnd = base + size;
+	Boundary = static_cast<uint32_t>(size) - DefaultHighRegionSize;
+	return true;
+}
 
 void *VramAlloc(size_t size, bool high)
 {
@@ -140,6 +157,36 @@ void VramFree(void *ptr)
 		break;
 	}
 	irq_restore(irq);
+}
+
+void SetVramKeptBytes(size_t bytes)
+{
+	const auto total = static_cast<uint32_t>(HeapEnd - HeapBase);
+	if (bytes < 256 * 1024)
+		bytes = 256 * 1024;
+	if (bytes > total / 2)
+		bytes = total / 2;
+	Boundary = total - (static_cast<uint32_t>(bytes) & ~31U);
+}
+
+size_t VramKeptLargestFree()
+{
+	if (DisableVramHeap)
+		return 0;
+	size_t largest = 0;
+	const int irq = irq_disable();
+	InitIfNeeded();
+	for (size_t i = 0; i < NumBlocks; i++) {
+		const Block &block = Blocks[i];
+		if (block.used || block.offset + block.size <= Boundary)
+			continue;
+		const uint32_t from = block.offset < Boundary ? Boundary : block.offset;
+		const size_t usable = block.offset + block.size - from;
+		if (usable > largest)
+			largest = usable;
+	}
+	irq_restore(irq);
+	return largest;
 }
 
 bool IsVramPointer(const void *ptr)

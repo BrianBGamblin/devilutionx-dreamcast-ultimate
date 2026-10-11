@@ -249,6 +249,10 @@ MissileFileData &GetMissileSpriteData(MissileGraphicID graphicId);
 void LoadMissileData();
 
 tl::expected<void, std::string> InitMissileGFX();
+#ifdef __DREAMCAST__
+/** Notes the spell graphics used so far in the settings (options.h, warmMissiles). */
+void DcRememberWarmMissiles();
+#endif
 void FreeMissileGFX();
 
 } // namespace devilution

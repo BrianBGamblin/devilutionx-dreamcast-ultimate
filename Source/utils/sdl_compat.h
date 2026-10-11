@@ -437,7 +437,16 @@ inline bool SDLC_SetSurfaceAndPaletteColors(SDL_Surface *surface, SDL_Palette *p
 #if SDL1_VIDEO_MODE_BPP == 8
 	// When the video surface is 8bit, we need to set the output palette as well.
 	SDL_Surface *videoSurface = SDL_GetVideoSurface();
+#ifdef __DREAMCAST__
+	// Only the 8-bit surface's own palette. SDL_SetColors also sets the "physical" one, and with
+	// a 16-bit display behind the 8-bit surface SDL then converts the whole frame into its own
+	// buffer in video memory: 600 KB at every step of a fade, into a buffer nobody shows
+	// (dc::PresentDirect puts the frames on screen) - and, with the video chip on, into memory
+	// that now holds sounds and sprites.
+	SDL_SetPalette(videoSurface, SDL_LOGPAL, colors, firstcolor, ncolors);
+#else
 	SDL_SetColors(videoSurface, colors, firstcolor, ncolors);
+#endif
 	if (videoSurface == surface) return true;
 #endif
 	// In SDL1, the surface always has its own distinct palette, so we need to

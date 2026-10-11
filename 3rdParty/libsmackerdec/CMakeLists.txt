@@ -25,3 +25,8 @@ elseif(TARGET SDL2::SDL2 AND NOT (DEVILUTIONX_STATIC_SDL2 AND TARGET SDL2::SDL2-
 elseif(TARGET SDL2::SDL2-static)
   target_link_libraries(libsmackerdec PUBLIC SDL2::SDL2-static)
 endif()
+
+# Dreamcast: a frame of the opening videos took 77 ms on a console (they need 66) built for size.
+if(DREAMCAST)
+  target_compile_options(libsmackerdec PRIVATE -O2)
+endif()

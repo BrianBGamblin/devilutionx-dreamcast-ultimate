@@ -42,3 +42,6 @@ endif()
 
 # The handler itself is compiled plainly: not checked, and not subject to link-time optimisation.
 set_source_files_properties(dc_aligncheck.c PROPERTIES COMPILE_OPTIONS "-fno-lto;-fno-sanitize=alignment")
+
+# The frame conversion loops run for every pixel of every frame: optimise them for speed.
+set_source_files_properties(dc_video.cpp PROPERTIES COMPILE_OPTIONS "-O2")

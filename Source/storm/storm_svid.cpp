@@ -37,6 +37,9 @@
 #include "utils/sdl_wrap.h"
 
 #ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_stream_buffer.hpp"
+#endif
+#ifdef __DREAMCAST__
 #include <cstring>
 
 #include "platform/dreamcast/dc_perf.hpp"
@@ -389,6 +392,13 @@ bool SVidPlayBegin(const char *filename, int flags)
 	// 0x200800 // Clear FB
 
 	auto *videoStream = OpenAssetAsSdlRwOps(filename);
+#ifdef __DREAMCAST__
+	// A video is read a frame at a time by the thread that shows it: every 64 KB (less than
+	// half a second of the Hellfire intro) the picture stood still while the drive fetched
+	// the next stretch. The read-ahead thread used for music keeps over a second in hand.
+	if (!dc::TestNoVideoReadAhead)
+		videoStream = dc::WrapWithReadAhead(videoStream);
+#endif
 	SVidHandle = Smacker_Open(videoStream);
 	if (!SVidHandle.isValid) {
 		return false;
@@ -542,15 +552,15 @@ bool SVidPlayContinueDreamcast()
 	}
 
 	now = GetTicksSmk();
-	if (now < SVidFrameEnd) {
-		SDL_Delay(static_cast<Uint32>(TimeSmkToMs(SVidFrameEnd - now)));
-	}
+	// (noted before the next frame is loaded: that moves SVidFrameEnd on)
+	const uint32_t waitedMs = now < SVidFrameEnd ? static_cast<uint32_t>(TimeSmkToMs(SVidFrameEnd - now)) : 0;
+	if (waitedMs > 0)
+		SDL_Delay(waitedMs);
 	if (dc_sim_slow_video_ms > 0)
 		SDL_Delay(static_cast<Uint32>(dc_sim_slow_video_ms));
 
 	// the work alone, without the wait for the frame's time to come
 	const bool more = SVidLoadNextFrame();
-	const uint32_t waitedMs = now < SVidFrameEnd ? static_cast<uint32_t>(TimeSmkToMs(SVidFrameEnd - now)) : 0;
 	const uint32_t tookMs = SDL_GetTicks() - frameStartMs;
 	dc::VideoMs += tookMs > waitedMs ? tookMs - waitedMs : 0;
 	return more;

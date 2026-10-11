@@ -18,9 +18,16 @@
 #ifdef __DREAMCAST__
 
 #include <cstddef>
+#include <cstdint>
 
 namespace devilution {
 namespace dc {
+
+/**
+ * Puts the heap somewhere else (cached address, 32-byte aligned). Only while nothing is in
+ * it; false otherwise.
+ */
+bool SetVramHeapRange(uintptr_t base, size_t size);
 
 /**
  * Returns nullptr when there is no block of that size; callers fall back to main RAM.
@@ -40,6 +47,15 @@ struct VramLevelScope {
 	~VramLevelScope() { depth--; }
 	static inline int depth = 0;
 };
+
+/**
+ * How much of the top of the heap is for what is kept across levels (the audio read-ahead and
+ * the general sound effects). 640 KB unless set: Diablo's levels leave far more of video
+ * memory free than Hellfire's, so Diablo keeps more effects loaded.
+ */
+void SetVramKeptBytes(size_t bytes);
+/** The largest block a kept sound could get right now (0: it would go to main RAM). */
+size_t VramKeptLargestFree();
 
 /** Accepts only pointers from VramAlloc. */
 void VramFree(void *ptr);

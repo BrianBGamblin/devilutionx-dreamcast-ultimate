@@ -179,6 +179,17 @@ set(_optimize_in_debug_srcs
   utils/cel_to_clx.cpp
   utils/cl2_to_clx.cpp
   utils/pcx_to_clx.cpp)
+# Dreamcast: the rest of what runs for every frame. Everything is otherwise built for size
+# (16 MB of RAM), which a console measured at about half the emulator's speed cannot afford here.
+if(DREAMCAST)
+  list(APPEND _optimize_in_debug_srcs
+    engine/render/scrollrt.cpp
+    engine/render/automap_render.cpp
+    engine/render/primitive_render.cpp
+    engine/render/light_render.cpp
+    automap.cpp
+    storm/storm_svid.cpp)
+endif()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
   set_source_files_properties(${_optimize_in_debug_srcs} PROPERTIES COMPILE_OPTIONS "-O2;--param=max-vartrack-size=900000000")
 elseif(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")

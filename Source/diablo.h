@@ -89,6 +89,15 @@ extern PlayerActionType LastPlayerAction;
 void InitKeymapActions();
 void SetCursorPos(Point position);
 void FreeGameMem();
+#ifdef __DREAMCAST__
+} // namespace devilution
+#include "engine/sound.h"
+namespace devilution {
+/** During a loading screen the level's music is noted here and started when the load is over. */
+extern bool DcDeferMusic;
+extern _music_id DcDeferredMusic;
+void DcStartDeferredMusic();
+#endif
 bool StartGame(bool bNewGame, bool bSinglePlayer);
 [[noreturn]] void diablo_quit(int exitStatus);
 int DiabloMain(int argc, char **argv);

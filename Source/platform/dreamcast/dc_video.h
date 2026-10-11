@@ -95,10 +95,71 @@ bool IsInitialized();
 bool PresentDirect(const SDL_Surface *src);
 
 /**
- * For televisions that cut off part of the picture: squeeze the 480 rows into `rows` rows
- * (rows are left out evenly) and move them down by `shift` rows. 480 and 0 is the plain frame.
+ * For televisions that cut off part of the picture: squeeze the 480 rows into `rows` rows and
+ * the 640 columns into `cols` columns (rows and columns are left out evenly) and move the
+ * picture down by `shift` rows and right by `shiftX` columns. 480, 0, 640, 0 is the plain frame.
  */
-void SetPictureFit(int rows, int shift);
+void SetPictureFit(int rows, int shift, int cols, int shiftX);
+
+/**
+ * Takes the flicker out of one-line details on an interlaced (television) display by showing
+ * each row mixed with the row below. 0 = off, 1 = the panel during play and every other
+ * screen whole, 2 = everything (both a quarter of the lower row), 3 = as 1 but half and half
+ * (no flicker left, thin strokes doubled). Does nothing on a progressive (VGA) display unless
+ * `alsoOnVga` (for tests).
+ */
+void SetFlickerFilter(int mode, bool alsoOnVga = false);
+/** First row that mode 1 filters during play: the top of the main panel. */
+extern int FilterFromRowInGame;
+/**
+ * First row that, during play, is fitted to a smaller picture by mixing neighbouring rows and
+ * columns instead of leaving some out (text survives the first, not the second). The panel
+ * below the view; other screens are fitted that way whole.
+ */
+extern int TextFromRowInGame;
+/** Off while a video plays: its frames are all picture and need every millisecond. */
+void SetTextCare(bool on);
+
+/**
+ * From here on the video chip (PowerVR) shows the frames: PresentDirect copies what changed of
+ * the 8-bit picture into a texture of 256-colour pixels and the chip draws it as one rectangle
+ * with the game's palette. The processor no longer converts pixels to colours, and a palette
+ * change (a fade) costs 256 register writes instead of the whole screen again.
+ * Call once, after the display mode is set and while the video-memory heap is empty: the
+ * chip's start-up clears all of video memory and takes part of it, so the heap becomes a
+ * block of the chip's texture memory. Also allocates the stream buffers (dc_stream_buffer.hpp).
+ * @return false if the chip could not be started (the processor goes on showing the frames)
+ */
+bool StartVideoChip();
+/** For test output. */
+bool VideoChipRunning();
+
+/**
+ * The chip draws the dungeon floor (with the chip on, and unless switched off for a test).
+ * The game then leaves the floor out of its frame: it fills the view with ChipKeyColour before
+ * drawing (the chip shows its floor through those pixels), and for every floor triangle asks
+ * for the texture slot of that tile in that light (ChipFloorSlot; needsPixels: draw the tile
+ * into a 32x32 buffer of the key colour and hand it over with ChipFloorStore), then says
+ * where it goes (ChipFloorAdd, top left corner on the 640x480 screen). A slot of -1: no room
+ * this frame, draw the triangle the usual way.
+ */
+constexpr uint8_t ChipKeyColour = 255;
+bool ChipFloorActive();
+void SetChipFloorWanted(bool wanted);
+/** A new game frame starts: forget the last frame's floor. */
+void ChipFloorBegin();
+/** The level's tiles are gone, or a screen without a dungeon follows. */
+void ChipFloorReset();
+int ChipFloorSlot(const uint8_t *src, const uint8_t *tbl, bool *needsPixels);
+void ChipFloorStore(int slot, const uint8_t *pixels, int pitch);
+void ChipFloorAdd(int slot, int x, int y);
+/** For test output: triangles in the current frame; tiles made and triangles refused since the last call. */
+void ChipFloorStats(unsigned *quads, unsigned *uploads, unsigned *refused);
+/** For test output: pixels of the key colour in a frame (should be none while the game draws everything). */
+unsigned CountKeyPixels(const SDL_Surface *src);
+
+/** Something else wrote to the screen (a report): every row is converted again. */
+void InvalidateScreen();
 
 /**
  * The next PresentDirect converts only the rows marked with MarkRowsForPresent after this call
@@ -106,6 +167,8 @@ void SetPictureFit(int rows, int shift);
  */
 void BeginPartialPresent();
 void MarkRowsForPresent(int top, int bottom);
+/** The same for a rectangle (left and top inside, right and bottom outside). */
+void MarkRectForPresent(int left, int top, int right, int bottom);
 
 /**
  * How many display refreshes each frame stays on screen at least: 1 (up to 60 frames a second)
@@ -117,6 +180,8 @@ extern volatile int MinRefreshesPerFrame;
 /** Microseconds the last PresentDirect spent converting the frame, and waiting for the display. */
 extern uint32_t LastConvertUs;
 extern uint32_t LastWaitUs;
+/** 16-pixel blocks of text rows the last PresentDirect fitted with care (a narrowed picture only). */
+extern uint32_t LastTextBlocks;
 
 /** Frames shown since power-on (the `f` script command measures frame rate with it). */
 extern uint32_t FramesPresented;

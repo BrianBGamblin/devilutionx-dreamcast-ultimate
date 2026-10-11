@@ -148,6 +148,12 @@ std::string GetIniPath()
 #ifdef __DREAMCAST__
 /** The settings live in the save store (and so on the memory card) as one small entry. */
 constexpr std::string_view DreamcastSettingsArchive = "/ram/dvx_cfg_";
+/**
+ * The settings as the memory card holds them. A card write takes seconds and stops the game
+ * while it runs, and the engine asks for the settings to be saved far more often than they
+ * change (twice on the way from the first screen to the main menu, with the same contents).
+ */
+std::string DreamcastSettingsOnCard;
 #endif
 
 void LoadIni()
@@ -162,6 +168,7 @@ void LoadIni()
 		tl::expected<Ini, std::string> result = Ini::parse(std::string_view(buffer.data(), buffer.size()));
 		if (!result.has_value()) app_fatal(result.error());
 		ini.emplace(std::move(result).value());
+		DreamcastSettingsOnCard = ini->serialize();
 		return;
 	}
 #endif
@@ -192,10 +199,28 @@ void SaveIni()
 #ifdef __DREAMCAST__
 	{
 		// Written to the card only when a setting really changed.
-		const std::string newContents = ini->serialize();
+		std::string newContents = ini->serialize();
+		if (newContents == DreamcastSettingsOnCard) {
+			ini->markAsUnchanged();
+			return;
+		}
+		{
+			// which setting it was (the serial log of a test run shows it)
+			size_t at = 0;
+			while (at < newContents.size() && at < DreamcastSettingsOnCard.size() && newContents[at] == DreamcastSettingsOnCard[at])
+				at++;
+			size_t lineStart = at;
+			while (lineStart > 0 && newContents[lineStart - 1] != '\n')
+				lineStart--;
+			size_t lineEnd = at;
+			while (lineEnd < newContents.size() && newContents[lineEnd] != '\n' && newContents[lineEnd] != '\r')
+				lineEnd++;
+			Log("Settings to the memory card; first change: {}", std::string_view(newContents).substr(lineStart, lineEnd - lineStart));
+		}
 		if (dc::SaveStoreWrite(DreamcastSettingsArchive, "ini", reinterpret_cast<const std::byte *>(newContents.data()), newContents.size())) {
 			dc::SaveStoreCommit(DreamcastSettingsArchive);
 			ini->markAsUnchanged();
+			DreamcastSettingsOnCard = std::move(newContents);
 		}
 		return;
 	}
@@ -277,6 +302,11 @@ void LoadOptions()
 		}
 	}
 
+#ifdef __DREAMCAST__
+	ini->getUtf8Buf("Dreamcast", "Warm Sounds", options.Dreamcast.warmSounds, sizeof(options.Dreamcast.warmSounds));
+	ini->getUtf8Buf("Dreamcast", "Warm Spells", options.Dreamcast.warmMissiles, sizeof(options.Dreamcast.warmMissiles));
+	Log("Remembered from the memory card: sounds '{}', spell graphics '{}'", options.Dreamcast.warmSounds, options.Dreamcast.warmMissiles);
+#endif
 	ini->getUtf8Buf("Controller", "Mapping", options.Controller.szMapping, sizeof(options.Controller.szMapping));
 	options.Controller.fDeadzone = ini->getFloat("Controller", "deadzone", 0.07F);
 #ifdef __vita__
@@ -303,6 +333,10 @@ void SaveOptions()
 		ini->set("NetMsg", QuickMessages[i].key, options.Chat.szHotKeyMsgs[i]);
 	}
 
+#ifdef __DREAMCAST__
+	ini->set("Dreamcast", "Warm Sounds", options.Dreamcast.warmSounds);
+	ini->set("Dreamcast", "Warm Spells", options.Dreamcast.warmMissiles);
+#endif
 	ini->set("Controller", "Mapping", options.Controller.szMapping);
 	ini->set("Controller", "deadzone", options.Controller.fDeadzone);
 #ifdef __vita__
@@ -471,7 +505,14 @@ GameModeOptions::GameModeOptions()
               // Ask is missing, because we want to hide it from UI-Settings.
               { StartUpGameMode::Hellfire, N_("Hellfire") },
           })
-    , shareware("Shareware", OptionEntryFlags::NeedDiabloMpq | OptionEntryFlags::RecreateUI, N_("Restrict to Shareware"), N_("Makes the game compatible with the demo. Enables multiplayer with friends who don't own a full copy of Diablo."), false)
+#ifdef __DREAMCAST__
+    // Not offered on Dreamcast: the disc always has the full game, and as the first entry of
+    // the settings menu it was switched on by accident, which locks the Rogue and Sorcerer.
+    , shareware("Shareware", OptionEntryFlags::Invisible | OptionEntryFlags::NeedDiabloMpq | OptionEntryFlags::RecreateUI,
+#else
+    , shareware("Shareware", OptionEntryFlags::NeedDiabloMpq | OptionEntryFlags::RecreateUI,
+#endif
+          N_("Restrict to Shareware"), N_("Makes the game compatible with the demo. Enables multiplayer with friends who don't own a full copy of Diablo."), false)
 
 {
 }
@@ -579,7 +620,13 @@ std::vector<OptionEntryBase *> AudioOptions::GetEntries()
 }
 
 OptionEntryResolution::OptionEntryResolution()
-    : OptionEntryListBase("", OptionEntryFlags::CantChangeInGame | OptionEntryFlags::RecreateUI, N_("Resolution"), N_("Affect the game's internal resolution and determine your view area. Note: This can differ from screen resolution, when Upscaling, Integer Scaling or Fit to Screen is used."))
+#ifdef __DREAMCAST__
+    // not offered: the game draws 640x480 and the display code expects exactly that
+    : OptionEntryListBase("", OptionEntryFlags::Invisible | OptionEntryFlags::CantChangeInGame | OptionEntryFlags::RecreateUI, N_("Resolution"),
+#else
+    : OptionEntryListBase("", OptionEntryFlags::CantChangeInGame | OptionEntryFlags::RecreateUI, N_("Resolution"),
+#endif
+          N_("Affect the game's internal resolution and determine your view area. Note: This can differ from screen resolution, when Upscaling, Integer Scaling or Fit to Screen is used."))
 {
 }
 void OptionEntryResolution::LoadFromIni(std::string_view category)
@@ -777,29 +824,57 @@ DreamcastOptions::DreamcastOptions()
     , hellfire("Hellfire", OptionEntryFlags::CantChangeInGame | OptionEntryFlags::RecreateUI, N_("Play Hellfire"), N_("Play the Hellfire expansion instead of Diablo."), false)
     , pictureHeight("Picture Height", OptionEntryFlags::None, N_("Picture Height"), N_("Squeezes the picture into fewer lines if your television cuts off the top or bottom. 480 is the full picture."), 480, { 480, 464, 448, 432, 416, 400 })
     , picturePosition("Picture Position", OptionEntryFlags::None, N_("Picture Position"), N_("Moves the picture up (negative) or down by this many lines."), 0, { -24, -20, -16, -12, -8, -4, 0, 4, 8, 12, 16, 20, 24 })
+    , pictureWidth("Picture Width", OptionEntryFlags::None, N_("Picture Width"), N_("Squeezes the picture into fewer columns if your television cuts off the left or right edge. 640 is the full picture."), 640, { 640, 624, 608, 592, 576, 560 })
+    , pictureSide("Picture Side Position", OptionEntryFlags::None, N_("Picture Side Position"), N_("Moves the picture left (negative) or right by this many columns."), 0, { -24, -16, -8, 0, 8, 16, 24 })
+    , flickerFilter("Flicker Filter", OptionEntryFlags::None, N_("Flicker Filter"), N_("On a television, thin lines shimmer. This softens them: in the panel and the menus, or in the whole picture (costs speed). Strong removes the shimmer altogether and blurs small text. No effect with a VGA cable."), DcFlickerFilter::PanelAndMenus,
+          {
+              { DcFlickerFilter::Off, N_("OFF") },
+              { DcFlickerFilter::PanelAndMenus, N_("Panel and Menus") },
+              { DcFlickerFilter::Everything, N_("Everything") },
+              { DcFlickerFilter::PanelAndMenusStrong, N_("Panel and Menus, Strong") },
+          })
+    , zoom("Zoom", OptionEntryFlags::None, N_("Zoom (faster)"), N_("Draws the view at double size, as the PlayStation version did. You see less of the level at once, and the game runs much faster."), false)
+    , speedReport("Speed Report", OptionEntryFlags::None, N_("Speed Report"), N_("Measures where the console's time goes during the next 20 seconds of play, then shows a screen to photograph. Switches itself off again."), false)
     , performanceMeter("Performance Meter", OptionEntryFlags::None, N_("Performance Meter"), N_("Shows where each frame's time goes, memory in use, and sound dropouts. Start + L also switches it."), false)
     , handPointer("Hand Pointer", OptionEntryFlags::None, N_("Hand Pointer"), N_("Hold Start and move the stick to steer the hand. Start+B clicks, Start+Y right-clicks."), false)
     , rumble("Rumble", OptionEntryFlags::None, N_("Rumble"), N_("A Jump Pack shakes when your hero is hurt."), true)
     , vmuScreen("VMU Screen", OptionEntryFlags::None, N_("VMU Screen"), N_("Shows your life and mana on the memory card's screen."), true)
     , videoMemory("Video Memory", OptionEntryFlags::CantChangeInGame, N_("Use Video Memory"), N_("Keeps sounds and death animations in spare video memory. Turn off only if sounds or corpses look or sound wrong; deep levels will then run out of memory. Takes effect at the next start."), true)
     , pageFlipping("Page Flipping", OptionEntryFlags::CantChangeInGame, N_("Page Flipping"), N_("Draws without tearing. Turn off only if the picture is wrong. Takes effect at the next start."), true)
+    , backgroundSounds("Background Sounds", OptionEntryFlags::None, N_("Background Sounds"), N_("A sound heard for the first time loads while the game goes on, and plays a moment late. Off: the game waits for it, as earlier discs did."), true)
+    , videoChip("Video Chip", OptionEntryFlags::CantChangeInGame, N_("Video Chip"), N_("The Dreamcast's video chip puts the picture on screen instead of the processor. Experimental. Takes effect at the next start."), false)
     , hardwareReport("Hardware Report", OptionEntryFlags::CantChangeInGame, N_("Hardware Report"), N_("Shows a report about your console and memory card every time the game starts."), false)
-    , steady30("Steady 30 FPS", OptionEntryFlags::None, N_("Steady 30 FPS"), N_("Shows every frame for the same length of time, 30 a second, instead of as many as the console manages. Smoother when it cannot hold 60. Needs Page Flipping."), false)
+    , framePacing("Frame Pacing", OptionEntryFlags::None, N_("Frame Pacing"), N_("How long each picture stays on screen. Auto shows every picture for the same time when the console cannot keep up (30 or 20 a second, as the scene allows): evenly paced motion instead of a few more, uneven frames. OFF shows them as fast as they come."), DcFramePacing::Auto,
+          {
+              { DcFramePacing::Auto, N_("Auto") },
+              { DcFramePacing::Off, N_("OFF") },
+              { DcFramePacing::Steady30, N_("Steady 30") },
+              { DcFramePacing::Steady20, N_("Steady 20") },
+          })
+    , steady30("Steady 30 FPS", OptionEntryFlags::Invisible, N_("Steady 30 FPS"), N_("Shows every frame for the same length of time, 30 a second, instead of as many as the console manages. Smoother when it cannot hold 60. Needs Page Flipping."), false)
 {
 }
 std::vector<OptionEntryBase *> DreamcastOptions::GetEntries()
 {
 	return {
 		&hellfire,
+		&zoom,
 		&pictureHeight,
 		&picturePosition,
+		&pictureWidth,
+		&pictureSide,
+		&flickerFilter,
 		&performanceMeter,
+		&speedReport,
 		&handPointer,
+		&framePacing,
 		&steady30,
 		&rumble,
 		&vmuScreen,
 		&videoMemory,
 		&pageFlipping,
+		&backgroundSounds,
+		&videoChip,
 		&hardwareReport,
 	};
 }
@@ -855,7 +930,11 @@ GraphicsOptions::GraphicsOptions()
               { FrameRateControl::CPUSleep, N_("Limit FPS") },
           })
     , brightness("Brightness Correction", OptionEntryFlags::Invisible, "Brightness Correction", "Brightness correction level.", 0)
+#ifdef __DREAMCAST__
+    , zoom("Zoom", OptionEntryFlags::Invisible, N_("Zoom"), N_("Zoom on when enabled."), false)
+#else
     , zoom("Zoom", OptionEntryFlags::None, N_("Zoom"), N_("Zoom on when enabled."), false)
+#endif
     , perPixelLighting("Per-pixel Lighting", OptionEntryFlags::None, N_("Per-pixel Lighting"), N_("Subtile lighting for smoother light gradients."), DEFAULT_PER_PIXEL_LIGHTING)
 #ifdef __DREAMCAST__
     , colorCycling("Color Cycling", OptionEntryFlags::None, N_("Color Cycling"), N_("Color cycling effect used for water, lava, and acid animation."), false)
