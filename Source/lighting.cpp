@@ -30,6 +30,7 @@
 #include "utils/status_macros.hpp"
 #include "vision.hpp"
 #ifdef __DREAMCAST__
+#include "options.h"
 #include "platform/dreamcast/dc_video.h"
 #endif
 
@@ -238,6 +239,12 @@ void MakeLightTable()
 #ifdef DEVILUTIONX_LIT_TILE_CACHE
 	// Half the cache on the levels with the largest monster sets (Hellfire's nest and crypt,
 	// Diablo's own level): the 0.55 MB matters more there than a few frames per second.
+#ifdef __DREAMCAST__
+	// With the video chip drawing the tiles this cache only serves what the chip has no room for.
+	if (dc::ChipFloorActive() && leveltype != DTYPE_TOWN && !*GetOptions().Graphics.zoom)
+		ClearLitTileCache(256);
+	else
+#endif
 	ClearLitTileCache(IsAnyOf(leveltype, DTYPE_NEST, DTYPE_CRYPT) || currlevel == 16 ? 512 : 1024);
 #endif
 	// Generate 16 gradually darker translation tables for doing lighting

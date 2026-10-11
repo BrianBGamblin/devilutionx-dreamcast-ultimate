@@ -168,6 +168,9 @@ DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderLineTransparent(uint8_t *DVL_REST
 template <>
 DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderLineTransparent<LightType::FullyDark>(uint8_t *DVL_RESTRICT dst, [[maybe_unused]] const uint8_t *DVL_RESTRICT src, uint_fast8_t n, [[maybe_unused]] const uint8_t *DVL_RESTRICT tbl, [[maybe_unused]] const Lightmap *lightmap)
 {
+	// (RenderTileShape fills the solid part of a shape and leaves its see-through part alone)
+	if (DarkFill != 0)
+		return;
 	BlitFillBlended(dst, n, 0);
 }
 
@@ -1234,13 +1237,18 @@ DVL_ATTRIBUTE_HOT void RenderTileFrame(const Surface &out, const Lightmap &light
 #endif
 }
 
-void RenderTileShape(const Surface &out, const Lightmap &lightmap, const Point &position, TileType tile, const uint8_t *src, int_fast16_t height, uint8_t colour)
+void RenderTileShape(const Surface &out, const Lightmap &lightmap, const Point &position, TileType tile, const uint8_t *src, int_fast16_t height, uint8_t colour, MaskType maskType)
 {
 	const Clip clip = CalculateClip(position.x, position.y, DunFrameWidth, height, out);
 	if (clip.width <= 0 || clip.height <= 0) return;
 	uint8_t *dst = out.at(static_cast<int>(position.x + clip.left), static_cast<int>(position.y - clip.bottom));
 	DarkFill = colour;
-	RenderTileType<LightType::FullyDark, /*Transparent=*/false>(tile, dst, out.pitch(), src, nullptr, lightmap, clip);
+	if (maskType == MaskType::Left)
+		RenderLeftTrapezoidOrTransparentSquare<LightType::FullyDark, MaskType::Left>(tile, dst, out.pitch(), src, nullptr, lightmap, clip);
+	else if (maskType == MaskType::Right)
+		RenderRightTrapezoidOrTransparentSquare<LightType::FullyDark, MaskType::Right>(tile, dst, out.pitch(), src, nullptr, lightmap, clip);
+	else
+		RenderTileType<LightType::FullyDark, /*Transparent=*/false>(tile, dst, out.pitch(), src, nullptr, lightmap, clip);
 	DarkFill = 0;
 }
 

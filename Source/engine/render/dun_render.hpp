@@ -147,8 +147,10 @@ void RenderTileFrame(const Surface &out, const Lightmap &lightmap, const Point &
 
 /**
  * @brief Fills the tile's shape with one colour (what a tile in full darkness does with black).
+ * @param colour not 0
+ * @param maskType Solid, or Left / Right: only the part of the shape that is not see-through
  */
-void RenderTileShape(const Surface &out, const Lightmap &lightmap, const Point &position, TileType tile, const uint8_t *src, int_fast16_t height, uint8_t colour);
+void RenderTileShape(const Surface &out, const Lightmap &lightmap, const Point &position, TileType tile, const uint8_t *src, int_fast16_t height, uint8_t colour, MaskType maskType);
 
 /**
  * @brief Returns the raw data for the given dungeon frame.

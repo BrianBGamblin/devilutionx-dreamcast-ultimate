@@ -681,13 +681,15 @@ void ChipUpload(const uint8_t *pixels, pvr_ptr_t texture, const uint8_t *rowFirs
 // The game hands over each floor triangle and each solid wall piece instead of painting it:
 // where it goes on screen and which lit tile it is. Lit tiles (a tile's pixels through one light
 // table, exactly what the processor would have painted, the key colour around its shape) are
-// kept as 32x32 textures in one 1024x512 texture, 512 at a time, made when first needed. The
+// kept as 32x32 textures in one 1024x1024 texture, 1024 at a time, made when first needed (a
+// fight in a lit room with see-through walls shows about 600 different ones; with 512 slots some
+// fifty floor triangles a frame went back to the processor and lay over the see-through walls). The
 // game's own frame, with the key colour wherever it left tiles out, is drawn over them with the
 // key see-through. Wall pieces lie over the floor and over each other in the order the game
 // handed them over (a depth that rises with each).
 constexpr int FloorAtlasWidth = 1024;
-constexpr int FloorAtlasHeight = 512;
-constexpr int FloorSlots = 512;
+constexpr int FloorAtlasHeight = 1024;
+constexpr int FloorSlots = 1024;
 constexpr int FloorWays = 16;
 constexpr int MaxFloorQuads = 1500;
 /**
@@ -696,6 +698,10 @@ constexpr int MaxFloorQuads = 1500;
  * that already holds this many of our pieces takes no more; the processor paints the rest.
  */
 constexpr int BinLimit = 28;
+/** The same for the list of see-through pieces (PVR_BINSIZE_16). */
+constexpr int BinLimitSeeThrough = 13;
+/** In FloorQuad::slot: a see-through piece. */
+constexpr uint16_t SeeThroughFlag = 0x8000;
 constexpr int BinCols = ScreenCols / 32;
 constexpr int BinRows = ScreenRows / 32;
 struct FloorSlot {
@@ -726,13 +732,19 @@ unsigned FloorRefused = 0;
 bool WallsWanted = true;
 unsigned WallOrder = 0;
 unsigned BinRefused = 0;
-uint8_t BinCount[BinRows][BinCols];
+uint8_t BinCount[2][BinRows][BinCols];
+int NumSeeThroughQuads = 0;
+pvr_sprite_hdr_t SeeThroughHeader;
 
-void SubmitFloor()
+/** @param seeThrough the see-through pieces (the chip's list of blended polygons) or all the others */
+void SubmitFloor(bool seeThrough)
 {
 	if (NumFloorQuads == 0)
 		return;
-	pvr_prim(&FloorHeader, sizeof(FloorHeader));
+	if (seeThrough)
+		pvr_prim(&SeeThroughHeader, sizeof(SeeThroughHeader));
+	else
+		pvr_prim(&FloorHeader, sizeof(FloorHeader));
 	const float scaleX = static_cast<float>(PictureCols) / ScreenCols;
 	const float scaleY = static_cast<float>(FitRows) / ScreenRows;
 	const float left = static_cast<float>(PictureLeft);
@@ -740,14 +752,17 @@ void SubmitFloor()
 	pvr_sprite_txr_t quad {};
 	quad.flags = PVR_CMD_VERTEX_EOL;
 	for (int i = 0; i < NumFloorQuads; i++) {
-		const FloorQuad &q = FloorQuads[i];
+		FloorQuad q = FloorQuads[i];
+		if (((q.slot & SeeThroughFlag) != 0) != seeThrough)
+			continue;
+		q.slot &= static_cast<uint16_t>(~SeeThroughFlag);
 		quad.az = quad.bz = quad.cz = 1.0f + static_cast<float>(q.order) * (1.0f / 4096);
 		const float x0 = left + static_cast<float>(q.x) * scaleX;
 		const float y0 = top + static_cast<float>(q.y) * scaleY;
 		const float x1 = left + static_cast<float>(q.x + 32) * scaleX;
 		const float y1 = top + static_cast<float>(q.y + 32) * scaleY;
-		const float u0 = static_cast<float>((q.slot >> 8) * 512 + (q.slot & 15) * 32) / FloorAtlasWidth;
-		const float v0 = static_cast<float>(((q.slot >> 4) & 15) * 32) / FloorAtlasHeight;
+		const float u0 = static_cast<float>((q.slot & 31) * 32) / FloorAtlasWidth;
+		const float v0 = static_cast<float>((q.slot >> 5) * 32) / FloorAtlasHeight;
 		const float u1 = u0 + 32.0f / FloorAtlasWidth;
 		const float v1 = v0 + 32.0f / FloorAtlasHeight;
 		quad.ax = x0;
@@ -827,7 +842,7 @@ bool ChipPresent(const uint8_t *pixels)
 	vertex.argb = 0xFFFFFFFF;
 	pvr_scene_begin();
 	pvr_list_begin(PVR_LIST_PT_POLY);
-	SubmitFloor();
+	SubmitFloor(false);
 	pvr_prim(&header, sizeof(header));
 	vertex.x = left;
 	vertex.y = top;
@@ -847,6 +862,11 @@ bool ChipPresent(const uint8_t *pixels)
 	vertex.flags = PVR_CMD_VERTEX_EOL;
 	pvr_prim(&vertex, sizeof(vertex));
 	pvr_list_finish();
+	if (NumSeeThroughQuads != 0) {
+		pvr_list_begin(PVR_LIST_TR_POLY);
+		SubmitFloor(true);
+		pvr_list_finish();
+	}
 	pvr_scene_finish();
 
 	const uint64_t end = timer_us_gettime64();
@@ -874,7 +894,7 @@ void SetChipFloorWanted(bool wanted)
 
 bool ChipMarkOn = false;
 uint32_t ChipTouched[15];
-unsigned ChipWallCounts[3];
+unsigned ChipWallCounts[4];
 
 bool ChipWallsActive()
 {
@@ -889,6 +909,7 @@ void SetChipWallsWanted(bool wanted)
 void ChipFloorBegin()
 {
 	NumFloorQuads = 0;
+	NumSeeThroughQuads = 0;
 	WallOrder = 0;
 	std::memset(BinCount, 0, sizeof(BinCount));
 	std::memset(ChipTouched, 0, sizeof(ChipTouched));
@@ -899,6 +920,7 @@ void ChipFloorBegin()
 void ChipFloorReset()
 {
 	NumFloorQuads = 0;
+	NumSeeThroughQuads = 0;
 	std::memset(FloorCache, 0, sizeof(FloorCache));
 	// (the palette entry of the key colour depends on whether there is a floor)
 	PaletteChanged = true;
@@ -949,15 +971,14 @@ void ChipFloorStore(int slot, const uint8_t *pixels, int pitch)
 		for (int x = 0; x < 32; x++)
 			TileScratch[to[x]] = row[x];
 	}
-	// A 32x32 square on a 32-pixel grid is one run of 1024 bytes in the chip's pixel order;
-	// the texture is two 512x512 squares side by side, 256 tiles in each.
-	const uint32_t block = SpreadBits[(slot >> 4) & 15] | (SpreadBits[slot & 15] << 1);
-	sq_cpy(static_cast<uint8_t *>(FloorAtlas) + static_cast<uint32_t>(slot >> 8) * (512 * 512) + block * 1024, TileScratch, 1024);
+	// A 32x32 square on a 32-pixel grid is one run of 1024 bytes in the chip's pixel order.
+	const uint32_t block = SpreadBits[slot >> 5] | (SpreadBits[slot & 31] << 1);
+	sq_cpy(static_cast<uint8_t *>(FloorAtlas) + block * 1024, TileScratch, 1024);
 	FloorUploads++;
 }
 
 namespace {
-bool AddTileQuad(int slot, int x, int y, unsigned order)
+bool AddTileQuad(int slot, int x, int y, unsigned order, bool seeThrough = false)
 {
 	if (NumFloorQuads >= MaxFloorQuads)
 		return false;
@@ -973,9 +994,11 @@ bool AddTileQuad(int slot, int x, int y, unsigned order)
 	const int row0 = y0 < 0 ? 0 : y0 >> 5;
 	const int col1 = x1 > ScreenCols ? BinCols - 1 : (x1 - 1) >> 5;
 	const int row1 = y1 > ScreenRows ? BinRows - 1 : (y1 - 1) >> 5;
+	uint8_t (*const count)[BinCols] = BinCount[seeThrough ? 1 : 0];
+	const int limit = seeThrough ? BinLimitSeeThrough : BinLimit;
 	for (int row = row0; row <= row1; row++) {
 		for (int col = col0; col <= col1; col++) {
-			if (BinCount[row][col] >= BinLimit) {
+			if (count[row][col] >= limit) {
 				BinRefused++;
 				return false;
 			}
@@ -983,7 +1006,11 @@ bool AddTileQuad(int slot, int x, int y, unsigned order)
 	}
 	for (int row = row0; row <= row1; row++) {
 		for (int col = col0; col <= col1; col++)
-			BinCount[row][col]++;
+			count[row][col]++;
+	}
+	if (seeThrough) {
+		slot |= SeeThroughFlag;
+		NumSeeThroughQuads++;
 	}
 	FloorQuads[NumFloorQuads++] = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot), static_cast<uint16_t>(order) };
 	return true;
@@ -995,9 +1022,9 @@ bool ChipFloorAdd(int slot, int x, int y)
 	return AddTileQuad(slot, x, y, 0);
 }
 
-bool ChipWallAdd(int slot, int x, int y)
+bool ChipWallAdd(int slot, int x, int y, bool seeThrough)
 {
-	if (!AddTileQuad(slot, x, y, WallOrder + 1))
+	if (!AddTileQuad(slot, x, y, WallOrder + 1, seeThrough))
 		return false;
 	WallOrder++;
 	return true;
@@ -1051,6 +1078,9 @@ bool StartVideoChip()
 	pvr_init_params_t params {};
 	params.opb_sizes[PVR_LIST_OP_POLY] = PVR_BINSIZE_8;
 	params.opb_sizes[PVR_LIST_PT_POLY] = PVR_BINSIZE_32;
+	// see-through wall pieces, blended in the order they are handed over
+	params.opb_sizes[PVR_LIST_TR_POLY] = PVR_BINSIZE_16;
+	params.autosort_disabled = 1;
 	params.opb_overflow_count = 0;
 	// (64 bytes a tile, MaxFloorQuads of them; every KB here is 2 KB less texture memory)
 	params.vertex_buf_size = 128 * 1024;
@@ -1071,7 +1101,9 @@ bool StartVideoChip()
 	}
 	// The heap for sounds and animations: as large as without the chip, out of the chip's
 	// texture memory, read through the cached address range as before.
-	constexpr size_t HeapBytes = 0x780000 - 0x260000;
+	// (half a megabyte less than without the chip, for the tiles' texture; the game's own
+	// cache of lit tiles in main memory is that much and more smaller in return, lighting.cpp)
+	constexpr size_t HeapBytes = 0x780000 - 0x260000 - 0x80000;
 	bool heapMoved = false;
 	if (!DisableVramHeap) {
 		if (void *heap = pvr_mem_malloc(HeapBytes); heap != nullptr)
@@ -1098,6 +1130,17 @@ bool StartVideoChip()
 		    FloorAtlasWidth, FloorAtlasHeight, FloorAtlas, PVR_FILTER_NEAREST);
 		floorContext.gen.culling = PVR_CULLING_NONE;
 		pvr_sprite_compile(&FloorHeader, &floorContext);
+		// the same tiles at half strength over what the chip has drawn so far
+		pvr_sprite_cxt_txr(&floorContext, PVR_LIST_TR_POLY, PVR_TXRFMT_PAL8BPP | PVR_TXRFMT_8BPP_PAL(0),
+		    FloorAtlasWidth, FloorAtlasHeight, FloorAtlas, PVR_FILTER_NEAREST);
+		floorContext.gen.culling = PVR_CULLING_NONE;
+		floorContext.gen.alpha = PVR_ALPHA_ENABLE;
+		floorContext.txr.alpha = PVR_TXRALPHA_ENABLE;
+		floorContext.txr.env = PVR_TXRENV_MODULATEALPHA;
+		floorContext.blend.src = PVR_BLEND_SRCALPHA;
+		floorContext.blend.dst = PVR_BLEND_INVSRCALPHA;
+		pvr_sprite_compile(&SeeThroughHeader, &floorContext);
+		SeeThroughHeader.argb = 0x80FFFFFF;
 		for (int y = 0; y < 32; y++) {
 			for (int x = 0; x < 32; x++)
 				TileTwiddle[y * 32 + x] = static_cast<uint16_t>(SpreadBits[y] | (SpreadBits[x] << 1));

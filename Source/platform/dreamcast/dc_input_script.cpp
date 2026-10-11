@@ -506,8 +506,8 @@ void PumpInputScript()
 				unsigned skipped = 0;
 				ChipUploadStats(&copied, &skipped);
 				std::printf("FRAME to the chip since the last line: %u pieces copied, %u left out (key colour as before)\n", copied, skipped);
-				std::printf("WALLS by the chip: %u pieces in this frame, %u of them keyed out of the frame; painted by the processor: %u dark, %u see-through; since the last line %u pieces refused where the screen square was full\n",
-				    walls, ChipWallCounts[2], ChipWallCounts[0], ChipWallCounts[1], binRefused);
+				std::printf("WALLS by the chip: %u pieces in this frame, %u of them see-through, %u keyed out of the frame; %u half see-through (two pieces each); painted by the processor: %u dark; since the last line %u pieces refused where the screen square was full\n",
+				    walls, ChipWallCounts[3], ChipWallCounts[2], ChipWallCounts[1], ChipWallCounts[0], binRefused);
 			}
 			const struct mallinfo mi = mallinfo();
 			const VramHeapStats vram = GetVramHeapStats();

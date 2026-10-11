@@ -161,7 +161,8 @@ bool ChipFloorAdd(int slot, int x, int y);
  */
 bool ChipWallsActive();
 void SetChipWallsWanted(bool wanted);
-bool ChipWallAdd(int slot, int x, int y);
+/** @param seeThrough at half strength over what lies behind it (and then nothing is keyed out of the frame) */
+bool ChipWallAdd(int slot, int x, int y, bool seeThrough);
 /** Wall pieces in this frame; pieces refused for want of room at their place since the last call. */
 void ChipWallStats(unsigned *walls, unsigned *binRefused);
 
@@ -177,8 +178,8 @@ void ChipUploadStats(unsigned *copied, unsigned *skipped);
 
 extern bool ChipMarkOn;
 extern uint32_t ChipTouched[15];
-/** This frame's wall pieces that the processor painted: in full darkness, see-through; and pieces keyed out of the frame. */
-extern unsigned ChipWallCounts[3];
+/** This frame's wall pieces that the processor painted: in full darkness, half see-through; pieces keyed out of the frame; see-through pieces by the chip. */
+extern unsigned ChipWallCounts[4];
 
 /** @param x0,y0,x1,y1 the box on the 640x480 screen, corners included */
 inline void ChipMarkTouched(int x0, int y0, int x1, int y1)

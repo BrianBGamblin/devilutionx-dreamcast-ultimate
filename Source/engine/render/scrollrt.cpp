@@ -589,11 +589,23 @@ bool ChipFloorNow = false;
 /** This frame's solid wall pieces go to the video chip. */
 bool ChipWallNow = false;
 
-/** The texture slot of a tile in a light, its pixels made if the chip does not have them. -1: no room. */
-int ChipTileSlot(const Lightmap &lightmap, TileType type, const uint8_t *src, int_fast16_t height, int bottomRow, const uint8_t *tbl)
+/** Which pixels of a tile a texture holds: all, or one of the two parts of a piece that is half see-through. */
+enum ChipTilePart : uint8_t {
+	ChipWhole,
+	ChipSolidPart,
+	ChipSeeThroughPart,
+};
+
+/**
+ * The texture slot of a tile in a light, its pixels made if the chip does not have them. -1: no room.
+ * @param maskType Left or Right with a part other than ChipWhole: which half is the see-through one
+ */
+int ChipTileSlot(const Lightmap &lightmap, TileType type, const uint8_t *src, int_fast16_t height, int bottomRow, const uint8_t *tbl,
+    ChipTilePart part = ChipWhole, MaskType maskType = MaskType::Solid)
 {
 	bool needsPixels = false;
-	const int slot = dc::ChipFloorSlot(src, tbl, &needsPixels);
+	// (light tables are 256 bytes each: a table's address plus 1 to 4 names nothing else)
+	const int slot = dc::ChipFloorSlot(src, tbl + (part == ChipWhole ? 0 : (maskType == MaskType::Left ? 0 : 2) + part), &needsPixels);
 	if (slot >= 0 && needsPixels) {
 		static OwnedSurface tile { 32, 32 };
 		for (int y = 0; y < 32; y++)
@@ -603,6 +615,24 @@ int ChipTileSlot(const Lightmap &lightmap, TileType type, const uint8_t *src, in
 		dc::ChipMarkOn = false;
 		RenderTileFrame(tile, lightmap, Point { 0, bottomRow }, type, src, height, MaskType::Solid, tbl);
 		dc::ChipMarkOn = marking;
+		if (part != ChipWhole) {
+			// From the 17th row up (counted from the bottom) the see-through part grows by two
+			// pixels a row: from the left edge (Left) or from the right edge (Right). See
+			// PrefixIncrement in dun_render.cpp.
+			for (int y = 0; y < 32; y++) {
+				const int seeThrough = y > 16 ? 2 * (y - 16) : 0;
+				uint8_t *row = tile.at(0, 31 - y);
+				int from = 0;
+				int to = 32;
+				if ((maskType == MaskType::Left) == (part == ChipSolidPart))
+					to = maskType == MaskType::Left ? seeThrough : 32 - seeThrough;
+				else
+					from = maskType == MaskType::Left ? seeThrough : 32 - seeThrough;
+				// (from..to is what this texture does not hold)
+				if (to > from)
+					std::memset(row + from, dc::ChipKeyColour, to - from);
+			}
+		}
 		dc::ChipFloorStore(slot, tile.at(0, 0), tile.pitch());
 	}
 	return slot;
@@ -629,9 +659,13 @@ bool ChipFloorTriangle(const Surface &out, const Lightmap &lightmap, Point posit
  * piece's shape is filled with the key colour there: that lies behind this piece and must not
  * show through it.
  * @param position of its bottom row, as for RenderTileFrame
+ * @param seeThrough the chip mixes it half and half with the tiles behind it. What the processor
+ * painted there earlier stays as it is, in front (a monster behind a see-through wall is not
+ * dimmed by it, as it is when the processor does the mixing).
  * @return false: paint it as usual (no room, or in full darkness, where painting is a plain fill)
  */
-bool ChipWallTile(const Surface &out, const Lightmap &lightmap, Point position, TileType type, const uint8_t *src, int_fast16_t height, const uint8_t *tbl)
+bool ChipWallTile(const Surface &out, const Lightmap &lightmap, Point position, TileType type, const uint8_t *src, int_fast16_t height, const uint8_t *tbl,
+    bool seeThrough = false, ChipTilePart part = ChipWhole, MaskType maskType = MaskType::Solid)
 {
 	// (a 16-row piece, foliage, sits in the upper half of its texture)
 	const int bottomRow = height <= 16 ? 15 : 31;
@@ -642,16 +676,18 @@ bool ChipWallTile(const Surface &out, const Lightmap &lightmap, Point position, 
 		dc::ChipWallCounts[0]++;
 		return false;
 	}
-	const int slot = ChipTileSlot(lightmap, type, src, height, bottomRow, tbl);
+	const int slot = ChipTileSlot(lightmap, type, src, height, bottomRow, tbl, part, maskType);
 	if (slot < 0)
 		return false;
 	const int x = out.region.x + position.x;
 	const int y = out.region.y + top;
-	if (!dc::ChipWallAdd(slot, x, y))
+	if (!dc::ChipWallAdd(slot, x, y, seeThrough))
 		return false;
-	if (dc::ChipIsTouched(x, y, x + 31, y + 31)) {
+	if (seeThrough) {
+		dc::ChipWallCounts[3]++;
+	} else if (dc::ChipIsTouched(x, y, x + 31, y + 31)) {
 		dc::ChipWallCounts[2]++;
-		RenderTileShape(out, lightmap, position, type, src, height, dc::ChipKeyColour);
+		RenderTileShape(out, lightmap, position, type, src, height, dc::ChipKeyColour, maskType);
 	}
 	return true;
 }
@@ -659,16 +695,21 @@ bool ChipWallTile(const Surface &out, const Lightmap &lightmap, Point position, 
 /** A wall piece of a cell (see RenderTile). */
 bool ChipWallPiece(const Surface &out, const Lightmap &lightmap, Point position, LevelCelBlock levelCelBlock, MaskType maskType, const uint8_t *tbl)
 {
-	// see-through pieces are mixed with what is in the frame: the processor's work
 	if (!ChipWallNow)
 		return false;
-	if (maskType != MaskType::Solid) {
-		dc::ChipWallCounts[1]++;
-		return false;
-	}
 	const TileType tileType = levelCelBlock.type();
-	return ChipWallTile(out, lightmap, position, tileType, GetDunFrame(pDungeonCels.get(), levelCelBlock.frame()),
-	    (tileType == TileType::LeftTriangle || tileType == TileType::RightTriangle) ? DunFrameTriangleHeight : DunFrameHeight, tbl);
+	const uint8_t *src = GetDunFrame(pDungeonCels.get(), levelCelBlock.frame());
+	const int_fast16_t height = (tileType == TileType::LeftTriangle || tileType == TileType::RightTriangle) ? DunFrameTriangleHeight : DunFrameHeight;
+	if (maskType == MaskType::Left || maskType == MaskType::Right) {
+		// half see-through: its solid part as a solid piece, the rest as a see-through one
+		// (in full darkness the processor paints it, as it does every dark piece)
+		if (lightmap.isFullyDarkLightTable(tbl) || position.y < 0 || position.y - 31 >= out.h() || position.x + 32 <= 0 || position.x >= out.w())
+			return false;
+		dc::ChipWallCounts[1]++;
+		return ChipWallTile(out, lightmap, position, tileType, src, height, tbl, /*seeThrough=*/false, ChipSolidPart, maskType)
+		    && ChipWallTile(out, lightmap, position, tileType, src, height, tbl, /*seeThrough=*/true, ChipSeeThroughPart, maskType);
+	}
+	return ChipWallTile(out, lightmap, position, tileType, src, height, tbl, maskType == MaskType::Transparent);
 }
 
 /** The foliage of a floor tile (see RenderTileFoliage). */
