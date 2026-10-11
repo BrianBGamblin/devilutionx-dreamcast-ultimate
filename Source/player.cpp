@@ -2331,8 +2331,12 @@ void DcPreloadHeroAssets()
 void DcFreeHeroGraphics()
 {
 	DreamcastDeathStash.sprites = std::nullopt;
-	if (MyPlayer != nullptr)
-		ResetPlayerGFX(*MyPlayer);
+	// Every hero played on this console: they change level together (LocalCoopFollow), and
+	// the level load calls InitPlayerGFX for each of them as it does for MyPlayer.
+	for (Player &player : Players) {
+		if (IsLocalPlayer(player))
+			ResetPlayerGFX(player);
+	}
 }
 #endif
 

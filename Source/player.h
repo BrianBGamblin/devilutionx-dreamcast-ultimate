@@ -947,7 +947,8 @@ void InitPlayerGFX(Player &player);
 void DcPreloadHeroSounds();
 void DcPreloadHeroAssets();
 /**
- * A level is being left: the hero's animations go with it (InitPlayerGFX loads them again).
+ * A level is being left: the animations of every hero played on this console go with it
+ * (InitPlayerGFX loads them again).
  * What DcPreloadHeroAssets loaded last sits above the level in the heap and would split the
  * room the next level's largest file needs.
  */
