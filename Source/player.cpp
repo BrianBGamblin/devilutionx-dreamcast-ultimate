@@ -2226,11 +2226,11 @@ void LoadPlrGFX(Player &player, player_graphic graphic)
 }
 
 #ifdef __DREAMCAST__
-void DcPreloadHeroSounds()
+namespace {
+
+/** One hero's share of DcPreloadHeroSounds. */
+void DcPreloadSoundsOfHero(const Player &player)
 {
-	if (HeadlessMode || MyPlayer == nullptr || !MyPlayer->plractive)
-		return;
-	const Player &player = *MyPlayer;
 	// his cries when he is hit and when he dies
 	DcPreloadSfx(GetHeroSound(player._pClass, HeroSpeech::ArghClang));
 	DcPreloadSfx(GetHeroSound(player._pClass, HeroSpeech::AuughUh));
@@ -2253,19 +2253,17 @@ void DcPreloadHeroSounds()
 		preloadSpell(id);
 }
 
-void DcPreloadHeroAssets()
+// Only on levels with room to spare, measured when everything else of the level is in:
+// Hellfire's deepest have 2.3 MB then and need most of it for the fights to come (with
+// 2.5 and 3 MB here, level 24 still took them and ended 0.25 MB from the top).
+constexpr size_t RoomForAnimation = 3 * 1024 * 1024;
+constexpr size_t RoomForSpellGraphics = 3584 * 1024;
+
+/** One hero's share of DcPreloadHeroAssets. */
+void DcPreloadAssetsOfHero(Player &player)
 {
-	if (HeadlessMode || MyPlayer == nullptr)
-		return;
-	Player &player = *MyPlayer;
 	if (!player.plractive || player.hasNoLife())
 		return;
-	// Only on levels with room to spare, measured when everything else of the level is in:
-	// Hellfire's deepest have 2.3 MB then and need most of it for the fights to come (with
-	// 2.5 and 3 MB here, level 24 still took them and ended 0.25 MB from the top).
-	constexpr size_t RoomForAnimation = 3 * 1024 * 1024;
-	constexpr size_t RoomForSpellGraphics = 3584 * 1024;
-	DreamcastPreloading = true;
 
 	if (leveltype != DTYPE_TOWN) {
 		// The spells he has ready: the one on the button and the quick-spell slots. Their
@@ -2327,6 +2325,40 @@ void DcPreloadHeroAssets()
 			std::memcpy(DreamcastDeathStash.name, name, sizeof(name));
 			DreamcastDeathStash.sprites = LoadCl2Sheet(name, GetPlayerSpriteWidth(cls, player_graphic::Death, PlayerWeaponGraphic::Unarmed));
 		}
+	}
+}
+
+} // namespace
+
+void DcPreloadHeroSounds()
+{
+	if (HeadlessMode || MyPlayer == nullptr || !MyPlayer->plractive)
+		return;
+	// The hero who holds the main panel first, then the others played on this console. (No
+	// test of main memory between them: these sounds go into video memory only, and
+	// DcPreloadSfx leaves one out by itself when there is no room for it there.)
+	DcPreloadSoundsOfHero(*MyPlayer);
+	for (const Player &player : Players) {
+		if (&player != MyPlayer && player.plractive && IsLocalPlayer(player))
+			DcPreloadSoundsOfHero(player);
+	}
+}
+
+void DcPreloadHeroAssets()
+{
+	if (HeadlessMode || MyPlayer == nullptr)
+		return;
+	DreamcastPreloading = true;
+	// The hero who holds the main panel first, as with one hero. Then the others played on
+	// this console, each only if the room asked for is still there after the one before: the
+	// two figures were measured with one hero, and every further hero takes from the same room.
+	DcPreloadAssetsOfHero(*MyPlayer);
+	for (Player &player : Players) {
+		if (&player == MyPlayer || !player.plractive || !IsLocalPlayer(player))
+			continue;
+		if (dc::MainMemorySpare() < RoomForAnimation)
+			break;
+		DcPreloadAssetsOfHero(player);
 	}
 	DreamcastPreloading = false;
 }
