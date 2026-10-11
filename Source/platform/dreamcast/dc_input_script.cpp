@@ -463,6 +463,12 @@ void PumpInputScript()
 				entry.done = true;
 				continue;
 			}
+			if (entry.code == 3) {
+				// what a processor fault looks like on screen: an instruction that does not exist
+				__asm__ volatile(".word 0xfffd");
+				entry.done = true;
+				continue;
+			}
 			__assert(__FILE__, __LINE__, "test of the error screen", "requested by the input script", __func__);
 			entry.done = true;
 		} else if (entry.type == 'b') {

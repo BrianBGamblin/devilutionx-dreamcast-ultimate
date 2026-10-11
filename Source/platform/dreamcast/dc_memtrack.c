@@ -194,6 +194,10 @@ void *__wrap_realloc(void *old, size_t size)
 void __wrap_free(void *p)
 {
 	Remove(p);
+	/* What is freed is overwritten, so that anything still using it shows: a console faults on
+	   the stale pointers in it, an emulator does not. */
+	if (p != NULL)
+		memset(p, 0xDD, malloc_usable_size(p));
 	__real_free(p);
 }
 
