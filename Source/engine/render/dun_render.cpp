@@ -109,6 +109,9 @@ DVL_ALWAYS_INLINE int8_t InitPrefix(int8_t y)
 	return InitialPrefix<Mask> + PrefixIncrement<Mask> * y;
 }
 
+/** What a tile in full darkness is painted with: black, or for a moment another colour (RenderTileShape). */
+uint8_t DarkFill = 0;
+
 enum class LightType : uint8_t {
 	FullyDark,
 	PartiallyLit,
@@ -122,7 +125,7 @@ DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderLineOpaque(uint8_t *DVL_RESTRICT 
 template <>
 DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderLineOpaque<LightType::FullyDark>(uint8_t *DVL_RESTRICT dst, [[maybe_unused]] const uint8_t *DVL_RESTRICT src, uint_fast8_t n, [[maybe_unused]] const uint8_t *DVL_RESTRICT tbl, [[maybe_unused]] const Lightmap *lightmap)
 {
-	BlitFillDirect(dst, n, 0);
+	BlitFillDirect(dst, n, DarkFill);
 }
 
 template <>
@@ -468,7 +471,7 @@ DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderTriangleLower<LightType::FullyDar
 {
 	unsigned width = XStep;
 	for (unsigned i = 0; i < LowerHeight; ++i) {
-		BlitFillDirect(dst, width, 0);
+		BlitFillDirect(dst, width, DarkFill);
 		dst -= dstLineOffset;
 		width += XStep;
 	}
@@ -500,7 +503,7 @@ DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void RenderTriangleUpper<LightType::FullyDar
 {
 	unsigned width = Width - XStep;
 	for (unsigned i = 0; i < TriangleUpperHeight; ++i) {
-		BlitFillDirect(dst, width, 0);
+		BlitFillDirect(dst, width, DarkFill);
 		dst -= dstLineOffset;
 		width -= XStep;
 	}
@@ -1218,6 +1221,16 @@ DVL_ATTRIBUTE_HOT void RenderTileFrame(const Surface &out, const Lightmap &light
 	const auto [debugStr, flags] = GetTileDebugStr(tile);
 	DrawString(out, debugStr, Rectangle { Point { position.x + 2, position.y - 29 }, Size { 28, 28 } }, { .flags = flags });
 #endif
+}
+
+void RenderTileShape(const Surface &out, const Lightmap &lightmap, const Point &position, TileType tile, const uint8_t *src, int_fast16_t height, uint8_t colour)
+{
+	const Clip clip = CalculateClip(position.x, position.y, DunFrameWidth, height, out);
+	if (clip.width <= 0 || clip.height <= 0) return;
+	uint8_t *dst = out.at(static_cast<int>(position.x + clip.left), static_cast<int>(position.y - clip.bottom));
+	DarkFill = colour;
+	RenderTileType<LightType::FullyDark, /*Transparent=*/false>(tile, dst, out.pitch(), src, nullptr, lightmap, clip);
+	DarkFill = 0;
 }
 
 void world_draw_black_tile(const Surface &out, int sx, int sy)

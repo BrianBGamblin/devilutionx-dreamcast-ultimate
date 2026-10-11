@@ -587,6 +587,11 @@ bool ChipKeyOpen = false;
 constexpr int NumChipTextures = 2;
 constexpr int ChipTextureWidth = 1024;
 constexpr int ChipTextureHeight = 512;
+/**
+ * What of such a texture the 640x480 picture reaches in the chip's pixel order: the first 512x512
+ * square and, of the second, 128 columns by 480 rows (below 2^17). The rest is not allocated.
+ */
+constexpr size_t ChipTextureBytes = 512 * 512 + 128 * 1024;
 pvr_ptr_t ChipTexture[NumChipTextures];
 int ChipTarget = 0;
 /** Bit i of the index at bit 2i. */
@@ -641,16 +646,27 @@ void ChipUpload(const uint8_t *pixels, pvr_ptr_t texture, const uint8_t *rowFirs
 	sq_unlock();
 }
 
-// ---- The chip draws the dungeon floor (step 2 of the chip renderer) ----
-// The game hands over each floor triangle instead of painting it: where it goes on screen and
-// which lit tile it is. Lit tiles (a tile's pixels through one light table, exactly what the
-// processor would have painted) are kept as 32x32 textures in one 512x512 texture, 256 at a
-// time, made when first needed. The game's own frame, with the key colour wherever it left the
-// floor out, is drawn over them with the key see-through.
-constexpr int FloorAtlasSize = 512;
-constexpr int FloorSlots = 256;
-constexpr int FloorWays = 8;
-constexpr int MaxFloorQuads = 1400;
+// ---- The chip draws the dungeon's tiles (step 2 of the chip renderer) ----
+// The game hands over each floor triangle and each solid wall piece instead of painting it:
+// where it goes on screen and which lit tile it is. Lit tiles (a tile's pixels through one light
+// table, exactly what the processor would have painted, the key colour around its shape) are
+// kept as 32x32 textures in one 1024x512 texture, 512 at a time, made when first needed. The
+// game's own frame, with the key colour wherever it left tiles out, is drawn over them with the
+// key see-through. Wall pieces lie over the floor and over each other in the order the game
+// handed them over (a depth that rises with each).
+constexpr int FloorAtlasWidth = 1024;
+constexpr int FloorAtlasHeight = 512;
+constexpr int FloorSlots = 512;
+constexpr int FloorWays = 16;
+constexpr int MaxFloorQuads = 1500;
+/**
+ * The chip sorts what it draws into 32x32 screen squares, a list of fixed length for each
+ * (PVR_BINSIZE_32, no overflow room: a longer list would run into its neighbour's). A square
+ * that already holds this many of our pieces takes no more; the processor paints the rest.
+ */
+constexpr int BinLimit = 28;
+constexpr int BinCols = ScreenCols / 32;
+constexpr int BinRows = ScreenRows / 32;
 struct FloorSlot {
 	const uint8_t *src;
 	const uint8_t *tbl;
@@ -660,6 +676,8 @@ struct FloorQuad {
 	int16_t x;
 	int16_t y;
 	uint16_t slot;
+	/** 0: floor. Wall pieces count up from 1 in the order they were handed over. */
+	uint16_t order;
 };
 pvr_ptr_t FloorAtlas = nullptr;
 FloorSlot FloorCache[FloorSlots];
@@ -674,6 +692,10 @@ uint16_t TileTwiddle[32 * 32];
 alignas(32) uint8_t TileScratch[32 * 32];
 unsigned FloorUploads = 0;
 unsigned FloorRefused = 0;
+bool WallsWanted = true;
+unsigned WallOrder = 0;
+unsigned BinRefused = 0;
+uint8_t BinCount[BinRows][BinCols];
 
 void SubmitFloor()
 {
@@ -686,17 +708,17 @@ void SubmitFloor()
 	const float top = static_cast<float>((ScreenRows - FitRows) / 2 + FitShift);
 	pvr_sprite_txr_t quad {};
 	quad.flags = PVR_CMD_VERTEX_EOL;
-	quad.az = quad.bz = quad.cz = 1.0f;
 	for (int i = 0; i < NumFloorQuads; i++) {
 		const FloorQuad &q = FloorQuads[i];
+		quad.az = quad.bz = quad.cz = 1.0f + static_cast<float>(q.order) * (1.0f / 4096);
 		const float x0 = left + static_cast<float>(q.x) * scaleX;
 		const float y0 = top + static_cast<float>(q.y) * scaleY;
 		const float x1 = left + static_cast<float>(q.x + 32) * scaleX;
 		const float y1 = top + static_cast<float>(q.y + 32) * scaleY;
-		const float u0 = static_cast<float>((q.slot & 15) * 32) / FloorAtlasSize;
-		const float v0 = static_cast<float>((q.slot >> 4) * 32) / FloorAtlasSize;
-		const float u1 = u0 + 32.0f / FloorAtlasSize;
-		const float v1 = v0 + 32.0f / FloorAtlasSize;
+		const float u0 = static_cast<float>((q.slot >> 8) * 512 + (q.slot & 15) * 32) / FloorAtlasWidth;
+		const float v0 = static_cast<float>(((q.slot >> 4) & 15) * 32) / FloorAtlasHeight;
+		const float u1 = u0 + 32.0f / FloorAtlasWidth;
+		const float v1 = v0 + 32.0f / FloorAtlasHeight;
 		quad.ax = x0;
 		quad.ay = y0;
 		quad.bx = x1;
@@ -815,9 +837,21 @@ void SetChipFloorWanted(bool wanted)
 	FloorWanted = wanted;
 }
 
+bool ChipWallsActive()
+{
+	return ChipFloorActive() && WallsWanted;
+}
+
+void SetChipWallsWanted(bool wanted)
+{
+	WallsWanted = wanted;
+}
+
 void ChipFloorBegin()
 {
 	NumFloorQuads = 0;
+	WallOrder = 0;
+	std::memset(BinCount, 0, sizeof(BinCount));
 	FloorFrame++;
 }
 
@@ -874,17 +908,65 @@ void ChipFloorStore(int slot, const uint8_t *pixels, int pitch)
 		for (int x = 0; x < 32; x++)
 			TileScratch[to[x]] = row[x];
 	}
-	// A 32x32 square on a 32-pixel grid is one run of 1024 bytes in the chip's pixel order.
-	const uint32_t block = SpreadBits[slot >> 4] | (SpreadBits[slot & 15] << 1);
-	sq_cpy(static_cast<uint8_t *>(FloorAtlas) + block * 1024, TileScratch, 1024);
+	// A 32x32 square on a 32-pixel grid is one run of 1024 bytes in the chip's pixel order;
+	// the texture is two 512x512 squares side by side, 256 tiles in each.
+	const uint32_t block = SpreadBits[(slot >> 4) & 15] | (SpreadBits[slot & 15] << 1);
+	sq_cpy(static_cast<uint8_t *>(FloorAtlas) + static_cast<uint32_t>(slot >> 8) * (512 * 512) + block * 1024, TileScratch, 1024);
 	FloorUploads++;
 }
 
-void ChipFloorAdd(int slot, int x, int y)
+namespace {
+bool AddTileQuad(int slot, int x, int y, unsigned order)
 {
 	if (NumFloorQuads >= MaxFloorQuads)
-		return;
-	FloorQuads[NumFloorQuads++] = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot) };
+		return false;
+	// the screen squares it touches, as SubmitFloor will place it
+	const int top = (ScreenRows - FitRows) / 2 + FitShift;
+	const int x0 = PictureLeft + x * PictureCols / ScreenCols;
+	const int x1 = PictureLeft + ((x + 32) * PictureCols + ScreenCols - 1) / ScreenCols;
+	const int y0 = top + y * FitRows / ScreenRows;
+	const int y1 = top + ((y + 32) * FitRows + ScreenRows - 1) / ScreenRows;
+	if (x1 <= 0 || y1 <= 0 || x0 >= ScreenCols || y0 >= ScreenRows)
+		return true; // off the screen: nothing to draw
+	const int col0 = x0 < 0 ? 0 : x0 >> 5;
+	const int row0 = y0 < 0 ? 0 : y0 >> 5;
+	const int col1 = x1 > ScreenCols ? BinCols - 1 : (x1 - 1) >> 5;
+	const int row1 = y1 > ScreenRows ? BinRows - 1 : (y1 - 1) >> 5;
+	for (int row = row0; row <= row1; row++) {
+		for (int col = col0; col <= col1; col++) {
+			if (BinCount[row][col] >= BinLimit) {
+				BinRefused++;
+				return false;
+			}
+		}
+	}
+	for (int row = row0; row <= row1; row++) {
+		for (int col = col0; col <= col1; col++)
+			BinCount[row][col]++;
+	}
+	FloorQuads[NumFloorQuads++] = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot), static_cast<uint16_t>(order) };
+	return true;
+}
+} // namespace
+
+bool ChipFloorAdd(int slot, int x, int y)
+{
+	return AddTileQuad(slot, x, y, 0);
+}
+
+bool ChipWallAdd(int slot, int x, int y)
+{
+	if (!AddTileQuad(slot, x, y, WallOrder + 1))
+		return false;
+	WallOrder++;
+	return true;
+}
+
+void ChipWallStats(unsigned *walls, unsigned *binRefused)
+{
+	*walls = WallOrder;
+	*binRefused = BinRefused;
+	BinRefused = 0;
 }
 
 void ChipFloorStats(unsigned *quads, unsigned *uploads, unsigned *refused)
@@ -919,9 +1001,10 @@ bool StartVideoChip()
 	// One list (solid polygons) in the smallest bins and a small vertex buffer: one rectangle a frame.
 	pvr_init_params_t params {};
 	params.opb_sizes[PVR_LIST_OP_POLY] = PVR_BINSIZE_8;
-	params.opb_sizes[PVR_LIST_PT_POLY] = PVR_BINSIZE_16;
+	params.opb_sizes[PVR_LIST_PT_POLY] = PVR_BINSIZE_32;
 	params.opb_overflow_count = 0;
-	params.vertex_buf_size = 64 * 1024;
+	// (64 bytes a tile, MaxFloorQuads of them; every KB here is 2 KB less texture memory)
+	params.vertex_buf_size = 128 * 1024;
 	if (pvr_init(&params) < 0) {
 		printf("VIDEO CHIP not started: pvr_init failed\n");
 		InitStreamBuffers();
@@ -933,9 +1016,9 @@ bool StartVideoChip()
 	pvr_set_bg_color(0.0f, 0.0f, 0.0f);
 	pvr_set_pal_format(PVR_PAL_ARGB8888);
 	for (pvr_ptr_t &texture : ChipTexture) {
-		texture = pvr_mem_malloc(ChipTextureWidth * ChipTextureHeight);
+		texture = pvr_mem_malloc(ChipTextureBytes);
 		if (texture != nullptr)
-			sq_set(texture, 0, ChipTextureWidth * ChipTextureHeight);
+			sq_set(texture, 0, ChipTextureBytes);
 	}
 	// The heap for sounds and animations: as large as without the chip, out of the chip's
 	// texture memory, read through the cached address range as before.
@@ -958,12 +1041,12 @@ bool StartVideoChip()
 		vblank_handler_add(VblankFlip, nullptr);
 	}
 	// The floor's lit tiles, if there is room left for them.
-	FloorAtlas = pvr_mem_malloc(FloorAtlasSize * FloorAtlasSize);
+	FloorAtlas = pvr_mem_malloc(FloorAtlasWidth * FloorAtlasHeight);
 	if (FloorAtlas != nullptr) {
-		sq_set(FloorAtlas, ChipKeyColour, FloorAtlasSize * FloorAtlasSize);
+		sq_set(FloorAtlas, ChipKeyColour, FloorAtlasWidth * FloorAtlasHeight);
 		pvr_sprite_cxt_t floorContext;
 		pvr_sprite_cxt_txr(&floorContext, PVR_LIST_PT_POLY, PVR_TXRFMT_PAL8BPP | PVR_TXRFMT_8BPP_PAL(0),
-		    FloorAtlasSize, FloorAtlasSize, FloorAtlas, PVR_FILTER_NEAREST);
+		    FloorAtlasWidth, FloorAtlasHeight, FloorAtlas, PVR_FILTER_NEAREST);
 		floorContext.gen.culling = PVR_CULLING_NONE;
 		pvr_sprite_compile(&FloorHeader, &floorContext);
 		for (int y = 0; y < 32; y++) {

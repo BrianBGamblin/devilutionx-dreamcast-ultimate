@@ -152,7 +152,18 @@ void ChipFloorBegin();
 void ChipFloorReset();
 int ChipFloorSlot(const uint8_t *src, const uint8_t *tbl, bool *needsPixels);
 void ChipFloorStore(int slot, const uint8_t *pixels, int pitch);
-void ChipFloorAdd(int slot, int x, int y);
+/** @return false: the chip has no room for it at that place on the screen, paint it as usual */
+bool ChipFloorAdd(int slot, int x, int y);
+/**
+ * Solid wall pieces the same way (same slots), each over the floor and over the pieces handed
+ * over before it. The game must also put the piece's shape into its frame in ChipKeyColour:
+ * what it painted there earlier (a monster further back) is behind this piece.
+ */
+bool ChipWallsActive();
+void SetChipWallsWanted(bool wanted);
+bool ChipWallAdd(int slot, int x, int y);
+/** Wall pieces in this frame; pieces refused for want of room at their place since the last call. */
+void ChipWallStats(unsigned *walls, unsigned *binRefused);
 /** For test output: triangles in the current frame; tiles made and triangles refused since the last call. */
 void ChipFloorStats(unsigned *quads, unsigned *uploads, unsigned *refused);
 /** For test output: pixels of the key colour in a frame (should be none while the game draws everything). */

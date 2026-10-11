@@ -29,6 +29,9 @@
 #include "utils/is_of.hpp"
 #include "utils/status_macros.hpp"
 #include "vision.hpp"
+#ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_video.h"
+#endif
 
 namespace devilution {
 
@@ -596,6 +599,10 @@ void lighting_color_cycling()
 		// shift elements between indexes 1-31 to left
 		std::rotate(lightTable.begin() + 1, lightTable.begin() + 2, lightTable.begin() + 32);
 	}
+#ifdef __DREAMCAST__
+	// (the chip's lit tiles are named by their light table, whose contents have just changed)
+	dc::ChipFloorReset();
+#endif
 }
 
 } // namespace devilution

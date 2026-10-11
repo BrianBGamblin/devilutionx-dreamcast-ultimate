@@ -146,6 +146,11 @@ void RenderTileFrame(const Surface &out, const Lightmap &lightmap, const Point &
     MaskType maskType, const uint8_t *tbl);
 
 /**
+ * @brief Fills the tile's shape with one colour (what a tile in full darkness does with black).
+ */
+void RenderTileShape(const Surface &out, const Lightmap &lightmap, const Point &position, TileType tile, const uint8_t *src, int_fast16_t height, uint8_t colour);
+
+/**
  * @brief Returns the raw data for the given dungeon frame.
  */
 DVL_ALWAYS_INLINE const uint8_t *GetDunFrame(const std::byte *dungeonCelData, uint32_t frame)

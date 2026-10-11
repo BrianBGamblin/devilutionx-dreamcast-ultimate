@@ -395,6 +395,8 @@ void StartHangWatchdog()
 			TestVideoChipOn = (code & 8192) != 0;
 			// 16384: the chip shows the frame but the processor still draws the floor (step 1)
 			SetChipFloorWanted((code & 16384) == 0);
+			// 131072: the chip draws the floor but the processor still draws the walls
+			SetChipWallsWanted((code & 131072) == 0);
 			TestHeapProbe = (code & 32768) != 0;
 			// 65536: tile sets re-encoded both ways and compared (TILESET lines)
 			DcReencodeCheck = (code & 65536) != 0;
@@ -494,9 +496,13 @@ void PumpInputScript()
 				unsigned quads = 0;
 				unsigned uploads = 0;
 				unsigned refused = 0;
+				unsigned walls = 0;
+				unsigned binRefused = 0;
 				ChipFloorStats(&quads, &uploads, &refused);
+				ChipWallStats(&walls, &binRefused);
 				std::printf("FLOOR by the chip: %u triangles in this frame; since the last line %u tiles made, %u triangles refused; key-colour pixels in the frame %u\n",
-				    quads, uploads, refused, CountKeyPixels(GlobalBackBuffer().surface));
+				    quads - walls, uploads, refused, CountKeyPixels(GlobalBackBuffer().surface));
+				std::printf("WALLS by the chip: %u pieces in this frame; since the last line %u pieces refused where the screen square was full\n", walls, binRefused);
 			}
 			const struct mallinfo mi = mallinfo();
 			const VramHeapStats vram = GetVramHeapStats();

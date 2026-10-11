@@ -583,6 +583,88 @@ void DrawObject(const Surface &out, const Object &objectToDraw, Point tilePositi
 
 static void DrawDungeon(const Surface & /*out*/, const Lightmap & /*lightmap*/, Point /*tilePosition*/, Point /*targetBufferPosition*/);
 
+#ifdef __DREAMCAST__
+/** This frame's floor goes to the video chip. */
+bool ChipFloorNow = false;
+/** This frame's solid wall pieces go to the video chip. */
+bool ChipWallNow = false;
+
+/** The texture slot of a tile in a light, its pixels made if the chip does not have them. -1: no room. */
+int ChipTileSlot(const Lightmap &lightmap, TileType type, const uint8_t *src, int_fast16_t height, int bottomRow, const uint8_t *tbl)
+{
+	bool needsPixels = false;
+	const int slot = dc::ChipFloorSlot(src, tbl, &needsPixels);
+	if (slot >= 0 && needsPixels) {
+		static OwnedSurface tile { 32, 32 };
+		for (int y = 0; y < 32; y++)
+			std::memset(tile.at(0, y), dc::ChipKeyColour, 32);
+		RenderTileFrame(tile, lightmap, Point { 0, bottomRow }, type, src, height, MaskType::Solid, tbl);
+		dc::ChipFloorStore(slot, tile.at(0, 0), tile.pitch());
+	}
+	return slot;
+}
+
+/**
+ * One floor triangle to the video chip instead of into the frame (dc_video.h).
+ * @return false: the chip has no room for it this frame, paint it as usual
+ */
+bool ChipFloorTriangle(const Surface &out, const Lightmap &lightmap, Point position, TileType type, const uint8_t *src, const uint8_t *tbl)
+{
+	// a tile in full darkness is black: nothing to draw, the background shows
+	if (lightmap.isFullyDarkLightTable(tbl))
+		return true;
+	const int slot = ChipTileSlot(lightmap, type, src, DunFrameTriangleHeight, 31, tbl);
+	if (slot < 0)
+		return false;
+	return dc::ChipFloorAdd(slot, out.region.x + position.x, out.region.y + position.y - 31);
+}
+
+/**
+ * One solid wall piece to the video chip instead of into the frame. In the frame its shape is
+ * filled with the key colour: whatever was painted there before (a monster further back, a
+ * piece the processor had to paint) lies behind this piece and must not show through it.
+ * @param position of its bottom row, as for RenderTileFrame
+ * @return false: paint it as usual (no room, or in full darkness, where painting is a plain fill)
+ */
+bool ChipWallTile(const Surface &out, const Lightmap &lightmap, Point position, TileType type, const uint8_t *src, int_fast16_t height, const uint8_t *tbl)
+{
+	// (a 16-row piece, foliage, sits in the upper half of its texture)
+	const int bottomRow = height <= 16 ? 15 : 31;
+	const int top = position.y - bottomRow;
+	if (position.x + 32 <= 0 || position.x >= out.w() || position.y < 0 || top >= out.h())
+		return true; // out of view: nothing to paint either
+	if (lightmap.isFullyDarkLightTable(tbl))
+		return false;
+	const int slot = ChipTileSlot(lightmap, type, src, height, bottomRow, tbl);
+	if (slot < 0)
+		return false;
+	if (!dc::ChipWallAdd(slot, out.region.x + position.x, out.region.y + top))
+		return false;
+	RenderTileShape(out, lightmap, position, type, src, height, dc::ChipKeyColour);
+	return true;
+}
+
+/** A wall piece of a cell (see RenderTile). */
+bool ChipWallPiece(const Surface &out, const Lightmap &lightmap, Point position, LevelCelBlock levelCelBlock, MaskType maskType, const uint8_t *tbl)
+{
+	// see-through pieces are mixed with what is in the frame: the processor's work
+	if (!ChipWallNow || maskType != MaskType::Solid)
+		return false;
+	const TileType tileType = levelCelBlock.type();
+	return ChipWallTile(out, lightmap, position, tileType, GetDunFrame(pDungeonCels.get(), levelCelBlock.frame()),
+	    (tileType == TileType::LeftTriangle || tileType == TileType::RightTriangle) ? DunFrameTriangleHeight : DunFrameHeight, tbl);
+}
+
+/** The foliage of a floor tile (see RenderTileFoliage). */
+bool ChipWallFoliage(const Surface &out, const Lightmap &lightmap, Point position, LevelCelBlock levelCelBlock, const uint8_t *tbl)
+{
+	if (!ChipWallNow)
+		return false;
+	return ChipWallTile(out, lightmap, Point { position.x, position.y - 16 }, TileType::TransparentSquare,
+	    GetDunFrameFoliage(pDungeonCels.get(), levelCelBlock.frame()), /*height=*/16, tbl);
+}
+#endif
+
 /**
  * @brief Render a cell
  * @param out Target buffer
@@ -661,9 +743,15 @@ void DrawCell(const Surface &out, const Lightmap lightmap, Point tilePosition, P
 		const TileType tileType = levelCelBlock.type();
 		if (!isFloor || tileType == TileType::TransparentSquare) {
 			if (isFloor && tileType == TileType::TransparentSquare) {
+#ifdef __DREAMCAST__
+				if (!ChipWallFoliage(out, bleedLightmap, targetBufferPosition, levelCelBlock, foliageTbl))
+#endif
 				RenderTileFoliage(out, bleedLightmap, targetBufferPosition,
 				    pDungeonCels.get(), levelCelBlock, foliageTbl);
 			} else {
+#ifdef __DREAMCAST__
+				if (!ChipWallPiece(out, bleedLightmap, targetBufferPosition, levelCelBlock, getFirstTileMaskLeft(tileType), tbl))
+#endif
 				RenderTile(out, bleedLightmap, targetBufferPosition,
 				    pDungeonCels.get(), levelCelBlock, getFirstTileMaskLeft(tileType), tbl);
 			}
@@ -673,9 +761,15 @@ void DrawCell(const Surface &out, const Lightmap lightmap, Point tilePosition, P
 		const TileType tileType = levelCelBlock.type();
 		if (!isFloor || tileType == TileType::TransparentSquare) {
 			if (isFloor && tileType == TileType::TransparentSquare) {
+#ifdef __DREAMCAST__
+				if (!ChipWallFoliage(out, bleedLightmap, targetBufferPosition + RightFrameDisplacement, levelCelBlock, foliageTbl))
+#endif
 				RenderTileFoliage(out, bleedLightmap, targetBufferPosition + RightFrameDisplacement,
 				    pDungeonCels.get(), levelCelBlock, foliageTbl);
 			} else {
+#ifdef __DREAMCAST__
+				if (!ChipWallPiece(out, bleedLightmap, targetBufferPosition + RightFrameDisplacement, levelCelBlock, getFirstTileMaskRight(tileType), tbl))
+#endif
 				RenderTile(out, bleedLightmap, targetBufferPosition + RightFrameDisplacement,
 				    pDungeonCels.get(), levelCelBlock, getFirstTileMaskRight(tileType), tbl);
 			}
@@ -687,6 +781,9 @@ void DrawCell(const Surface &out, const Lightmap lightmap, Point tilePosition, P
 		{
 			const LevelCelBlock levelCelBlock { pMap->mt[i] };
 			if (levelCelBlock.hasValue()) {
+#ifdef __DREAMCAST__
+				if (!ChipWallPiece(out, bleedLightmap, targetBufferPosition, levelCelBlock, transparency ? MaskType::Transparent : MaskType::Solid, foliageTbl))
+#endif
 				RenderTile(out, bleedLightmap, targetBufferPosition,
 				    pDungeonCels.get(), levelCelBlock,
 				    transparency ? MaskType::Transparent : MaskType::Solid, foliageTbl);
@@ -695,6 +792,9 @@ void DrawCell(const Surface &out, const Lightmap lightmap, Point tilePosition, P
 		{
 			const LevelCelBlock levelCelBlock { pMap->mt[i + 1] };
 			if (levelCelBlock.hasValue()) {
+#ifdef __DREAMCAST__
+				if (!ChipWallPiece(out, bleedLightmap, targetBufferPosition + RightFrameDisplacement, levelCelBlock, transparency ? MaskType::Transparent : MaskType::Solid, foliageTbl))
+#endif
 				RenderTile(out, bleedLightmap, targetBufferPosition + RightFrameDisplacement,
 				    pDungeonCels.get(), levelCelBlock,
 				    transparency ? MaskType::Transparent : MaskType::Solid, foliageTbl);
@@ -713,35 +813,6 @@ void DrawCell(const Surface &out, const Lightmap lightmap, Point tilePosition, P
 	}
 #endif
 }
-
-#ifdef __DREAMCAST__
-/** This frame's floor goes to the video chip. */
-bool ChipFloorNow = false;
-
-/**
- * One floor triangle to the video chip instead of into the frame (dc_video.h).
- * @return false: the chip has no room for it this frame, paint it as usual
- */
-bool ChipFloorTriangle(const Surface &out, const Lightmap &lightmap, Point position, TileType type, const uint8_t *src, const uint8_t *tbl)
-{
-	// a tile in full darkness is black: nothing to draw, the background shows
-	if (lightmap.isFullyDarkLightTable(tbl))
-		return true;
-	bool needsPixels = false;
-	const int slot = dc::ChipFloorSlot(src, tbl, &needsPixels);
-	if (slot < 0)
-		return false;
-	if (needsPixels) {
-		static OwnedSurface tile { 32, 32 };
-		for (int y = 0; y < 32; y++)
-			std::memset(tile.at(0, y), dc::ChipKeyColour, 32);
-		RenderTileFrame(tile, lightmap, Point { 0, 31 }, type, src, DunFrameTriangleHeight, MaskType::Solid, tbl);
-		dc::ChipFloorStore(slot, tile.at(0, 0), tile.pitch());
-	}
-	dc::ChipFloorAdd(slot, out.region.x + position.x, out.region.y + position.y - 31);
-	return true;
-}
-#endif
 
 /**
  * @brief Render a floor tile.
@@ -1420,8 +1491,11 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 #ifdef __DREAMCAST__
 	// The video chip draws the floor: the game's frame gets the key colour where the floor
 	// would be, and everything else is painted over that as always. (Not with Zoom, which
-	// draws small and enlarges; not in town, whose tiles are too many for the chip's memory.)
-	ChipFloorNow = dc::ChipFloorActive() && !*GetOptions().Graphics.zoom && leveltype != DTYPE_TOWN;
+	// draws small and enlarges; not in town, whose tiles are too many for the chip's memory;
+	// not with per-pixel lighting, where a tile's pixels depend on where it stands.)
+	ChipFloorNow = dc::ChipFloorActive() && !*GetOptions().Graphics.zoom && leveltype != DTYPE_TOWN
+	    && !*GetOptions().Graphics.perPixelLighting;
+	ChipWallNow = ChipFloorNow && dc::ChipWallsActive();
 	dc::ChipFloorBegin();
 	if (ChipFloorNow) {
 		for (int y = 0; y < out.h(); y++)
