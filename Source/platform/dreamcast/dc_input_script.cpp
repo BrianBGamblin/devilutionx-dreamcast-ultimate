@@ -55,6 +55,7 @@ void dc_aligncheck_dump(void);
 namespace devilution {
 // storm_svid.cpp
 extern int dc_sim_slow_video_ms;
+extern bool DcReencodeCheck; // levels/reencode_dun_cels.cpp
 namespace dc {
 
 namespace {
@@ -365,6 +366,8 @@ void StartHangWatchdog()
 			// 16384: the chip shows the frame but the processor still draws the floor (step 1)
 			SetChipFloorWanted((code & 16384) == 0);
 			TestHeapProbe = (code & 32768) != 0;
+			// 65536: tile sets re-encoded both ways and compared (TILESET lines)
+			DcReencodeCheck = (code & 65536) != 0;
 			std::printf("SAFE MODE from script: vram heap %s, page flip %s\n", DisableVramHeap ? "off" : "on", DisablePageFlip ? "off" : "on");
 		}
 		if (type == 'p') {

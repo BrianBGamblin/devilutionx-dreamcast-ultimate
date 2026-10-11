@@ -2,6 +2,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -26,11 +28,11 @@ DVL_ALWAYS_INLINE void ReencodeDungeonCelsLeftTriangleLower(uint8_t *&dst, const
 	for (unsigned i = 0; i < 8; ++i) {
 		src += 2; // Skips the two zero bytes (aka bloat).
 		width += 2;
-		std::memcpy(dst, src, width);
+		std::memmove(dst, src, width);
 		src += width;
 		dst += width;
 		width += 2;
-		std::memcpy(dst, src, width);
+		std::memmove(dst, src, width);
 		src += width;
 		dst += width;
 	}
@@ -43,17 +45,17 @@ DVL_ALWAYS_INLINE void ReencodeDungeonCelsLeftTriangle(uint8_t *&dst, const uint
 	for (unsigned i = 0; i < 7; ++i) {
 		src += 2; // Skips the two zero bytes (aka bloat).
 		width -= 2;
-		std::memcpy(dst, src, width);
+		std::memmove(dst, src, width);
 		src += width;
 		dst += width;
 		width -= 2;
-		std::memcpy(dst, src, width);
+		std::memmove(dst, src, width);
 		src += width;
 		dst += width;
 	}
 	src += 2; // Skips the two zero bytes (aka bloat).
 	width -= 2;
-	std::memcpy(dst, src, width);
+	std::memmove(dst, src, width);
 	dst += width;
 }
 
@@ -62,11 +64,11 @@ DVL_ALWAYS_INLINE void ReencodeDungeonCelsRightTriangleLower(uint8_t *&dst, cons
 	unsigned width = 0;
 	for (unsigned i = 0; i < 8; ++i) {
 		width += 2;
-		std::memcpy(dst, src, width);
+		std::memmove(dst, src, width);
 		src += width + 2; // Skips the two zero bytes (aka bloat).
 		dst += width;
 		width += 2;
-		std::memcpy(dst, src, width);
+		std::memmove(dst, src, width);
 		src += width;
 		dst += width;
 	}
@@ -78,30 +80,30 @@ DVL_ALWAYS_INLINE void ReencodeDungeonCelsRightTriangle(uint8_t *&dst, const uin
 	unsigned width = DunFrameWidth;
 	for (unsigned i = 0; i < 7; ++i) {
 		width -= 2;
-		std::memcpy(dst, src, width);
+		std::memmove(dst, src, width);
 		src += width + 2; // Skips the two zero bytes (aka bloat).
 		dst += width;
 		width -= 2;
-		std::memcpy(dst, src, width);
+		std::memmove(dst, src, width);
 		src += width;
 		dst += width;
 	}
 	width -= 2;
-	std::memcpy(dst, src, width);
+	std::memmove(dst, src, width);
 	dst += width;
 }
 
 DVL_ALWAYS_INLINE void ReencodeDungeonCelsLeftTrapezoid(uint8_t *&dst, const uint8_t *&src)
 {
 	ReencodeDungeonCelsLeftTriangleLower(dst, src);
-	std::memcpy(dst, src, DunFrameWidth * 16);
+	std::memmove(dst, src, DunFrameWidth * 16);
 	dst += DunFrameWidth * 16;
 }
 
 DVL_ALWAYS_INLINE void ReencodeDungeonCelsRightTrapezoid(uint8_t *&dst, const uint8_t *&src)
 {
 	ReencodeDungeonCelsRightTriangleLower(dst, src);
-	std::memcpy(dst, src, DunFrameWidth * 16);
+	std::memmove(dst, src, DunFrameWidth * 16);
 	dst += DunFrameWidth * 16;
 }
 
@@ -199,11 +201,19 @@ DVL_ALWAYS_INLINE void ReencodeFloorWithFoliage(uint8_t *&dst, const uint8_t *&s
 	ExtractFoliageTransparentSquare(dst, surfaceLastLine);
 }
 
-size_t GetReencodedSize(const uint8_t *dungeonCels, std::span<std::pair<uint16_t, DunFrameInfo>> frames)
+/**
+ * @param fitsInPlace set to whether the result can be written over the source, front to back:
+ * no frame's new data may begin after that frame's old data does (a frame is read before the
+ * next one is written), and the whole must not be longer than the file.
+ */
+size_t GetReencodedSize(const uint8_t *dungeonCels, std::span<std::pair<uint16_t, DunFrameInfo>> frames, bool &fitsInPlace)
 {
 	size_t result = (2 + frames.size()) * 4;
 	const auto *srcOffsets = reinterpret_cast<const uint32_t *>(dungeonCels);
+	fitsInPlace = true;
 	for (const auto &[frame, info] : frames) {
+		if (result > Swap32LE(srcOffsets[frame]))
+			fitsInPlace = false;
 		size_t frameSize;
 		switch (info.type) {
 		case TileType::TransparentSquare: {
@@ -234,43 +244,60 @@ size_t GetReencodedSize(const uint8_t *dungeonCels, std::span<std::pair<uint16_t
 		}
 		result += frameSize;
 	}
+	if (result > Swap32LE(srcOffsets[Swap32LE(srcOffsets[0]) + 1]))
+		fitsInPlace = false;
 	return result;
 }
 
 } // namespace
+
+#ifdef __DREAMCAST__
+/** Test switch (script `0 n 65536`): also re-encode into a second buffer and compare the two. */
+bool DcReencodeCheck = false;
+#endif
 
 void ReencodeDungeonCels(std::unique_ptr<std::byte[]> &dungeonCels, std::span<std::pair<uint16_t, DunFrameInfo>> frames)
 {
 	const auto *srcData = reinterpret_cast<const uint8_t *>(dungeonCels.get());
 	const auto *srcOffsets = reinterpret_cast<const uint32_t *>(srcData);
 
-	int numFoliage = 0;
 	LogVerbose("Re-encoding dungeon CELs: {} frames, {} bytes",
 	    FormatInteger(Swap32LE(srcOffsets[0])),
 	    FormatInteger(Swap32LE(srcOffsets[Swap32LE(srcOffsets[0]) + 1])));
 
-	const size_t outSize = GetReencodedSize(srcData, frames);
+	bool fitsInPlace;
+	const size_t outSize = GetReencodedSize(srcData, frames, fitsInPlace);
 
 #ifdef __DREAMCAST__
-	// Allocate destination buffer, process, then swap.
-	// outSize is smaller than the original, so we can fit both briefly.
-	std::byte *workBuffer = new (std::nothrow) std::byte[outSize];
-	if (!workBuffer) {
-		return;
+	// In the file's own buffer when that works (both towns, cathedral, catacombs, hell, crypt;
+	// not the caves and the nest, which go the old way): the new form is mostly the old one
+	// with padding taken out, so it is written over the old from the front. A second
+	// buffer meant the town's tile set twice in memory, 2.3 + 2.2 MB, and coming up from
+	// Hellfire's deepest levels the free memory was not in pieces that large.
+	std::byte *workBuffer = nullptr;
+	if (!fitsInPlace) {
+		workBuffer = new (std::nothrow) std::byte[outSize];
+		if (!workBuffer) {
+			return;
+		}
 	}
-	auto *const resultPtr = reinterpret_cast<uint8_t *>(workBuffer);
+	auto *const resultPtr = fitsInPlace ? reinterpret_cast<uint8_t *>(dungeonCels.get()) : reinterpret_cast<uint8_t *>(workBuffer);
 #else
 	std::unique_ptr<std::byte[]> result { new std::byte[outSize] };
 	auto *const resultPtr = reinterpret_cast<uint8_t *>(result.get());
 #endif
+	const auto encodeInto = [&](uint8_t *const resultPtr) -> int {
+	int numFoliage = 0;
 	WriteLE32(resultPtr, static_cast<uint32_t>(frames.size()));
 	uint8_t *lookup = resultPtr + 4;
 	uint8_t *out = resultPtr + (2 + frames.size()) * 4; // number of frames, frame offsets, file size
 	for (const auto &[frame, info] : frames) {
+		// (read before the new table is written: in place it is the same memory)
+		const uint32_t srcFrameBegin = Swap32LE(srcOffsets[frame]);
+		const uint32_t srcFrameEnd = Swap32LE(srcOffsets[frame + 1]);
+		const uint8_t *src = &srcData[srcFrameBegin];
 		WriteLE32(lookup, static_cast<uint32_t>(out - resultPtr));
 		lookup += 4;
-		const uint32_t srcFrameBegin = Swap32LE(srcOffsets[frame]);
-		const uint8_t *src = &srcData[srcFrameBegin];
 		switch (info.type) {
 		case TileType::TransparentSquare: {
 			if (info.isFloor()) {
@@ -278,14 +305,13 @@ void ReencodeDungeonCels(std::unique_ptr<std::byte[]> &dungeonCels, std::span<st
 				ReencodeFloorWithFoliage(out, src, newType);
 				++numFoliage;
 			} else {
-				const uint32_t srcFrameEnd = Swap32LE(srcOffsets[frame + 1]);
 				const uint32_t size = srcFrameEnd - srcFrameBegin;
-				std::memcpy(out, src, size);
+				std::memmove(out, src, size);
 				out += size;
 			}
 		} break;
 		case TileType::Square:
-			std::memcpy(out, src, DunFrameWidth * DunFrameHeight);
+			std::memmove(out, src, DunFrameWidth * DunFrameHeight);
 			out += DunFrameWidth * DunFrameHeight;
 			break;
 		case TileType::LeftTriangle:
@@ -303,6 +329,17 @@ void ReencodeDungeonCels(std::unique_ptr<std::byte[]> &dungeonCels, std::span<st
 		}
 	}
 	WriteLE32(lookup, static_cast<uint32_t>(outSize));
+	return numFoliage;
+	};
+#ifdef __DREAMCAST__
+	uint8_t *checkBuffer = nullptr;
+	if (DcReencodeCheck && fitsInPlace) {
+		checkBuffer = static_cast<uint8_t *>(std::malloc(outSize));
+		if (checkBuffer != nullptr)
+			encodeInto(checkBuffer);
+	}
+#endif
+	const int numFoliage = encodeInto(resultPtr);
 
 	const auto *dstOffsets = reinterpret_cast<const uint32_t *>(resultPtr);
 	LogVerbose(" Re-encoded dungeon CELs: {} frames, {} bytes. Extracted {} foliage tiles.",
@@ -311,6 +348,21 @@ void ReencodeDungeonCels(std::unique_ptr<std::byte[]> &dungeonCels, std::span<st
 	    FormatInteger(numFoliage));
 
 #ifdef __DREAMCAST__
+	if (fitsInPlace) {
+		if (DcReencodeCheck) {
+			std::printf("TILESET %u bytes re-encoded in place: %s\n", static_cast<unsigned>(outSize),
+			    checkBuffer == nullptr ? "not compared, no memory for a second buffer"
+			        : std::memcmp(checkBuffer, resultPtr, outSize) == 0 ? "identical to the two-buffer result"
+			                                                            : "DIFFERENT from the two-buffer result");
+			std::free(checkBuffer);
+		}
+		// Give back the tail. The buffer came from new[], which is malloc here, and a block
+		// made smaller stays where it is.
+		std::byte *whole = dungeonCels.release();
+		void *shrunk = std::realloc(whole, outSize);
+		dungeonCels.reset(static_cast<std::byte *>(shrunk != nullptr ? shrunk : whole));
+		return;
+	}
 	// Free the original buffer FIRST, then allocate the final result.
 	// This ensures we never have both old and new buffers in memory simultaneously.
 	dungeonCels.reset();
