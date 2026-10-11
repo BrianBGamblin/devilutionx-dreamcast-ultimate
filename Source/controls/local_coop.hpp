@@ -80,8 +80,9 @@ void LocalCoopArrive();
 /**
  * The main panel, its side panels, the shops and the full control scheme belong to one hero
  * at a time: MyPlayer outside any scope. Another local hero asks for them with Start on its
- * controller, or by walking up to a townsperson; it gets them at the end of the tick if the
- * holder has nothing open. The request is dropped otherwise.
+ * controller (pressed and let go without a trigger: Start + L and Start + R are the holder's
+ * performance meter and Zoom), or by walking up to a townsperson; it gets them at the end of
+ * the tick if the holder has nothing open. The request is dropped otherwise.
  */
 void LocalCoopRequestPanel(const Player &player);
 

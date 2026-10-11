@@ -85,6 +85,12 @@ uint32_t LastButtons[MAX_PLRS];
 bool LastLeftTrigger[MAX_PLRS];
 bool LastRightTrigger[MAX_PLRS];
 
+/**
+ * Per controller port: Start is held and neither trigger has been down with it. Only then
+ * does letting Start go ask for the main panel.
+ */
+bool StartAlone[MAX_PLRS];
+
 PadState ReadPad(int index)
 {
 	PadState pad;
@@ -554,6 +560,8 @@ void LocalCoopReset()
 	JoinedCount = 0;
 	for (uint32_t &buttons : LastButtons)
 		buttons = 0;
+	for (bool &startAlone : StartAlone)
+		startAlone = false;
 }
 
 void LocalCoopProcessInput()
@@ -596,8 +604,19 @@ void LocalCoopProcessInput()
 			}
 			continue;
 		}
+		// Start asks for the main panel when it is let go, and only if neither trigger was
+		// down while it was held: Start + L (performance meter) and Start + R (Zoom) belong
+		// to the hero who holds the panel, and tried on this controller they must not take
+		// the panel away from that hero.
+		const bool startHeld = (pad.buttons & CONT_START) != 0;
 		if ((pressed & CONT_START) != 0)
+			StartAlone[pnum] = true;
+		if (pad.leftTrigger || pad.rightTrigger)
+			StartAlone[pnum] = false;
+		if (!startHeld && StartAlone[pnum]) {
+			StartAlone[pnum] = false;
 			LocalCoopRequestPanel(player);
+		}
 		if (!player.plractive || !player.isOnActiveLevel() || player._pLvlChanging || player.hasNoLife())
 			continue;
 
@@ -617,9 +636,10 @@ void LocalCoopProcessInput()
 		} else if ((pressed & CONT_X) != 0) {
 			CoopPerform(CoopAction::Spell);
 		}
-		if (leftTriggerPressed)
+		// (no potion for a trigger pressed with Start: that was meant as one of the two above)
+		if (leftTriggerPressed && !startHeld)
 			CoopPerform(CoopAction::Heal);
-		if (rightTriggerPressed)
+		if (rightTriggerPressed && !startHeld)
 			CoopPerform(CoopAction::Mana);
 	}
 
