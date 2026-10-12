@@ -67,6 +67,10 @@
 #include "utils/ui_fwd.h"
 #include "utils/utf8.hpp"
 
+#ifdef __DREAMCAST__
+// the keyboard on the screen, worked with the controller
+#include "platform/dreamcast/dc_keyboard.hpp"
+#endif
 #ifdef __SWITCH__
 // for virtual keyboard on Switch
 #include "platform/switch/keyboard.h"
@@ -239,6 +243,9 @@ void UiInitList(void (*fnFocus)(size_t value), void (*fnSelect)(size_t value), v
 			    .cursor = &pItemUIEdit->m_cursor,
 			    .maxLength = pItemUIEdit->m_max_length,
 			});
+#ifdef __DREAMCAST__
+			dc::KeyboardOpen(*UiTextInputState);
+#endif
 		} else if (item->IsType(UiType::List)) {
 			auto *uiList = static_cast<UiList *>(item.get());
 			SelectedItemMax = std::max(uiList->m_vecItems.size() - 1, static_cast<size_t>(0));
@@ -465,6 +472,28 @@ void UiFocusNavigation(SDL_Event *event)
 	default:
 		break;
 	}
+
+#ifdef __DREAMCAST__
+	// A text field: the controller works the keyboard on the screen (Start and, with no
+	// letters left, B are left to the menu).
+	if (UiTextInputState.has_value()) {
+		switch (dc::KeyboardHandleEvent(*event, *UiTextInputState)) {
+		case dc::KeyboardResult::NotHandled:
+			break;
+		case dc::KeyboardResult::Handled:
+			return;
+		case dc::KeyboardResult::Moved:
+			UiPlayMoveSound();
+			return;
+		case dc::KeyboardResult::Pressed:
+			UiPlaySelectSound();
+			return;
+		case dc::KeyboardResult::Done:
+			UiFocusNavigationSelect();
+			return;
+		}
+	}
+#endif
 
 	bool menuActionHandled = false;
 	for (const MenuAction menuAction : GetMenuActions(*event))
@@ -884,7 +913,13 @@ void UiPollAndRender(std::optional<tl::function_ref<bool(SDL_Event &)>> eventHan
 		UiFocusNavigation(&event);
 		UiHandleEvents(&event);
 	}
-	HandleMenuAction(GetMenuHeldUpDownAction());
+#ifdef __DREAMCAST__
+	if (UiTextInputState.has_value()) {
+		if (dc::KeyboardTick())
+			UiPlayMoveSound();
+	} else
+#endif
+		HandleMenuAction(GetMenuHeldUpDownAction());
 	UiRenderListItems();
 	DrawMouse();
 	UiFadeIn();
@@ -1023,6 +1058,9 @@ void Render(const UiEdit &uiEdit)
 	        .highlightRange = { static_cast<int>(uiEdit.m_cursor.selection.begin), static_cast<int>(uiEdit.m_cursor.selection.end) },
 	        .highlightColor = 126,
 	    });
+#ifdef __DREAMCAST__
+	dc::KeyboardDraw(out, uiEdit.m_rect);
+#endif
 }
 
 bool HandleMouseEventArtTextButton(const SDL_Event &event, const UiArtTextButton *uiButton)
