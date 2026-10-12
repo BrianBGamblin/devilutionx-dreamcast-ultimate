@@ -4,6 +4,10 @@
  * Implementation of the in-game map overlay.
  */
 #include "automap.h"
+#ifdef __DREAMCAST__
+#include <cstdio>
+#include <cstdlib>
+#endif
 
 #include <algorithm>
 #include <cstdint>
@@ -35,6 +39,12 @@ namespace devilution {
 
 namespace {
 Point Automap;
+#ifdef __DREAMCAST__
+/** Counts every newly seen map cell: the remembered map pixels are for one count (DrawAutomap). */
+uint32_t DcMapChanges = 0;
+/** Test (input script `V 1`): every remembered map is compared with the one worked out afresh. */
+bool DcMapCheck = false;
+#endif
 
 enum MapColors : uint8_t {
 	/** color used to draw the player's arrow */
@@ -980,6 +990,21 @@ AutomapTile GetAutomapTypeView(Point map)
  */
 void DrawAutomapTile(const Surface &out, Point center, Point map)
 {
+#ifdef __DREAMCAST__
+	// Nothing explored here or next to it: every tile below comes out empty and nothing is
+	// drawn. Most cells of the screen are like that, and finding it out the long way was most
+	// of the map's cost. (Cells at the dungeon's edge take the long way: see GetAutomapTypeView.)
+	if (map.x >= 1 && map.x < DMAXX - 1 && map.y >= 1 && map.y < DMAXY - 1) {
+		bool explored = false;
+		for (int x = map.x - 1; x <= map.x + 1 && !explored; x++)
+			explored = AutomapView[x][map.y - 1] != MAP_EXP_NONE || AutomapView[x][map.y] != MAP_EXP_NONE || AutomapView[x][map.y + 1] != MAP_EXP_NONE;
+		if (!explored)
+			return;
+	} else if (map.x < -2 || map.x > DMAXX || map.y < -2 || map.y > DMAXY) {
+		// (outside the dungeon, and so is everything next to it)
+		return;
+	}
+#endif
 	uint8_t colorBright = MapColorsBright;
 	uint8_t colorDim = MapColorsDim;
 	const MapExplorationType explorationType = static_cast<MapExplorationType>(AutomapView[std::clamp(map.x, 0, DMAXX - 1)][std::clamp(map.y, 0, DMAXY - 1)]);
@@ -1694,6 +1719,10 @@ void InitAutomap()
 	}
 
 	memset(AutomapView, 0, sizeof(AutomapView));
+#ifdef __DREAMCAST__
+	DcMapChanges++;
+	MapRecordFree();
+#endif
 
 	for (auto &column : dFlags)
 		for (auto &dFlag : column)
@@ -1846,22 +1875,112 @@ void DrawAutomap(const Surface &out)
 
 	Point map = { Automap.x - cells, Automap.y - 1 };
 
-	for (int i = 0; i <= cells + 1; i++) {
+#ifdef __DREAMCAST__
+	// The walls and floor as remembered from an earlier frame, when they would come out as the
+	// same pixels, moved (see MapRecordBegin). They are remembered for a few cells more on
+	// every side than the screen shows, so that they still do after the hero has walked a
+	// cell or two. A newly seen cell may show a third of a second late; what cannot be told
+	// from here (a lever that changed the level, a quest that changed a colour) is caught by
+	// working everything out afresh every 90 frames.
+	constexpr int RememberedMargin = 3;
+	static bool remembered = false;
+	static Point rememberedAt;
+	static int rememberedCells = 0;
+	static int rememberedScale = 0;
+	static int rememberedLook = 0;
+	static int rememberedFrames = 0;
+	static uint32_t rememberedChanges = 0;
+	// one cell further east and one further south on the screen
+	const int stepX = AmOffset(AmWidthOffset::DoubleTileRight, AmHeightOffset::None).deltaX;
+	const Displacement half = AmOffset(AmWidthOffset::FullTileLeft, AmHeightOffset::FullTileDown);
+	const int rowY = AmOffset(AmWidthOffset::None, AmHeightOffset::DoubleTileDown).deltaY;
+	// (the cells lie on an even grid at every scale the game offers; if not, nothing is remembered)
+	const bool evenGrid = stepX == -2 * half.deltaX && rowY == 2 * half.deltaY;
+	const int look = static_cast<int>(currlevel) | (static_cast<int>(leveltype) << 8) | (static_cast<int>(GetAutomapType()) << 12)
+	    | (setlevel ? 0x10000 | (static_cast<int>(setlvlnum) << 17) : 0);
+	// where the cell in the middle of the map (Automap) is on the screen
+	const Point centre { screen.x + cells * (stepX + half.deltaX) + half.deltaX, screen.y + cells * half.deltaY + half.deltaY };
+	const int movedX = Automap.x - rememberedAt.x;
+	const int movedY = Automap.y - rememberedAt.y;
+	rememberedFrames++;
+	const bool replay = remembered && evenGrid && scale == rememberedScale && look == rememberedLook
+	    && std::abs(movedX) + std::abs(movedY) <= 2 && cells <= rememberedCells + 1 && rememberedFrames < 90
+	    && (DcMapChanges == rememberedChanges || (rememberedFrames < 10 && !DcMapCheck));
+	int cellsDrawn = cells;
+	// (the test: the remembered pixels and the ones worked out afresh must give the same picture)
+	uint8_t *before = nullptr;
+	uint32_t replayedSum = 0;
+	const auto sumOfPicture = [&out]() {
+		uint32_t sum = 0;
+		for (int y = 0; y < out.h(); y++) {
+			const uint8_t *row = out.at(0, y);
+			for (int x = 0; x < out.w(); x++)
+				sum = sum * 31 + row[x];
+		}
+		return sum;
+	};
+	if (replay) {
+		if (DcMapCheck && (before = static_cast<uint8_t *>(std::malloc(out.w() * out.h()))) != nullptr) {
+			for (int y = 0; y < out.h(); y++)
+				memcpy(before + y * out.w(), out.at(0, y), out.w());
+		}
+		// (from where the cell that was in the middle then is now)
+		MapReplay(out, { centre.x - movedX * (stepX + half.deltaX) - movedY * half.deltaX, centre.y - (movedX + movedY) * half.deltaY });
+		if (before != nullptr) {
+			replayedSum = sumOfPicture();
+			for (int y = 0; y < out.h(); y++)
+				memcpy(out.at(0, y), before + y * out.w(), out.w());
+			std::free(before);
+		}
+	} else {
+		remembered = evenGrid && MapRecordBegin(centre);
+		if (remembered) {
+			map.x -= 2 * RememberedMargin;
+			screen.x -= RememberedMargin * stepX;
+			screen.y -= RememberedMargin * rowY;
+			cellsDrawn = cells + 2 * RememberedMargin;
+		}
+		rememberedAt = Automap;
+		rememberedCells = cells;
+		rememberedScale = scale;
+		rememberedLook = look;
+		rememberedFrames = 0;
+		rememberedChanges = DcMapChanges;
+	}
+	if (!replay || before != nullptr)
+#else
+	const int cellsDrawn = cells;
+#endif
+	for (int i = 0; i <= cellsDrawn + 1; i++) {
 		Point tile1 = screen;
-		for (int j = 0; j < cells; j++) {
+		for (int j = 0; j < cellsDrawn; j++) {
 			DrawAutomapTile(out, tile1, { map.x + j, map.y - j });
 			tile1.x += AmOffset(AmWidthOffset::DoubleTileRight, AmHeightOffset::None).deltaX;
 		}
 		map.y++;
 
 		Point tile2 = screen + AmOffset(AmWidthOffset::FullTileLeft, AmHeightOffset::FullTileDown);
-		for (int j = 0; j <= cells; j++) {
+		for (int j = 0; j <= cellsDrawn; j++) {
 			DrawAutomapTile(out, tile2, { map.x + j, map.y - j });
 			tile2.x += AmOffset(AmWidthOffset::DoubleTileRight, AmHeightOffset::None).deltaX;
 		}
 		map.x++;
 		screen.y += AmOffset(AmWidthOffset::None, AmHeightOffset::DoubleTileDown).deltaY;
 	}
+#ifdef __DREAMCAST__
+	if (!replay && !MapRecordEnd())
+		remembered = false;
+	if (before != nullptr) {
+		static unsigned same = 0;
+		static unsigned different = 0;
+		if (sumOfPicture() == replayedSum)
+			same++;
+		else
+			different++;
+		if ((same + different) % 100 == 0)
+			printf("MAPCHECK remembered map: %u frames the same as worked out afresh, %u different\n", same, different);
+	}
+#endif
 
 	for (const Player &player : Players) {
 		if (player.isOnActiveLevel() && player.plractive && !player._pLvlChanging && (&player == MyPlayer || player.friendlyMode)) {
@@ -1879,10 +1998,28 @@ void DrawAutomap(const Surface &out)
 	DrawAutomapText(out);
 }
 
+#ifdef __DREAMCAST__
+namespace dc {
+void TestRevealMap(int mode)
+{
+	if (mode == 1) {
+		DcMapCheck = true;
+		return;
+	}
+	memset(AutomapView, MAP_EXP_SELF, sizeof(AutomapView));
+	DcMapChanges++;
+}
+} // namespace dc
+#endif
+
 void UpdateAutomapExplorer(Point map, MapExplorationType explorer)
 {
-	if (AutomapView[map.x][map.y] < explorer)
+	if (AutomapView[map.x][map.y] < explorer) {
 		AutomapView[map.x][map.y] = explorer;
+#ifdef __DREAMCAST__
+		DcMapChanges++;
+#endif
+	}
 }
 
 void SetAutomapView(Point position, MapExplorationType explorer)

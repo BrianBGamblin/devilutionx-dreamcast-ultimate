@@ -99,4 +99,22 @@ void DrawMapFreeLine(const Surface &out, Point from, Point to, uint8_t colorInde
  */
 void SetMapPixel(const Surface &out, Point position, uint8_t color);
 
+#ifdef __DREAMCAST__
+/**
+ * The map's walls and floor are worked out a pixel at a time, which on a level that has been
+ * walked through costs more than drawing the dungeon. Between two frames the result is nearly
+ * always the same pixels, moved. So they are remembered: from MapRecordBegin to MapRecordEnd
+ * every SetMapPixel is also noted relative to `origin` (and lines are not cut off at the
+ * screen's edge, so that the pixels stay right when the map moves), and MapReplay draws them
+ * again from another origin.
+ * @return false if there is no memory for it; MapRecordEnd: false if not every pixel fitted
+ */
+bool MapRecordBegin(Point origin);
+bool MapRecordEnd();
+void MapReplay(const Surface &out, Point origin);
+/** Gives the remembered pixels' memory back (128 KB; it is taken again when the map is next drawn).
+ * @return whether there was any to give */
+bool MapRecordFree();
+#endif
+
 } // namespace devilution

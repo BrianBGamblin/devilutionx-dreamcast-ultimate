@@ -617,6 +617,9 @@ void PumpInputScript()
 		} else if (entry.type == 'i') {
 			TestToughHero(entry.code);
 			entry.done = true;
+		} else if (entry.type == 'V') {
+			TestRevealMap(entry.code);
+			entry.done = true;
 		} else if (entry.type == 'E') {
 			// take main memory until only that many KB are spare; 0 gives it all back
 			static void *taken[512];

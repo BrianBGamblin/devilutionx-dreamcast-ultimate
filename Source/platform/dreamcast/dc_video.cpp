@@ -891,7 +891,8 @@ bool ChipPresent(const uint8_t *pixels)
 	// its texture taken a quarter (or half) of a row lower, and the chip mixes the two rows
 	// that lies between. (The chip's own tiles are not filtered.)
 	const bool filterWanted = FlickerFilter != 0 && (FlickerFilterOnVga || (vid_mode->flags & VID_INTERLACE) != 0);
-	const int filterFrom = !filterWanted ? ScreenRows : ((FlickerFilter == 2 || !gameFrame) ? 0 : FilterFromRowInGame);
+	// ("Everything" is the chip's own filter, ApplyChipBlur)
+	const int filterFrom = !filterWanted || FlickerFilter == 2 ? ScreenRows : (!gameFrame ? 0 : FilterFromRowInGame);
 	const float filterShift = (FlickerFilter == 3 ? 0.5f : 0.25f) / ChipTextureHeight;
 	pvr_poly_hdr_t filterHeader;
 	if (filterFrom < ScreenRows) {
@@ -962,6 +963,24 @@ bool ChipPresent(const uint8_t *pixels)
 	return true;
 }
 } // namespace
+
+/**
+ * Flicker filter "Everything" with the chip: the chip's own filter, which mixes each row with
+ * its neighbour while the finished picture is written out. It costs nothing and takes in the
+ * chip's tiles as well. (Drawing the whole frame through the chip's texture filter instead,
+ * as the panel still is, cost a real console 30 -> 23 frames a second: Brian, disc 6.)
+ */
+bool ChipBlurWanted()
+{
+	return FlickerFilter == 2 && (FlickerFilterOnVga || (vid_mode->flags & VID_INTERLACE) != 0);
+}
+
+void ApplyChipBlur()
+{
+	if (ChipOn)
+		// (the chip's register takes 1024 / factor as a whole number: 1025 is the filter, 1024 is off)
+		pvr_set_vertical_scale(ChipBlurWanted() ? 1024.0f / 1025.5f : 1.0f);
+}
 
 bool VideoChipRunning()
 {
@@ -1284,6 +1303,7 @@ bool StartVideoChip()
 	PaletteChanged = true;
 	MarkEverything();
 	ChipOn = ChipTexture[0] != nullptr && ChipTexture[1] != nullptr;
+	ApplyChipBlur();
 	printf("VIDEO CHIP %s: heap in video memory %s, floor by the chip %s, %u KB of texture memory left\n", ChipOn ? "on" : "has no room for its textures",
 	    heapMoved ? "moved" : "off", FloorAtlas != nullptr ? "yes" : "no (no room)", static_cast<unsigned>(pvr_mem_available() / 1024));
 	InitStreamBuffers();
@@ -1315,7 +1335,17 @@ void SetFlickerFilter(int mode, bool alsoOnVga)
 		return;
 	FlickerFilter = mode;
 	FlickerFilterOnVga = alsoOnVga;
+	ApplyChipBlur();
 	InvalidateScreen();
+}
+
+unsigned ChipRenderMs()
+{
+	if (!ChipOn)
+		return 0;
+	pvr_stats_t stats;
+	pvr_get_stats(&stats);
+	return static_cast<unsigned>(stats.rnd_last_time);
 }
 
 void SetTextCare(bool on)

@@ -31,6 +31,7 @@
 #include "engine/load_file.hpp"
 #include "engine/points_in_rectangle_range.hpp"
 #include "engine/random.hpp"
+#include "engine/render/automap_render.hpp"
 #include "engine/render/clx_render.hpp"
 #include "engine/trn.hpp"
 #include "engine/world_tile.hpp"
@@ -2450,6 +2451,10 @@ void DcOutOfMemory()
 		if (DreamcastDeathStash.sprites) {
 			DreamcastDeathStash.sprites = std::nullopt;
 			std::printf("RECLAIM death animation kept ready\n");
+			freed = true;
+		}
+		if (!freed && MapRecordFree()) {
+			std::printf("RECLAIM remembered map pixels\n");
 			freed = true;
 		}
 		freed = freed || DcFreeIdleMissileGraphics() || FreeIdleHeroAnimation();

@@ -24,6 +24,8 @@
  *   <ms> i 0            give the hero 30000 life (so he survives a benchmark crowd); `i 1` to
  *                       `i 4`: every hero on this console gets that life, mana to match and one
  *                       of the large spells on the spell button (a different set for each number)
+ *   <ms> V 0            the whole level's map counts as seen (the map at its most expensive);
+ *                       `V 1`: check every remembered map against one worked out afresh (MAPCHECK)
  *   <ms> E <KB>         take main memory until only <KB> are spare (to test running out); `E 0`
  *                       gives it back
  *   <ms> m 0            print heap usage; `m 1` also prints the allocation table of a
@@ -63,6 +65,8 @@ void TestGotoLevel(int level);
 void TestSpawnMonsters(int count);
 void TestKillMonsters(bool wholeLevel);
 void TestToughHero(int spellSet = 0);
+/** Test hook (automap.cpp): the whole level counts as seen, so the map is as full as it gets. */
+void TestRevealMap(int mode);
 bool TestPlaySfx(int id);
 /** Whether the intro videos play at start-up; defined in diablo.cpp. */
 void TestSetShowIntro(bool show);

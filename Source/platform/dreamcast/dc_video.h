@@ -109,6 +109,8 @@ void SetPictureFit(int rows, int shift, int cols, int shiftX);
  * `alsoOnVga` (for tests).
  */
 void SetFlickerFilter(int mode, bool alsoOnVga = false);
+/** How long the video chip took to draw its last picture, in milliseconds (0 without the chip). */
+unsigned ChipRenderMs();
 /** First row that mode 1 filters during play: the top of the main panel. */
 extern int FilterFromRowInGame;
 /**
