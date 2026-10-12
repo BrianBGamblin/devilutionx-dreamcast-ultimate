@@ -735,6 +735,61 @@ unsigned BinRefused = 0;
 uint8_t BinCount[2][BinRows][BinCols];
 int NumSeeThroughQuads = 0;
 pvr_sprite_hdr_t SeeThroughHeader;
+/** With Zoom the game draws the view at half size and enlarges it: tiles are 64x64 on the screen. */
+int TileSize = 32;
+int TileOffsetX = 0;
+/**
+ * The dark boxes the game lays behind text: it darkens its own frame, which leaves the key
+ * colour as it is, and the chip darkens its tiles there (a blended rectangle between the tiles
+ * and the frame).
+ */
+constexpr int MaxDarkBoxes = 48;
+/** The list of blended pieces has room for a box or two on top of a full square of wall pieces. */
+constexpr int BinLimitBoxes = 14;
+struct DarkBox {
+	int16_t x;
+	int16_t y;
+	int16_t w;
+	int16_t h;
+	uint32_t argb;
+};
+DarkBox DarkBoxes[MaxDarkBoxes];
+int NumDarkBoxes = 0;
+pvr_poly_hdr_t DarkBoxHeader;
+const void *BoxSurface = nullptr;
+
+void SubmitDarkBoxes()
+{
+	if (NumDarkBoxes == 0)
+		return;
+	pvr_prim(&DarkBoxHeader, sizeof(DarkBoxHeader));
+	const float scaleX = static_cast<float>(PictureCols) / ScreenCols;
+	const float scaleY = static_cast<float>(FitRows) / ScreenRows;
+	const float left = static_cast<float>(PictureLeft);
+	const float top = static_cast<float>((ScreenRows - FitRows) / 2 + FitShift);
+	pvr_vertex_t vertex {};
+	vertex.z = 1.9f; // over every tile, behind the frame
+	for (int i = 0; i < NumDarkBoxes; i++) {
+		const DarkBox &box = DarkBoxes[i];
+		const float x0 = left + static_cast<float>(box.x) * scaleX;
+		const float y0 = top + static_cast<float>(box.y) * scaleY;
+		const float x1 = left + static_cast<float>(box.x + box.w) * scaleX;
+		const float y1 = top + static_cast<float>(box.y + box.h) * scaleY;
+		vertex.argb = box.argb;
+		vertex.flags = PVR_CMD_VERTEX;
+		vertex.x = x0;
+		vertex.y = y0;
+		pvr_prim(&vertex, sizeof(vertex));
+		vertex.x = x1;
+		pvr_prim(&vertex, sizeof(vertex));
+		vertex.x = x0;
+		vertex.y = y1;
+		pvr_prim(&vertex, sizeof(vertex));
+		vertex.x = x1;
+		vertex.flags = PVR_CMD_VERTEX_EOL;
+		pvr_prim(&vertex, sizeof(vertex));
+	}
+}
 
 /** @param seeThrough the see-through pieces (the chip's list of blended polygons) or all the others */
 void SubmitFloor(bool seeThrough)
@@ -759,8 +814,8 @@ void SubmitFloor(bool seeThrough)
 		quad.az = quad.bz = quad.cz = 1.0f + static_cast<float>(q.order) * (1.0f / 4096);
 		const float x0 = left + static_cast<float>(q.x) * scaleX;
 		const float y0 = top + static_cast<float>(q.y) * scaleY;
-		const float x1 = left + static_cast<float>(q.x + 32) * scaleX;
-		const float y1 = top + static_cast<float>(q.y + 32) * scaleY;
+		const float x1 = left + static_cast<float>(q.x + TileSize) * scaleX;
+		const float y1 = top + static_cast<float>(q.y + TileSize) * scaleY;
 		const float u0 = static_cast<float>((q.slot & 31) * 32) / FloorAtlasWidth;
 		const float v0 = static_cast<float>((q.slot >> 5) * 32) / FloorAtlasHeight;
 		const float u1 = u0 + 32.0f / FloorAtlasWidth;
@@ -862,9 +917,11 @@ bool ChipPresent(const uint8_t *pixels)
 	vertex.flags = PVR_CMD_VERTEX_EOL;
 	pvr_prim(&vertex, sizeof(vertex));
 	pvr_list_finish();
-	if (NumSeeThroughQuads != 0) {
+	if (NumSeeThroughQuads != 0 || NumDarkBoxes != 0) {
 		pvr_list_begin(PVR_LIST_TR_POLY);
-		SubmitFloor(true);
+		if (NumSeeThroughQuads != 0)
+			SubmitFloor(true);
+		SubmitDarkBoxes();
 		pvr_list_finish();
 	}
 	pvr_scene_finish();
@@ -906,8 +963,12 @@ void SetChipWallsWanted(bool wanted)
 	WallsWanted = wanted;
 }
 
-void ChipFloorBegin()
+void ChipFloorBegin(int scale, int offsetX, const void *frameSurface)
 {
+	TileSize = 32 * scale;
+	TileOffsetX = offsetX;
+	NumDarkBoxes = 0;
+	BoxSurface = frameSurface;
 	NumFloorQuads = 0;
 	NumSeeThroughQuads = 0;
 	WallOrder = 0;
@@ -917,8 +978,42 @@ void ChipFloorBegin()
 	FloorFrame++;
 }
 
+bool ChipDarkBox(const void *surface, int x, int y, int w, int h, uint8_t colour)
+{
+	if (surface != BoxSurface || BoxSurface == nullptr)
+		return false;
+	if (NumDarkBoxes >= MaxDarkBoxes || w <= 0 || h <= 0)
+		return true;
+	const int top = (ScreenRows - FitRows) / 2 + FitShift;
+	const int x0 = PictureLeft + x * PictureCols / ScreenCols;
+	const int x1 = PictureLeft + ((x + w) * PictureCols + ScreenCols - 1) / ScreenCols;
+	const int y0 = top + y * FitRows / ScreenRows;
+	const int y1 = top + ((y + h) * FitRows + ScreenRows - 1) / ScreenRows;
+	if (x1 <= 0 || y1 <= 0 || x0 >= ScreenCols || y0 >= ScreenRows)
+		return true;
+	const int col0 = x0 < 0 ? 0 : x0 >> 5;
+	const int row0 = y0 < 0 ? 0 : y0 >> 5;
+	const int col1 = x1 > ScreenCols ? BinCols - 1 : (x1 - 1) >> 5;
+	const int row1 = y1 > ScreenRows ? BinRows - 1 : (y1 - 1) >> 5;
+	for (int row = row0; row <= row1; row++) {
+		for (int col = col0; col <= col1; col++) {
+			if (BinCount[1][row][col] >= BinLimitBoxes)
+				return true; // no room on the chip's list there: the tiles stay undarkened
+		}
+	}
+	for (int row = row0; row <= row1; row++) {
+		for (int col = col0; col <= col1; col++)
+			BinCount[1][row][col]++;
+	}
+	DarkBoxes[NumDarkBoxes++] = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<int16_t>(w), static_cast<int16_t>(h),
+		0x80000000U | (paletteArgb[colour] & 0x00FFFFFFU) };
+	return true;
+}
+
 void ChipFloorReset()
 {
+	NumDarkBoxes = 0;
+	BoxSurface = nullptr;
 	NumFloorQuads = 0;
 	NumSeeThroughQuads = 0;
 	std::memset(FloorCache, 0, sizeof(FloorCache));
@@ -982,12 +1077,19 @@ bool AddTileQuad(int slot, int x, int y, unsigned order, bool seeThrough = false
 {
 	if (NumFloorQuads >= MaxFloorQuads)
 		return false;
+	// (Zoom: where the enlarged view shows it)
+	if (TileSize != 32) {
+		x = TileOffsetX + x * (TileSize / 32);
+		y *= TileSize / 32;
+	}
+	if (x <= -TileSize || y <= -TileSize || x >= ScreenCols || y >= ScreenRows)
+		return true; // out of the view: nothing to draw
 	// the screen squares it touches, as SubmitFloor will place it
 	const int top = (ScreenRows - FitRows) / 2 + FitShift;
 	const int x0 = PictureLeft + x * PictureCols / ScreenCols;
-	const int x1 = PictureLeft + ((x + 32) * PictureCols + ScreenCols - 1) / ScreenCols;
+	const int x1 = PictureLeft + ((x + TileSize) * PictureCols + ScreenCols - 1) / ScreenCols;
 	const int y0 = top + y * FitRows / ScreenRows;
-	const int y1 = top + ((y + 32) * FitRows + ScreenRows - 1) / ScreenRows;
+	const int y1 = top + ((y + TileSize) * FitRows + ScreenRows - 1) / ScreenRows;
 	if (x1 <= 0 || y1 <= 0 || x0 >= ScreenCols || y0 >= ScreenRows)
 		return true; // off the screen: nothing to draw
 	const int col0 = x0 < 0 ? 0 : x0 >> 5;
@@ -1141,6 +1243,10 @@ bool StartVideoChip()
 		floorContext.blend.dst = PVR_BLEND_INVSRCALPHA;
 		pvr_sprite_compile(&SeeThroughHeader, &floorContext);
 		SeeThroughHeader.argb = 0x80FFFFFF;
+		pvr_poly_cxt_t boxContext;
+		pvr_poly_cxt_col(&boxContext, PVR_LIST_TR_POLY);
+		boxContext.gen.culling = PVR_CULLING_NONE;
+		pvr_poly_compile(&DarkBoxHeader, &boxContext);
 		for (int y = 0; y < 32; y++) {
 			for (int x = 0; x < 32; x++)
 				TileTwiddle[y * 32 + x] = static_cast<uint16_t>(SpreadBits[y] | (SpreadBits[x] << 1));

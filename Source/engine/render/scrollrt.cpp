@@ -1547,13 +1547,14 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 
 #ifdef __DREAMCAST__
 	// The video chip draws the floor: the game's frame gets the key colour where the floor
-	// would be, and everything else is painted over that as always. (Not with Zoom, which
-	// draws small and enlarges; not in town, whose tiles are too many for the chip's memory;
-	// not with per-pixel lighting, where a tile's pixels depend on where it stands.)
-	ChipFloorNow = dc::ChipFloorActive() && !*GetOptions().Graphics.zoom && leveltype != DTYPE_TOWN
-	    && !*GetOptions().Graphics.perPixelLighting;
+	// would be, and everything else is painted over that as always. (Not with per-pixel
+	// lighting, where a tile's pixels depend on where it stands.) With Zoom the view is drawn
+	// at half size and enlarged, key colour and all, and the chip draws its tiles twice as large.
+	ChipFloorNow = dc::ChipFloorActive() && !*GetOptions().Graphics.perPixelLighting;
 	ChipWallNow = ChipFloorNow && dc::ChipWallsActive();
-	dc::ChipFloorBegin();
+	dc::ChipFloorBegin(*GetOptions().Graphics.zoom ? 2 : 1,
+	    *GetOptions().Graphics.zoom && CanPanelsCoverView() && IsLeftPanelOpen() ? SidePanelSize.width : 0,
+	    ChipFloorNow ? fullOut.surface : nullptr);
 	if (ChipFloorNow) {
 		for (int y = 0; y < out.h(); y++)
 			std::memset(out.at(0, y), dc::ChipKeyColour, out.w());

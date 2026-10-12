@@ -9,14 +9,35 @@
 #include "engine/surface.hpp"
 #include "utils/palette_blending.hpp"
 
+#ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_video.h"
+#endif
+
 namespace devilution {
 namespace {
+
+#ifdef __DREAMCAST__
+/** The video chip darkens its tiles under this rectangle: the key colour in the frame stays. */
+bool KeepKeyColour = false;
+#endif
 
 void DrawHalfTransparentUnalignedBlendedRectTo(const Surface &out, unsigned sx, unsigned sy, unsigned width, unsigned height, uint8_t color)
 {
 	uint8_t *pix = out.at(static_cast<int>(sx), static_cast<int>(sy));
 	const uint8_t *const lookupTable = paletteTransparencyLookup[color];
 	const unsigned skipX = out.pitch() - width;
+#ifdef __DREAMCAST__
+	if (KeepKeyColour) {
+		for (unsigned y = 0; y < height; ++y) {
+			for (unsigned x = 0; x < width; ++x, ++pix) {
+				if (*pix != dc::ChipKeyColour)
+					*pix = lookupTable[*pix];
+			}
+			pix += skipX;
+		}
+		return;
+	}
+#endif
 	for (unsigned y = 0; y < height; ++y) {
 		for (unsigned x = 0; x < width; ++x, ++pix) {
 			*pix = lookupTable[*pix];
@@ -181,7 +202,13 @@ void DrawHalfTransparentRectTo(const Surface &out, int sx, int sy, int width, in
 		height = out.h() - sy;
 	}
 
+#ifdef __DREAMCAST__
+	KeepKeyColour = dc::ChipDarkBox(out.surface, out.region.x + sx, out.region.y + sy, width, height, 0);
+#endif
 	DrawHalfTransparentBlendedRectTo(out, sx, sy, width, height);
+#ifdef __DREAMCAST__
+	KeepKeyColour = false;
+#endif
 }
 
 void DrawHalfTransparentRectTo(const Surface &out, int sx, int sy, int width, int height, uint8_t color)
@@ -209,7 +236,13 @@ void DrawHalfTransparentRectTo(const Surface &out, int sx, int sy, int width, in
 		height = out.h() - sy;
 	}
 
+#ifdef __DREAMCAST__
+	KeepKeyColour = dc::ChipDarkBox(out.surface, out.region.x + sx, out.region.y + sy, width, height, color);
+#endif
 	DrawHalfTransparentUnalignedBlendedRectTo(out, sx, sy, width, height, color);
+#ifdef __DREAMCAST__
+	KeepKeyColour = false;
+#endif
 }
 
 void SetHalfTransparentPixel(const Surface &out, Point position, uint8_t color)

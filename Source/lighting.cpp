@@ -241,7 +241,7 @@ void MakeLightTable()
 	// Diablo's own level): the 0.55 MB matters more there than a few frames per second.
 #ifdef __DREAMCAST__
 	// With the video chip drawing the tiles this cache only serves what the chip has no room for.
-	if (dc::ChipFloorActive() && leveltype != DTYPE_TOWN && !*GetOptions().Graphics.zoom)
+	if (dc::ChipFloorActive() && !*GetOptions().Graphics.perPixelLighting)
 		ClearLitTileCache(256);
 	else
 #endif

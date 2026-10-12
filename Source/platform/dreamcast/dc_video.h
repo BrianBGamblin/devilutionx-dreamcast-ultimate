@@ -147,7 +147,19 @@ constexpr uint8_t ChipKeyColour = 255;
 bool ChipFloorActive();
 void SetChipFloorWanted(bool wanted);
 /** A new game frame starts: forget the last frame's floor. */
-void ChipFloorBegin();
+/**
+ * @param scale 2 with Zoom: the game draws the view at half size and enlarges it
+ * @param offsetX where the enlarged view starts on the screen (an open left panel)
+ * @param frameSurface the game's frame while the chip draws its tiles (for ChipDarkBox), else null
+ */
+void ChipFloorBegin(int scale = 1, int offsetX = 0, const void *frameSurface = nullptr);
+/**
+ * A half-transparent rectangle of a palette colour over the frame: the chip lays it over its
+ * tiles. The game still blends its own frame's pixels, leaving ChipKeyColour as it is.
+ * @param x,y on the 640x480 screen
+ * @return false: that surface is not the frame, or the chip draws no tiles now (blend as usual)
+ */
+bool ChipDarkBox(const void *surface, int x, int y, int w, int h, uint8_t colour);
 /** The level's tiles are gone, or a screen without a dungeon follows. */
 void ChipFloorReset();
 int ChipFloorSlot(const uint8_t *src, const uint8_t *tbl, bool *needsPixels);
