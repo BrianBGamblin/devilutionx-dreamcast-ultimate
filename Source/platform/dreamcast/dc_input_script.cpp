@@ -57,6 +57,7 @@ namespace devilution {
 // storm_svid.cpp
 extern int dc_sim_slow_video_ms;
 extern bool DcReencodeCheck; // levels/reencode_dun_cels.cpp
+extern bool DcPreloadRegardless; // player.cpp
 namespace dc {
 
 namespace {
@@ -400,6 +401,9 @@ void StartHangWatchdog()
 			TestHeapProbe = (code & 32768) != 0;
 			// 65536: tile sets re-encoded both ways and compared (TILESET lines)
 			DcReencodeCheck = (code & 65536) != 0;
+			// 262144: every hero's used animations load with the level whatever room there is
+			// (as before; runs the deepest levels out of memory, to test what happens then)
+			DcPreloadRegardless = (code & 262144) != 0;
 			std::printf("SAFE MODE from script: vram heap %s, page flip %s\n", DisableVramHeap ? "off" : "on", DisablePageFlip ? "off" : "on");
 		}
 		if (type == 'p') {
@@ -611,7 +615,24 @@ void PumpInputScript()
 			SaveStoreTestLimitBlocks(entry.code);
 			entry.done = true;
 		} else if (entry.type == 'i') {
-			TestToughHero();
+			TestToughHero(entry.code);
+			entry.done = true;
+		} else if (entry.type == 'E') {
+			// take main memory until only that many KB are spare; 0 gives it all back
+			static void *taken[512];
+			static size_t count = 0;
+			if (entry.code == 0) {
+				while (count > 0)
+					std::free(taken[--count]);
+			} else {
+				while (count < 512 && MainMemorySpare() > static_cast<size_t>(entry.code) * 1024 + 32 * 1024) {
+					void *block = std::malloc(32 * 1024);
+					if (block == nullptr)
+						break;
+					taken[count++] = block;
+				}
+			}
+			std::printf("EAT t=%u: %u KB taken, %u KB spare\n", static_cast<unsigned>(now), static_cast<unsigned>(count * 32), static_cast<unsigned>(MainMemorySpare() / 1024));
 			entry.done = true;
 		} else if (entry.type == 'a') {
 			std::printf("CDLOG %s t=%u\n", entry.code != 0 ? "start" : "dump", static_cast<unsigned>(now));

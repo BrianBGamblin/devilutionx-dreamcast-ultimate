@@ -55,6 +55,8 @@
 #include "effects.h"
 #include "platform/dreamcast/dc_extras.hpp"
 #include "platform/dreamcast/dc_init.hpp"
+#include "engine/render/dun_render.hpp"
+#include <new>
 #endif
 #include "qol/autopickup.h"
 #include "qol/stash.h"
@@ -2365,6 +2367,83 @@ void DcPreloadHeroAssets()
 #endif
 
 #ifdef __DREAMCAST__
+/** Test scripts (`0 n 262144`): InitPlayerGFX loads every hero's used animations whatever room there is. */
+bool DcPreloadRegardless = false;
+
+namespace {
+
+/** SDL_GetTicks() when each hero last started each animation (NewPlrAnim). */
+uint32_t DreamcastGraphicStartedAt[MAX_PLRS][enum_size<player_graphic>::value];
+
+bool SheetHolds(const OwnedClxSpriteSheet &owned, const uint8_t *address)
+{
+	const ClxSpriteSheet sheet { owned };
+	return address >= sheet.data() && address < sheet.data() + sheet.dataSize();
+}
+
+/**
+ * Lets go of one animation of one hero that is not on screen and was not started in the last
+ * two seconds: casting, blocking, dying. (Standing, walking, attacking and being hit stay.)
+ * NewPlrAnim loads it again when it is next needed.
+ */
+bool FreeIdleHeroAnimation()
+{
+	const uint32_t now = SDL_GetTicks();
+	for (Player &player : Players) {
+		const size_t id = player.getId();
+		if (id >= MAX_PLRS)
+			continue;
+		for (const player_graphic graphic : { player_graphic::Magic, player_graphic::Fire, player_graphic::Lightning, player_graphic::Death, player_graphic::Block }) {
+			PlayerAnimationData &animData = player.AnimationData[static_cast<size_t>(graphic)];
+			if (!animData.sprites)
+				continue;
+			if (graphic == player_graphic::Death && player.plractive && player.hasNoLife())
+				continue;
+			if (now - DreamcastGraphicStartedAt[id][static_cast<size_t>(graphic)] < 2000)
+				continue;
+			if (player.AnimInfo.sprites && SheetHolds(*animData.sprites, (*player.AnimInfo.sprites).data()))
+				continue;
+			if (player.previewCelSprite && SheetHolds(*animData.sprites, (*player.previewCelSprite).pixelData()))
+				continue;
+			animData.sprites = std::nullopt;
+			std::printf("RECLAIM hero %u animation %u\n", static_cast<unsigned>(id + 1), static_cast<unsigned>(graphic));
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * Main memory has run out (operator new found no room). One thing that can be loaded again
+ * later is let go on each call, the cheapest to miss first; the allocation is then tried again.
+ */
+void DcOutOfMemory()
+{
+	static bool busy = false;
+	if (!busy && dc::OnGameThread()) {
+		busy = true;
+		bool freed = false;
+		if (DreamcastDeathStash.sprites) {
+			DreamcastDeathStash.sprites = std::nullopt;
+			std::printf("RECLAIM death animation kept ready\n");
+			freed = true;
+		}
+		freed = freed || DcFreeIdleMissileGraphics() || FreeIdleHeroAnimation();
+		if (!freed && ShrinkLitTileCache()) {
+			std::printf("RECLAIM lit tile cache\n");
+			freed = true;
+		}
+		busy = false;
+		if (freed)
+			return;
+	}
+	// nothing left to give: the failure goes its usual way (the error screen)
+	std::printf("OUT OF MEMORY: nothing left to let go of, %u KB spare in pieces\n", static_cast<unsigned>(dc::MainMemorySpare() / 1024));
+	std::set_new_handler(nullptr);
+}
+
+} // namespace
+
 void DcFreeHeroGraphics()
 {
 	DreamcastDeathStash.sprites = std::nullopt;
@@ -2387,6 +2466,7 @@ void InitPlayerGFX(Player &player)
 	// (a new level is being loaded: its large files come first)
 	if (&player == MyPlayer)
 		DreamcastDeathStash.sprites = std::nullopt;
+	std::set_new_handler(DcOutOfMemory);
 #endif
 
 	if (player.hasNoLife()) {
@@ -2409,8 +2489,14 @@ void InitPlayerGFX(Player &player)
 	if (player.getId() < DreamcastUsedPlayerGraphics.size()) {
 		const uint32_t used = DreamcastUsedPlayerGraphics[player.getId()];
 		for (size_t i = 0; i < enum_size<player_graphic>::value; i++) {
-			if ((used & (1U << i)) != 0 && static_cast<player_graphic>(i) != player_graphic::Death)
-				LoadPlrGFX(player, static_cast<player_graphic>(i));
+			if ((used & (1U << i)) == 0 || static_cast<player_graphic>(i) == player_graphic::Death)
+				continue;
+			// For the hero who holds the panel always, as with one hero. For the others played
+			// on this console only with room to spare: three heroes' casting animations are up
+			// to 2.5 MB, more than the deepest levels have left. They load at the first cast.
+			if (&player != MyPlayer && dc::MainMemorySpare() < RoomForAnimation && !DcPreloadRegardless)
+				continue;
+			LoadPlrGFX(player, static_cast<player_graphic>(i));
 		}
 	}
 #else
@@ -2440,6 +2526,10 @@ void ResetPlayerGFX(Player &player)
 void NewPlrAnim(Player &player, player_graphic graphic, Direction dir, AnimationDistributionFlags flags /*= AnimationDistributionFlags::None*/, int8_t numSkippedFrames /*= 0*/, int8_t distributeFramesBeforeFrame /*= 0*/)
 {
 	LoadPlrGFX(player, graphic);
+#ifdef __DREAMCAST__
+	if (player.getId() < MAX_PLRS)
+		DreamcastGraphicStartedAt[player.getId()][static_cast<size_t>(graphic)] = SDL_GetTicks();
+#endif
 
 	OptionalClxSpriteList sprites;
 	int previewShownGameTickFragments = 0;

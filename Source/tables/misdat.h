@@ -218,6 +218,8 @@ struct MissileFileData {
 	uint8_t animLenIdx;
 	/** Dreamcast: the sprites were needed at some point in this session, so level loads preload them. */
 	bool usedThisSession = false;
+	/** Dreamcast: SDL_GetTicks() when the sprites were last asked for (DcFreeIdleMissileGraphics). */
+	uint32_t lastUsedAt = 0;
 
 	[[nodiscard]] uint8_t animDelay(uint8_t dir) const;
 	[[nodiscard]] uint8_t animLen(uint8_t dir) const;
@@ -254,5 +256,13 @@ tl::expected<void, std::string> InitMissileGFX();
 void DcRememberWarmMissiles();
 #endif
 void FreeMissileGFX();
+#ifdef __DREAMCAST__
+/**
+ * Main memory has run out: lets go of one spell's graphics that no missile shows and nothing
+ * has asked for in the last two seconds (they load again when next needed).
+ * @return whether anything was freed
+ */
+bool DcFreeIdleMissileGraphics();
+#endif
 
 } // namespace devilution

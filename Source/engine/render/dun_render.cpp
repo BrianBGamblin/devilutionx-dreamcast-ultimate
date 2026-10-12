@@ -1087,13 +1087,33 @@ bool LitTileCacheFailed = false;
 
 LitTileCacheStats LitTileStats;
 
+bool LitTilesInUse = false;
+
+bool ShrinkLitTileCache()
+{
+	// (not while a frame is being drawn from it)
+	if (LitTiles == nullptr || LitTilesInUse)
+		return false;
+	std::free(LitTiles);
+	LitTiles = nullptr;
+	if (LitTileSlots > 256) {
+		LitTileSlots = 256;
+	} else {
+		// the smallest already: none until the next level
+		LitTileCacheFailed = true;
+	}
+	return true;
+}
+
 void ClearLitTileCache(size_t slots)
 {
-	if (slots != 0 && slots != LitTileSlots) {
-		std::free(LitTiles);
-		LitTiles = nullptr;
+	if (slots != 0) {
 		LitTileCacheFailed = false;
-		LitTileSlots = slots;
+		if (slots != LitTileSlots) {
+			std::free(LitTiles);
+			LitTiles = nullptr;
+			LitTileSlots = slots;
+		}
 	}
 	if (LitTiles == nullptr)
 		return;

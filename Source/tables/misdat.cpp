@@ -31,6 +31,7 @@
 #ifdef __DREAMCAST__
 #include "options.h"
 #include "platform/dreamcast/dc_init.hpp"
+#include <SDL.h>
 #endif
 #include "utils/file_name_generator.hpp"
 #include "utils/status_macros.hpp"
@@ -454,9 +455,36 @@ MissileFileData &GetMissileSpriteData(MissileGraphicID graphicId)
 		if (data.flags != MissileGraphicsFlags::MonsterOwned)
 			data.usedThisSession = true;
 	}
+	data.lastUsedAt = SDL_GetTicks();
 #endif
 	return data;
 }
+
+#ifdef __DREAMCAST__
+bool DcFreeIdleMissileGraphics()
+{
+	const uint32_t now = SDL_GetTicks();
+	for (size_t i = 0; i < MissileSpriteData.size(); i++) {
+		MissileFileData &data = MissileSpriteData[i];
+		if (!data.sprites || data.flags == MissileGraphicsFlags::MonsterOwned || now - data.lastUsedAt < 2000)
+			continue;
+		const auto graphic = static_cast<MissileGraphicID>(i);
+		bool shown = false;
+		for (const Missile &missile : Missiles) {
+			if (missile._miAnimType == graphic) {
+				shown = true;
+				break;
+			}
+		}
+		if (shown)
+			continue;
+		data.FreeGFX();
+		std::printf("RECLAIM spell graphics %s\n", data.name.c_str());
+		return true;
+	}
+	return false;
+}
+#endif
 
 void LoadMissileData()
 {

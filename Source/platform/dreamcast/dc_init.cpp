@@ -251,6 +251,21 @@ void *GameMainThread(void *param)
 
 } // namespace
 
+namespace {
+const kthread_t *LoaderThread = nullptr;
+} // namespace
+
+void SetLoaderThread(bool running)
+{
+	LoaderThread = running ? thd_get_current() : nullptr;
+}
+
+bool OnGameThread()
+{
+	const kthread_t *thread = thd_get_current();
+	return LoaderThread != nullptr ? thread == LoaderThread : thread == GameThread;
+}
+
 size_t MainMemorySpare()
 {
 	// free blocks inside the heap, plus what the heap can still grow by (the top of RAM, less

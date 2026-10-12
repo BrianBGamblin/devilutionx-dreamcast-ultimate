@@ -27,6 +27,7 @@
 #include "controls/local_coop.hpp"
 #ifdef __DREAMCAST__
 #include <kos/thread.h>
+#include "platform/dreamcast/dc_init.hpp"
 #endif
 #ifdef __DREAMCAST__
 #include "DiabloUI/diabloui.h"
@@ -753,7 +754,9 @@ void ShowProgress(interface_mode uMsg)
 	kthread_t *loadThread = thd_create_ex(
 	    &loadAttr, [](void *) -> void * {
 		    const uint32_t start = SDL_GetTicks();
+		    dc::SetLoaderThread(true);
 		    DoLoad(loadTarget);
+		    dc::SetLoaderThread(false);
 		    LogInfo("LOADTIME load thread {} ms (started {} ms after ShowProgress)", SDL_GetTicks() - start,
 		        start - ProgressEventHandlerState.loadStartedAt);
 		    return nullptr;
@@ -821,14 +824,42 @@ bool TestPlaySfx(int id)
 	return false;
 }
 
-void TestToughHero()
+void TestToughHero(int spellSet)
 {
 	// Enough life to stand in a crowd for the length of a benchmark.
 	if (MyPlayer == nullptr)
 		return;
-	Player &myPlayer = *MyPlayer;
-	myPlayer._pMaxHPBase = myPlayer._pHPBase = 30000 << 6;
-	myPlayer._pMaxHP = myPlayer._pHitPoints = 30000 << 6;
+	if (spellSet <= 0) {
+		Player &myPlayer = *MyPlayer;
+		myPlayer._pMaxHPBase = myPlayer._pHPBase = 30000 << 6;
+		myPlayer._pMaxHP = myPlayer._pHitPoints = 30000 << 6;
+		return;
+	}
+	// Late-game heroes: every hero played on this console gets that life, mana to match and
+	// one of the spells with the largest graphics on the spell button, a different one for
+	// each hero and for each set.
+	static const SpellID Sets[4][3] = {
+		{ SpellID::Fireball, SpellID::ChainLightning, SpellID::FlameWave },
+		{ SpellID::Guardian, SpellID::Elemental, SpellID::Apocalypse },
+		{ SpellID::Nova, SpellID::Golem, SpellID::Inferno },
+		{ SpellID::BoneSpirit, SpellID::FireWall, SpellID::StoneCurse },
+	};
+	int hero = 0;
+	for (Player &player : Players) {
+		if (!player.plractive || !IsLocalPlayer(player))
+			continue;
+		player._pMaxHPBase = player._pHPBase = 30000 << 6;
+		player._pMaxHP = player._pHitPoints = 30000 << 6;
+		player._pMaxManaBase = player._pManaBase = 30000 << 6;
+		player._pMaxMana = player._pMana = 30000 << 6;
+		const SpellID spell = Sets[(spellSet - 1) & 3][hero % 3];
+		player._pMemSpells |= GetSpellBitmask(spell);
+		player._pSplLvl[static_cast<int8_t>(spell)] = 10;
+		player._pRSpell = spell;
+		player._pRSplType = SpellType::Spell;
+		std::printf("HERO %d spell %d\n", hero + 1, static_cast<int>(spell));
+		hero++;
+	}
 }
 
 void TestKillMonsters(bool wholeLevel)

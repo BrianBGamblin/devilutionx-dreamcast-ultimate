@@ -1576,12 +1576,14 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 #endif
 #ifdef __DREAMCAST__
 	dc::ChipMarkOn = ChipWallNow;
+	LitTilesInUse = true;
 #endif
 	DrawFloor(out, lightmap, position, Point {} + offset, rows, columns);
 	DrawTileContent(out, lightmap, position, Point {} + offset, rows, columns);
 	DrawOOB(out, lightmap, position, Point {} + offset, rows, columns);
 #ifdef __DREAMCAST__
 	dc::ChipMarkOn = false;
+	LitTilesInUse = false;
 #endif
 
 	if (*GetOptions().Graphics.zoom) {

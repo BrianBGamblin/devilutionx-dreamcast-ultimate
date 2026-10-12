@@ -21,7 +21,11 @@
  *                       it is still playing
  *   <ms> z 0            fail an internal check on purpose (shows the on-screen error report)
  *   <ms> b <blocks>     pretend the memory card has at most <blocks> blocks available (-1: no limit)
- *   <ms> i 0            give the hero 30000 life (so he survives a benchmark crowd)
+ *   <ms> i 0            give the hero 30000 life (so he survives a benchmark crowd); `i 1` to
+ *                       `i 4`: every hero on this console gets that life, mana to match and one
+ *                       of the large spells on the spell button (a different set for each number)
+ *   <ms> E <KB>         take main memory until only <KB> are spare (to test running out); `E 0`
+ *                       gives it back
  *   <ms> m 0            print heap usage; `m 1` also prints the allocation table of a
  *                       DC_MEMTRACK build (tools/memtrack.py names the call sites)
  *   <ms> t 0            print every thread with its program counter
@@ -58,7 +62,7 @@ void TestGotoLevel(int level);
 /** Test hooks for the `g` and `x` script commands; defined in interfac.cpp. */
 void TestSpawnMonsters(int count);
 void TestKillMonsters(bool wholeLevel);
-void TestToughHero();
+void TestToughHero(int spellSet = 0);
 bool TestPlaySfx(int id);
 /** Whether the intro videos play at start-up; defined in diablo.cpp. */
 void TestSetShowIntro(bool show);

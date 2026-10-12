@@ -77,6 +77,11 @@ extern bool TestFilterOnVga;
 /** The game's own thread, as a kthread_t pointer (the speed report samples it). */
 extern void *GameThread;
 
+/** The loader thread says so while it loads a level (the game's own thread only waits then). */
+void SetLoaderThread(bool running);
+/** Whether the caller is the thread that runs the game now: its own, or the loader while it loads. */
+bool OnGameThread();
+
 /** Main RAM not in use, in bytes (what the performance meter shows as spare). */
 size_t MainMemorySpare();
 

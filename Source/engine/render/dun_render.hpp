@@ -136,6 +136,15 @@ void ClearLitTileCache(size_t slots = 0);
  */
 void FreeLitTileCache();
 
+/** Set while a frame of the dungeon is drawn: the cache's entries are in use. */
+extern bool LitTilesInUse;
+/**
+ * Main memory has run out: gives the cache's memory back and makes it smaller from here on
+ * (256 entries; if it was that small already, none until the next level).
+ * @return whether anything was freed
+ */
+bool ShrinkLitTileCache();
+
 const uint8_t *GetLitTile(TileType tile, const uint8_t *src, const uint8_t *tbl, int_fast16_t height);
 #endif
 
