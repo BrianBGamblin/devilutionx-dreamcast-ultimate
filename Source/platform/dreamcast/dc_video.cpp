@@ -855,6 +855,7 @@ bool ChipPresent(const uint8_t *pixels)
 	const bool whole = !PartialPresent || (FramesPresented & 63) == 0;
 	if (whole)
 		MarkEverything();
+	const bool gameFrame = PartialPresent;
 	PartialPresent = false;
 	const int target = ChipTarget;
 	ChipTarget = (ChipTarget + 1) % NumChipTextures;
@@ -885,37 +886,65 @@ bool ChipPresent(const uint8_t *pixels)
 	pvr_poly_hdr_t header;
 	pvr_poly_compile(&header, &context);
 
+	// The flicker filter (see PresentDirect): from filterFrom down each row is shown mixed
+	// with the row below it. The chip does the mixing: that part of the picture is drawn with
+	// its texture taken a quarter (or half) of a row lower, and the chip mixes the two rows
+	// that lies between. (The chip's own tiles are not filtered.)
+	const bool filterWanted = FlickerFilter != 0 && (FlickerFilterOnVga || (vid_mode->flags & VID_INTERLACE) != 0);
+	const int filterFrom = !filterWanted ? ScreenRows : ((FlickerFilter == 2 || !gameFrame) ? 0 : FilterFromRowInGame);
+	const float filterShift = (FlickerFilter == 3 ? 0.5f : 0.25f) / ChipTextureHeight;
+	pvr_poly_hdr_t filterHeader;
+	if (filterFrom < ScreenRows) {
+		pvr_poly_cxt_txr(&context, PVR_LIST_PT_POLY, PVR_TXRFMT_PAL8BPP | PVR_TXRFMT_8BPP_PAL(0),
+		    ChipTextureWidth, ChipTextureHeight, ChipTexture[target], PVR_FILTER_BILINEAR);
+		context.gen.culling = PVR_CULLING_NONE;
+		pvr_poly_compile(&filterHeader, &context);
+	}
+
 	const float left = static_cast<float>(PictureLeft);
 	const float right = static_cast<float>(PictureLeft + PictureCols);
 	const float top = static_cast<float>((ScreenRows - FitRows) / 2 + FitShift);
-	const float bottom = top + static_cast<float>(FitRows);
 	const float uMax = static_cast<float>(ScreenCols) / ChipTextureWidth;
-	const float vMax = static_cast<float>(ScreenRows) / ChipTextureHeight;
 	pvr_vertex_t vertex {};
-	vertex.flags = PVR_CMD_VERTEX;
 	vertex.z = 2.0f; // in front of the floor
 	vertex.argb = 0xFFFFFFFF;
 	pvr_scene_begin();
 	pvr_list_begin(PVR_LIST_PT_POLY);
 	SubmitFloor(false);
-	pvr_prim(&header, sizeof(header));
-	vertex.x = left;
-	vertex.y = top;
-	vertex.u = 0.0f;
-	vertex.v = 0.0f;
-	pvr_prim(&vertex, sizeof(vertex));
-	vertex.x = right;
-	vertex.u = uMax;
-	pvr_prim(&vertex, sizeof(vertex));
-	vertex.x = left;
-	vertex.y = bottom;
-	vertex.u = 0.0f;
-	vertex.v = vMax;
-	pvr_prim(&vertex, sizeof(vertex));
-	vertex.x = right;
-	vertex.u = uMax;
-	vertex.flags = PVR_CMD_VERTEX_EOL;
-	pvr_prim(&vertex, sizeof(vertex));
+	// rows fromRow..toRow of the picture, the texture taken vShift lower
+	const auto band = [&](const pvr_poly_hdr_t &bandHeader, int fromRow, int toRow, float vShift) {
+		if (fromRow >= toRow)
+			return;
+		pvr_prim(const_cast<pvr_poly_hdr_t *>(&bandHeader), sizeof(bandHeader));
+		const float y0 = top + static_cast<float>(fromRow) * static_cast<float>(FitRows) / ScreenRows;
+		const float y1 = top + static_cast<float>(toRow) * static_cast<float>(FitRows) / ScreenRows;
+		const float v0 = static_cast<float>(fromRow) / ChipTextureHeight + vShift;
+		const float v1 = static_cast<float>(toRow) / ChipTextureHeight + vShift;
+		vertex.flags = PVR_CMD_VERTEX;
+		vertex.x = left;
+		vertex.y = y0;
+		vertex.u = 0.0f;
+		vertex.v = v0;
+		pvr_prim(&vertex, sizeof(vertex));
+		vertex.x = right;
+		vertex.u = uMax;
+		pvr_prim(&vertex, sizeof(vertex));
+		vertex.x = left;
+		vertex.y = y1;
+		vertex.u = 0.0f;
+		vertex.v = v1;
+		pvr_prim(&vertex, sizeof(vertex));
+		vertex.x = right;
+		vertex.u = uMax;
+		vertex.flags = PVR_CMD_VERTEX_EOL;
+		pvr_prim(&vertex, sizeof(vertex));
+	};
+	band(header, 0, filterFrom, 0.0f);
+	// (the last row has no row below it: it would mix with whatever lies past the picture)
+	if (filterFrom < ScreenRows) {
+		band(filterHeader, filterFrom, ScreenRows - 1, filterShift);
+		band(header, ScreenRows - 1, ScreenRows, 0.0f);
+	}
 	pvr_list_finish();
 	if (NumSeeThroughQuads != 0 || NumDarkBoxes != 0) {
 		pvr_list_begin(PVR_LIST_TR_POLY);
