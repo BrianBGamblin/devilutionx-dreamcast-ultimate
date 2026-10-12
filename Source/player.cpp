@@ -2261,11 +2261,35 @@ void DcPreloadSoundsOfHero(const Player &player)
 constexpr size_t RoomForAnimation = 3 * 1024 * 1024;
 constexpr size_t RoomForSpellGraphics = 3584 * 1024;
 
+/**
+ * The animations this hero has used since the game started (casting, block), each only if
+ * that much main memory is spare.
+ */
+void DcLoadUsedGraphics(Player &player, size_t room)
+{
+	if (player.getId() >= DreamcastUsedPlayerGraphics.size())
+		return;
+	const uint32_t used = DreamcastUsedPlayerGraphics[player.getId()];
+	for (size_t i = 0; i < enum_size<player_graphic>::value; i++) {
+		if ((used & (1U << i)) == 0 || static_cast<player_graphic>(i) == player_graphic::Death)
+			continue;
+		if (dc::MainMemorySpare() < room)
+			continue;
+		LoadPlrGFX(player, static_cast<player_graphic>(i));
+	}
+}
+
 /** One hero's share of DcPreloadHeroAssets. */
 void DcPreloadAssetsOfHero(Player &player)
 {
 	if (!player.plractive || player.hasNoLife())
 		return;
+
+	// What he has used before, now that everything the level itself needs is in (loaded with
+	// the hero's standing and walking, ahead of the monsters, three heroes' casting animations
+	// left Hellfire's last level no gap for its largest monster file). The hero who holds the
+	// panel with a megabyte spare; the others with as much as a first-time animation asks for.
+	DcLoadUsedGraphics(player, &player == MyPlayer ? 1024 * 1024 : RoomForAnimation);
 
 	if (leveltype != DTYPE_TOWN) {
 		// The spells he has ready: the one on the button and the quick-spell slots. Their
@@ -2485,20 +2509,10 @@ void InitPlayerGFX(Player &player)
 		LoadPlrGFX(player, player_graphic::Attack);
 		LoadPlrGFX(player, player_graphic::Hit);
 	}
-	// and whatever else this hero has used since the game started (spells, block)
-	if (player.getId() < DreamcastUsedPlayerGraphics.size()) {
-		const uint32_t used = DreamcastUsedPlayerGraphics[player.getId()];
-		for (size_t i = 0; i < enum_size<player_graphic>::value; i++) {
-			if ((used & (1U << i)) == 0 || static_cast<player_graphic>(i) == player_graphic::Death)
-				continue;
-			// For the hero who holds the panel always, as with one hero. For the others played
-			// on this console only with room to spare: three heroes' casting animations are up
-			// to 2.5 MB, more than the deepest levels have left. They load at the first cast.
-			if (&player != MyPlayer && dc::MainMemorySpare() < RoomForAnimation && !DcPreloadRegardless)
-				continue;
-			LoadPlrGFX(player, static_cast<player_graphic>(i));
-		}
-	}
+	// (Whatever else this hero has used since the game started, spells and block, comes at
+	// the end of the level load: DcPreloadAssetsOfHero.)
+	if (DcPreloadRegardless)
+		DcLoadUsedGraphics(player, 0);
 #else
 	for (size_t i = 0; i < enum_size<player_graphic>::value; i++) {
 		auto graphic = static_cast<player_graphic>(i);

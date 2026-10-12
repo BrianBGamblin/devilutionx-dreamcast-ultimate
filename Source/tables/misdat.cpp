@@ -553,24 +553,39 @@ tl::expected<void, std::string> InitMissileGFX()
 	RememberWarmMissiles();
 #endif
 
+#ifdef __DREAMCAST__
+	// Nothing here: what was used before loads when everything the level itself needs is in
+	// (DcPreloadWarmMissiles). Loaded at this point, ahead of the monsters, a megabyte of
+	// spell graphics left Hellfire's last level no gap for its largest monster file.
+	return {};
+#else
 	for (MissileFileData &missileSprite : MissileSpriteData) {
 		if (missileSprite.flags == MissileGraphicsFlags::MonsterOwned)
 			continue;
+		RETURN_IF_ERROR(missileSprite.LoadGFX());
+	}
+	return {};
+#endif
+}
+
 #ifdef __DREAMCAST__
-		if (!missileSprite.usedThisSession || missileSprite.sprites)
+void DcPreloadWarmMissiles()
+{
+	if (HeadlessMode)
+		return;
+	for (MissileFileData &missileSprite : MissileSpriteData) {
+		if (missileSprite.flags == MissileGraphicsFlags::MonsterOwned || !missileSprite.usedThisSession || missileSprite.sprites)
 			continue;
 		// Only with room to spare: these sit in main RAM, and on the levels that need nearly
 		// all of it they load when a spell is cast, as before.
 		if (dc::MainMemorySpare() < 2 * 1024 * 1024)
 			continue;
-#endif
-		RETURN_IF_ERROR(missileSprite.LoadGFX());
-#ifdef __DREAMCAST__
+		if (!missileSprite.LoadGFX().has_value())
+			continue;
 		std::printf("WARM spell graphics loaded with the level: %s\n", missileSprite.name.c_str());
-#endif
 	}
-	return {};
 }
+#endif
 
 void FreeMissileGFX()
 {

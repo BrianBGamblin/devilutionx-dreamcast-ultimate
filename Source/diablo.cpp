@@ -3556,6 +3556,7 @@ tl::expected<void, std::string> LoadGameLevel(bool firstflag, lvl_entry lvldir)
 	ActivateVirtualGamepad();
 #endif
 #ifdef __DREAMCAST__
+	DcPreloadWarmMissiles();
 	DcPreloadHeroAssets();
 	DcResumeBackgroundSounds();
 #endif

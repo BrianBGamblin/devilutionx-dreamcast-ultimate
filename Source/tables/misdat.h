@@ -263,6 +263,8 @@ void FreeMissileGFX();
  * @return whether anything was freed
  */
 bool DcFreeIdleMissileGraphics();
+/** The spell graphics used before, at the end of a level load and only with room to spare. */
+void DcPreloadWarmMissiles();
 #endif
 
 } // namespace devilution
