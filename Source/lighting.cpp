@@ -245,7 +245,16 @@ void MakeLightTable()
 		ClearLitTileCache(256);
 	else
 #endif
-	ClearLitTileCache(IsAnyOf(leveltype, DTYPE_NEST, DTYPE_CRYPT) || currlevel == 16 ? 512 : 1024);
+	{
+		size_t slots = IsAnyOf(leveltype, DTYPE_NEST, DTYPE_CRYPT) || currlevel == 16 ? 512 : 1024;
+#ifdef __DREAMCAST__
+		// Half again with more than one hero on this console: each brings half a megabyte and
+		// more of animations of his own.
+		if (IsLocalCoopActive())
+			slots /= 2;
+#endif
+		ClearLitTileCache(slots);
+	}
 #endif
 	// Generate 16 gradually darker translation tables for doing lighting
 	uint8_t shade = 0;
