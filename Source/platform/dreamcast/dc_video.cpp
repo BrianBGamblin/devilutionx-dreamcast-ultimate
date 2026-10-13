@@ -1345,7 +1345,8 @@ unsigned ChipRenderMs()
 		return 0;
 	pvr_stats_t stats;
 	pvr_get_stats(&stats);
-	return static_cast<unsigned>(stats.rnd_last_time);
+	// (the chip's time comes in millionths of a millisecond)
+	return static_cast<unsigned>(stats.rnd_last_time / 1000000);
 }
 
 void SetTextCare(bool on)
