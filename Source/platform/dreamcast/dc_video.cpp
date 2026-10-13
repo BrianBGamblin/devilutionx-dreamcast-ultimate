@@ -722,6 +722,8 @@ uint8_t FloorVictim[FloorSlots / FloorWays];
 FloorQuad FloorQuads[MaxFloorQuads];
 int NumFloorQuads = 0;
 uint32_t FloorFrame = 1;
+/** A lit tile's texture is left alone for this many frames after the last one that showed it. */
+constexpr uint32_t FramesKept = 2;
 bool FloorWanted = true;
 pvr_sprite_hdr_t FloorHeader;
 /** Where each pixel of a 32x32 tile goes in the chip's pixel order. */
@@ -1088,12 +1090,15 @@ int ChipFloorSlot(const uint8_t *src, const uint8_t *tbl, bool *needsPixels)
 			free = set + way;
 	}
 	if (free < 0) {
-		// Replace one that this frame does not show (its texture is in use otherwise).
+		// Replace one that neither this frame nor the two before it show. The chip draws a
+		// frame after the game has gone on to the next ones (on a console it takes longer than
+		// one refresh): a texture replaced under a frame still waiting showed as squares and
+		// wedges of the wrong tile for one frame, all over the view while walking (disc 7).
 		uint8_t &victim = FloorVictim[set / FloorWays];
 		for (int tries = 0; tries < FloorWays && free < 0; tries++) {
 			const int candidate = set + victim;
 			victim = static_cast<uint8_t>((victim + 1) % FloorWays);
-			if (FloorCache[candidate].usedInFrame != FloorFrame)
+			if (FloorCache[candidate].usedInFrame + FramesKept < FloorFrame)
 				free = candidate;
 		}
 		if (free < 0) {

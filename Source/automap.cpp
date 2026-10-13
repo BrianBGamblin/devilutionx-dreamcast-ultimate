@@ -1903,7 +1903,7 @@ void DrawAutomap(const Surface &out)
 	const int movedX = Automap.x - rememberedAt.x;
 	const int movedY = Automap.y - rememberedAt.y;
 	rememberedFrames++;
-	const bool replay = remembered && evenGrid && scale == rememberedScale && look == rememberedLook
+	const bool replay = remembered && MapRecordHeld() && evenGrid && scale == rememberedScale && look == rememberedLook
 	    && std::abs(movedX) + std::abs(movedY) <= 2 && cells <= rememberedCells + 1 && rememberedFrames < 90
 	    && (DcMapChanges == rememberedChanges || (rememberedFrames < 10 && !DcMapCheck));
 	int cellsDrawn = cells;

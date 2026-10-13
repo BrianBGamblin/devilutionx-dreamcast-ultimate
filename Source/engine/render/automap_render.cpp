@@ -246,6 +246,11 @@ void MapReplay(const Surface &out, Point origin)
 	}
 }
 
+bool MapRecordHeld()
+{
+	return MapPixels != nullptr;
+}
+
 bool MapRecordFree()
 {
 	if (MapPixels == nullptr || MapRecording)

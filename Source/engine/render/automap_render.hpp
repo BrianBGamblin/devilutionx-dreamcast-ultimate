@@ -115,6 +115,8 @@ void MapReplay(const Surface &out, Point origin);
 /** Gives the remembered pixels' memory back (128 KB; it is taken again when the map is next drawn).
  * @return whether there was any to give */
 bool MapRecordFree();
+/** Whether the remembered pixels are still there (MapRecordFree may have given them back since). */
+bool MapRecordHeld();
 #endif
 
 } // namespace devilution
