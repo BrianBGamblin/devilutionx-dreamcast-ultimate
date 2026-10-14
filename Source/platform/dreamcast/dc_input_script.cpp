@@ -625,8 +625,8 @@ void PumpInputScript()
 		} else if (entry.type == 'V') {
 			TestRevealMap(entry.code);
 			entry.done = true;
-		} else if (entry.type == 'W') {
-			// chip parts while playing: 1 walls by the processor, 2 floor too, 4 the frame copied whole
+		} else if (entry.type == 'X') {
+			// chip parts while playing (not `W`: that is the third controller): 1 walls by the processor, 2 floor too, 4 the frame copied whole
 			SetChipWallsWanted((entry.code & 1) == 0);
 			SetChipFloorWanted((entry.code & 2) == 0);
 			SetChipWholeUpload((entry.code & 4) != 0);
