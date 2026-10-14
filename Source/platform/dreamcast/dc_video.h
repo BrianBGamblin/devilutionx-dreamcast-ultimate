@@ -175,6 +175,8 @@ bool ChipFloorAdd(int slot, int x, int y);
  */
 bool ChipWallsActive();
 void SetChipWallsWanted(bool wanted);
+/** Test switch: the game's frame copied to the chip whole every frame. */
+void SetChipWholeUpload(bool whole);
 /** @param seeThrough at half strength over what lies behind it (and then nothing is keyed out of the frame) */
 bool ChipWallAdd(int slot, int x, int y, bool seeThrough);
 /** Wall pieces in this frame; pieces refused for want of room at their place since the last call. */

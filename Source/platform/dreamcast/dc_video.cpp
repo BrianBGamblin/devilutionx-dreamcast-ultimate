@@ -617,6 +617,8 @@ inline uint32_t PackTexels(uint32_t upper, uint32_t lower)
  * piece that is all key in the frame and already all key in the texture is not copied again.
  */
 uint64_t ChipKeyPieces[NumChipTextures][ScreenRows / 8];
+/** Test switch (script `W 4`): every frame copied whole, nothing left out. */
+bool ChipWholeEveryFrame = false;
 unsigned ChipPiecesCopied = 0;
 unsigned ChipPiecesSkipped = 0;
 
@@ -863,7 +865,7 @@ bool ChipPresent(const uint8_t *pixels)
 	const uint64_t ready = timer_us_gettime64();
 
 	// (one frame in 64 whole, as without the chip)
-	const bool whole = !PartialPresent || (FramesPresented & 63) == 0;
+	const bool whole = ChipWholeEveryFrame || !PartialPresent || (FramesPresented & 63) == 0;
 	if (whole)
 		MarkEverything();
 	const bool gameFrame = PartialPresent;
@@ -1019,6 +1021,11 @@ unsigned ChipWallCounts[4];
 bool ChipWallsActive()
 {
 	return ChipFloorActive() && WallsWanted;
+}
+
+void SetChipWholeUpload(bool whole)
+{
+	ChipWholeEveryFrame = whole;
 }
 
 void SetChipWallsWanted(bool wanted)

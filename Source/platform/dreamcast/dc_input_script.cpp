@@ -620,6 +620,13 @@ void PumpInputScript()
 		} else if (entry.type == 'V') {
 			TestRevealMap(entry.code);
 			entry.done = true;
+		} else if (entry.type == 'W') {
+			// chip parts while playing: 1 walls by the processor, 2 floor too, 4 the frame copied whole
+			SetChipWallsWanted((entry.code & 1) == 0);
+			SetChipFloorWanted((entry.code & 2) == 0);
+			SetChipWholeUpload((entry.code & 4) != 0);
+			std::printf("CHIPPARTS t=%u %d\n", static_cast<unsigned>(now), entry.code);
+			entry.done = true;
 		} else if (entry.type == 'E') {
 			// take main memory until only that many KB are spare; 0 gives it all back
 			static void *taken[512];
