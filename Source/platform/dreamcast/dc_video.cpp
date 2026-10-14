@@ -719,6 +719,15 @@ struct FloorQuad {
 pvr_ptr_t FloorAtlas = nullptr;
 FloorSlot FloorCache[FloorSlots];
 uint8_t FloorVictim[FloorSlots / FloorWays];
+/**
+ * What the chip draws at its own size lies a quarter of a pixel up and to the left of where it
+ * belongs. Each screen pixel then takes its colour from a quarter (or three quarters) of the way
+ * into its texel, whether the chip measures from a pixel's corner or its middle; placed exactly,
+ * a pixel measured from the corner sits on the line between two texels and a real console may
+ * pick either (grain in whatever moves, thin lines doubled or lost: Brian, disc 8). The same
+ * pixels are covered either way.
+ */
+constexpr float ChipNudge = 0.25f;
 FloorQuad FloorQuads[MaxFloorQuads];
 int NumFloorQuads = 0;
 uint32_t FloorFrame = 1;
@@ -814,10 +823,10 @@ void SubmitFloor(bool seeThrough)
 			continue;
 		q.slot &= static_cast<uint16_t>(~SeeThroughFlag);
 		quad.az = quad.bz = quad.cz = 1.0f + static_cast<float>(q.order) * (1.0f / 4096);
-		const float x0 = left + static_cast<float>(q.x) * scaleX;
-		const float y0 = top + static_cast<float>(q.y) * scaleY;
-		const float x1 = left + static_cast<float>(q.x + TileSize) * scaleX;
-		const float y1 = top + static_cast<float>(q.y + TileSize) * scaleY;
+		const float x0 = left + static_cast<float>(q.x) * scaleX - ChipNudge;
+		const float y0 = top + static_cast<float>(q.y) * scaleY - ChipNudge;
+		const float x1 = left + static_cast<float>(q.x + TileSize) * scaleX - ChipNudge;
+		const float y1 = top + static_cast<float>(q.y + TileSize) * scaleY - ChipNudge;
 		const float u0 = static_cast<float>((q.slot & 31) * 32) / FloorAtlasWidth;
 		const float v0 = static_cast<float>((q.slot >> 5) * 32) / FloorAtlasHeight;
 		const float u1 = u0 + 32.0f / FloorAtlasWidth;
@@ -919,25 +928,29 @@ bool ChipPresent(const uint8_t *pixels)
 		if (fromRow >= toRow)
 			return;
 		pvr_prim(const_cast<pvr_poly_hdr_t *>(&bandHeader), sizeof(bandHeader));
-		const float y0 = top + static_cast<float>(fromRow) * static_cast<float>(FitRows) / ScreenRows;
-		const float y1 = top + static_cast<float>(toRow) * static_cast<float>(FitRows) / ScreenRows;
+		// (not where the chip mixes texels: there the exact place is the wanted one)
+		const float nudge = &bandHeader == &header && !fitted ? ChipNudge : 0.0f;
+		const float bandLeft = left - nudge;
+		const float bandRight = right - nudge;
+		const float y0 = top + static_cast<float>(fromRow) * static_cast<float>(FitRows) / ScreenRows - nudge;
+		const float y1 = top + static_cast<float>(toRow) * static_cast<float>(FitRows) / ScreenRows - nudge;
 		const float v0 = static_cast<float>(fromRow) / ChipTextureHeight + vShift;
 		const float v1 = static_cast<float>(toRow) / ChipTextureHeight + vShift;
 		vertex.flags = PVR_CMD_VERTEX;
-		vertex.x = left;
+		vertex.x = bandLeft;
 		vertex.y = y0;
 		vertex.u = 0.0f;
 		vertex.v = v0;
 		pvr_prim(&vertex, sizeof(vertex));
-		vertex.x = right;
+		vertex.x = bandRight;
 		vertex.u = uMax;
 		pvr_prim(&vertex, sizeof(vertex));
-		vertex.x = left;
+		vertex.x = bandLeft;
 		vertex.y = y1;
 		vertex.u = 0.0f;
 		vertex.v = v1;
 		pvr_prim(&vertex, sizeof(vertex));
-		vertex.x = right;
+		vertex.x = bandRight;
 		vertex.u = uMax;
 		vertex.flags = PVR_CMD_VERTEX_EOL;
 		pvr_prim(&vertex, sizeof(vertex));
