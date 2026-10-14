@@ -164,6 +164,8 @@ void ChipFloorBegin(int scale = 1, int offsetX = 0, const void *frameSurface = n
 bool ChipDarkBox(const void *surface, int x, int y, int w, int h, uint8_t colour);
 /** The level's tiles are gone, or a screen without a dungeon follows. */
 void ChipFloorReset();
+/** The light tables changed under the same tiles: every lit tile is made again when next needed. */
+void ChipFloorForget();
 int ChipFloorSlot(const uint8_t *src, const uint8_t *tbl, bool *needsPixels);
 void ChipFloorStore(int slot, const uint8_t *pixels, int pitch);
 /** @return false: the chip has no room for it at that place on the screen, paint it as usual */
@@ -177,6 +179,12 @@ bool ChipWallsActive();
 void SetChipWallsWanted(bool wanted);
 /** Test switch: the game's frame copied to the chip whole every frame. */
 void SetChipWholeUpload(bool whole);
+/** Test switch: each frame every tile texture the chip is to draw is read back and checked. */
+void SetChipCheckTextures(bool check);
+/** Test switch: the chip's tile store made small, so that many tiles are refused. */
+void SetChipFewWays(bool few);
+/** For test output, since the start: pieces whose slot held another tile, textures found changed, frames that found dithering on. */
+void ChipCheckStats(unsigned *slotChanged, unsigned *textureChanged, unsigned *ditherFound);
 /** @param seeThrough at half strength over what lies behind it (and then nothing is keyed out of the frame) */
 bool ChipWallAdd(int slot, int x, int y, bool seeThrough);
 /** Wall pieces in this frame; pieces refused for want of room at their place since the last call. */

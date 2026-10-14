@@ -617,7 +617,7 @@ void lighting_color_cycling()
 	}
 #ifdef __DREAMCAST__
 	// (the chip's lit tiles are named by their light table, whose contents have just changed)
-	dc::ChipFloorReset();
+	dc::ChipFloorForget();
 #endif
 }
 

@@ -14,6 +14,7 @@
 
 #include "dc_video.h"
 
+#include <cstdio>
 #include <cstring>
 
 #include <kos.h>
@@ -717,10 +718,31 @@ struct FloorQuad {
 	uint16_t slot;
 	/** 0: floor. Wall pieces count up from 1 in the order they were handed over. */
 	uint16_t order;
+	/** What the slot held when the piece was handed over (checked before the chip draws it). */
+	const uint8_t *src;
+	const uint8_t *tbl;
 };
+/** Pieces whose slot held another tile by the time the chip was handed them (each frame). */
+unsigned SlotChanged = 0;
+/** Test switch (script `W 8`): each frame, every slot's texture read back and checked. */
+bool ChipCheckTextures = false;
+uint32_t SlotHash[1024];
+unsigned TextureChanged = 0;
+/** Frames that found the chip's dithering turned on again (ChipPresent). */
+unsigned DitherFound = 0;
+
+uint32_t HashTexels(const uint32_t *words)
+{
+	uint32_t h = 2166136261U;
+	for (int i = 0; i < 256; i++)
+		h = (h ^ words[i]) * 16777619U;
+	return h;
+}
 pvr_ptr_t FloorAtlas = nullptr;
 FloorSlot FloorCache[FloorSlots];
 uint8_t FloorVictim[FloorSlots / FloorWays];
+/** Test switch (script `W 16`): only 4 ways of each set used, so that tiles are often refused. */
+int WaysUsed = FloorWays;
 /**
  * What the chip draws at its own size lies a quarter of a pixel up and to the left of where it
  * belongs. Each screen pixel then takes its colour from a quarter (or three quarters) of the way
@@ -922,6 +944,31 @@ bool ChipPresent(const uint8_t *pixels)
 	pvr_vertex_t vertex {};
 	vertex.z = 2.0f; // in front of the floor
 	vertex.argb = 0xFFFFFFFF;
+	// The chip's own dithering stays off: KOS turns it on again whenever the screen mode is set
+	// (vid_set_mode, which SDL calls around the game's videos), and dithered the chip's picture
+	// crawls with a fixed grain wherever it moves, most in the dark (Brian, disc 9; the emulator
+	// does not dither, so it never showed there).
+	if ((PVR_GET(PVR_FB_CFG_2) & 8) != 0) {
+		DitherFound++;
+		vid_set_dithering(false);
+	}
+	for (int i = 0; i < NumFloorQuads; i++) {
+		const FloorQuad &q = FloorQuads[i];
+		const FloorSlot &held = FloorCache[q.slot & ~SeeThroughFlag];
+		if (held.src != q.src || held.tbl != q.tbl) {
+			if (SlotChanged++ < 20)
+				std::printf("SLOTCHANGED frame %u piece %d of %d slot %u order %u at %d,%d: was %p/%p now %p/%p\n", static_cast<unsigned>(FloorFrame), i, NumFloorQuads,
+				    static_cast<unsigned>(q.slot & ~SeeThroughFlag), static_cast<unsigned>(q.order), q.x, q.y, static_cast<const void *>(q.src), static_cast<const void *>(q.tbl),
+				    static_cast<const void *>(held.src), static_cast<const void *>(held.tbl));
+		}
+		if (ChipCheckTextures) {
+			const unsigned slot = q.slot & ~SeeThroughFlag;
+			const uint32_t block = SpreadBits[slot >> 5] | (SpreadBits[slot & 31] << 1);
+			const auto *texels = reinterpret_cast<const uint32_t *>(static_cast<uint8_t *>(FloorAtlas) + block * 1024);
+			if (HashTexels(texels) != SlotHash[slot] && TextureChanged++ < 20)
+				std::printf("TEXCHANGED frame %u slot %u at %d,%d\n", static_cast<unsigned>(FloorFrame), slot, q.x, q.y);
+		}
+	}
 	pvr_scene_begin();
 	pvr_list_begin(PVR_LIST_PT_POLY);
 	SubmitFloor(false);
@@ -1028,6 +1075,24 @@ void SetChipWholeUpload(bool whole)
 	ChipWholeEveryFrame = whole;
 }
 
+void SetChipCheckTextures(bool check)
+{
+	ChipCheckTextures = check;
+}
+
+void SetChipFewWays(bool few)
+{
+	WaysUsed = few ? 4 : FloorWays;
+	std::memset(FloorVictim, 0, sizeof(FloorVictim));
+}
+
+void ChipCheckStats(unsigned *slotChanged, unsigned *textureChanged, unsigned *ditherFound)
+{
+	*ditherFound = DitherFound;
+	*slotChanged = SlotChanged;
+	*textureChanged = TextureChanged;
+}
+
 void SetChipWallsWanted(bool wanted)
 {
 	WallsWanted = wanted;
@@ -1048,6 +1113,23 @@ void ChipFloorBegin(int scale, int offsetX, const void *frameSurface)
 	FloorFrame++;
 }
 
+/**
+ * The chip's screen squares (32x32) a piece from x0,y0 to x1,y1 (pixels, the end excluded) is listed
+ * in: a pixel more on every side than it covers. The chip puts a piece in every square its outline
+ * reaches, an edge that lies on a square's border included, and draws it a quarter of a pixel up and
+ * to the left (ChipNudge). Counted as covered alone, a square's list could take more than its room;
+ * a real console then drops the last pieces of that square, the game's own frame among them, and the
+ * emulator never does: grain while walking and a map with pieces missing, on the console only
+ * (Brian, discs 8 and 9).
+ */
+void BinSpan(int x0, int y0, int x1, int y1, int &col0, int &row0, int &col1, int &row1)
+{
+	col0 = x0 <= 0 ? 0 : (x0 - 1) >> 5;
+	row0 = y0 <= 0 ? 0 : (y0 - 1) >> 5;
+	col1 = x1 >= ScreenCols ? BinCols - 1 : x1 >> 5;
+	row1 = y1 >= ScreenRows ? BinRows - 1 : y1 >> 5;
+}
+
 bool ChipDarkBox(const void *surface, int x, int y, int w, int h, uint8_t colour)
 {
 	if (surface != BoxSurface || BoxSurface == nullptr)
@@ -1061,10 +1143,8 @@ bool ChipDarkBox(const void *surface, int x, int y, int w, int h, uint8_t colour
 	const int y1 = top + ((y + h) * FitRows + ScreenRows - 1) / ScreenRows;
 	if (x1 <= 0 || y1 <= 0 || x0 >= ScreenCols || y0 >= ScreenRows)
 		return true;
-	const int col0 = x0 < 0 ? 0 : x0 >> 5;
-	const int row0 = y0 < 0 ? 0 : y0 >> 5;
-	const int col1 = x1 > ScreenCols ? BinCols - 1 : (x1 - 1) >> 5;
-	const int row1 = y1 > ScreenRows ? BinRows - 1 : (y1 - 1) >> 5;
+	int col0, row0, col1, row1;
+	BinSpan(x0, y0, x1, y1, col0, row0, col1, row1);
 	for (int row = row0; row <= row1; row++) {
 		for (int col = col0; col <= col1; col++) {
 			if (BinCount[1][row][col] >= BinLimitBoxes)
@@ -1091,6 +1171,18 @@ void ChipFloorReset()
 	PaletteChanged = true;
 }
 
+void ChipFloorForget()
+{
+	// No slot names a tile any more, but one that a frame still waiting showed keeps its texture
+	// as long as ChipFloorSlot keeps any other: emptied at once, the next frames would replace
+	// textures the chip has yet to draw.
+	static const uint8_t forgotten = 0;
+	for (FloorSlot &slot : FloorCache) {
+		if (slot.src != nullptr)
+			slot.src = &forgotten;
+	}
+}
+
 int ChipFloorSlot(const uint8_t *src, const uint8_t *tbl, bool *needsPixels)
 {
 	*needsPixels = false;
@@ -1100,7 +1192,7 @@ int ChipFloorSlot(const uint8_t *src, const uint8_t *tbl, bool *needsPixels)
 	    ^ static_cast<uint32_t>(reinterpret_cast<uintptr_t>(tbl)) * 40503U;
 	const int set = static_cast<int>((key >> 16) & (FloorSlots - FloorWays));
 	int free = -1;
-	for (int way = 0; way < FloorWays; way++) {
+	for (int way = 0; way < WaysUsed; way++) {
 		FloorSlot &slot = FloorCache[set + way];
 		if (slot.src == src && slot.tbl == tbl) {
 			slot.usedInFrame = FloorFrame;
@@ -1115,9 +1207,9 @@ int ChipFloorSlot(const uint8_t *src, const uint8_t *tbl, bool *needsPixels)
 		// one refresh): a texture replaced under a frame still waiting showed as squares and
 		// wedges of the wrong tile for one frame, all over the view while walking (disc 7).
 		uint8_t &victim = FloorVictim[set / FloorWays];
-		for (int tries = 0; tries < FloorWays && free < 0; tries++) {
+		for (int tries = 0; tries < WaysUsed && free < 0; tries++) {
 			const int candidate = set + victim;
-			victim = static_cast<uint8_t>((victim + 1) % FloorWays);
+			victim = static_cast<uint8_t>((victim + 1) % WaysUsed);
 			if (FloorCache[candidate].usedInFrame + FramesKept < FloorFrame)
 				free = candidate;
 		}
@@ -1142,6 +1234,7 @@ void ChipFloorStore(int slot, const uint8_t *pixels, int pitch)
 	// A 32x32 square on a 32-pixel grid is one run of 1024 bytes in the chip's pixel order.
 	const uint32_t block = SpreadBits[slot >> 5] | (SpreadBits[slot & 31] << 1);
 	sq_cpy(static_cast<uint8_t *>(FloorAtlas) + block * 1024, TileScratch, 1024);
+	SlotHash[slot] = HashTexels(reinterpret_cast<const uint32_t *>(TileScratch));
 	FloorUploads++;
 }
 
@@ -1165,10 +1258,8 @@ bool AddTileQuad(int slot, int x, int y, unsigned order, bool seeThrough = false
 	const int y1 = top + ((y + TileSize) * FitRows + ScreenRows - 1) / ScreenRows;
 	if (x1 <= 0 || y1 <= 0 || x0 >= ScreenCols || y0 >= ScreenRows)
 		return true; // off the screen: nothing to draw
-	const int col0 = x0 < 0 ? 0 : x0 >> 5;
-	const int row0 = y0 < 0 ? 0 : y0 >> 5;
-	const int col1 = x1 > ScreenCols ? BinCols - 1 : (x1 - 1) >> 5;
-	const int row1 = y1 > ScreenRows ? BinRows - 1 : (y1 - 1) >> 5;
+	int col0, row0, col1, row1;
+	BinSpan(x0, y0, x1, y1, col0, row0, col1, row1);
 	uint8_t (*const count)[BinCols] = BinCount[seeThrough ? 1 : 0];
 	const int limit = seeThrough ? BinLimitSeeThrough : BinLimit;
 	for (int row = row0; row <= row1; row++) {
@@ -1187,7 +1278,8 @@ bool AddTileQuad(int slot, int x, int y, unsigned order, bool seeThrough = false
 		slot |= SeeThroughFlag;
 		NumSeeThroughQuads++;
 	}
-	FloorQuads[NumFloorQuads++] = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot), static_cast<uint16_t>(order) };
+	const FloorSlot &held = FloorCache[slot & ~SeeThroughFlag];
+	FloorQuads[NumFloorQuads++] = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot), static_cast<uint16_t>(order), held.src, held.tbl };
 	return true;
 }
 } // namespace

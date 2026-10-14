@@ -506,6 +506,11 @@ void PumpInputScript()
 				ChipWallStats(&walls, &binRefused);
 				std::printf("FLOOR by the chip: %u triangles in this frame; since the last line %u tiles made, %u triangles refused; key-colour pixels in the frame %u\n",
 				    quads - walls, uploads, refused, CountKeyPixels(GlobalBackBuffer().surface));
+				unsigned slotChanged = 0;
+				unsigned textureChanged = 0;
+				unsigned ditherFound = 0;
+				ChipCheckStats(&slotChanged, &textureChanged, &ditherFound);
+				std::printf("CHIPCHECK pieces whose slot changed %u, textures found changed %u, frames that found dithering on %u\n", slotChanged, textureChanged, ditherFound);
 				unsigned copied = 0;
 				unsigned skipped = 0;
 				ChipUploadStats(&copied, &skipped);
@@ -625,6 +630,8 @@ void PumpInputScript()
 			SetChipWallsWanted((entry.code & 1) == 0);
 			SetChipFloorWanted((entry.code & 2) == 0);
 			SetChipWholeUpload((entry.code & 4) != 0);
+			SetChipCheckTextures((entry.code & 8) != 0);
+			SetChipFewWays((entry.code & 16) != 0);
 			std::printf("CHIPPARTS t=%u %d\n", static_cast<unsigned>(now), entry.code);
 			entry.done = true;
 		} else if (entry.type == 'E') {
