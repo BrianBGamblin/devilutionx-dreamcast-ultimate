@@ -299,20 +299,37 @@ int SmackerDecoder::GetCode(SmackerCommon::BitReader &bits, std::vector<int> &re
     return v;
 }
 
+/* every 8-bit lookahead whose first `depth` bits are `prefix` ends at `pos` or goes on below it */
+void SmackerDecoder::FillLut(const int *recode, uint32_t pos, uint32_t depth, uint32_t prefix, CodeLut &lut)
+{
+	if (depth == 8 || !(recode[pos] & kSMKnode)) {
+		for (uint32_t p = prefix; p < 256; p += 1u << depth) {
+			lut.pos[p] = pos;
+			lut.len[p] = static_cast<uint8_t>(depth);
+		}
+		return;
+	}
+	FillLut(recode, pos + 1, depth + 1, prefix, lut);
+	FillLut(recode, pos + 1 + (recode[pos] & (~kSMKnode)), depth + 1, prefix | (1u << depth), lut);
+}
+
 void SmackerDecoder::BuildLut(const std::vector<int> &recode, CodeLut &lut)
 {
-	for (uint32_t p = 0; p < 256; p++) {
-		uint32_t pos = 0;
-		uint32_t len = 0;
-		while (len < 8 && (recode[pos] & kSMKnode)) {
-			if ((p >> len) & 1)
-				pos += recode[pos] & (~kSMKnode);
-			pos++;
-			len++;
-		}
-		lut.pos[p] = pos;
-		lut.len[p] = static_cast<uint8_t>(len);
+	FillLut(&recode[0], 0, 0, 0, lut);
+}
+
+/* GetCode without history, the first 8 bits through the table (the sound trees) */
+inline int SmackerDecoder::GetCodeLutPlain(SmackerCommon::BitReader &bits, const int *recode, const CodeLut &lut)
+{
+	const uint32_t p = bits.Peek8();
+	bits.SkipBits(lut.len[p]);
+	const int *table = &recode[lut.pos[p]];
+	while (*table & kSMKnode) {
+		if (bits.GetBit())
+			table += (*table) & (~kSMKnode);
+		table++;
 	}
+	return *table;
 }
 
 /* GetCode, the first 8 bits through the table */
@@ -1021,6 +1038,17 @@ int SmackerDecoder::DecodeAudio(uint32_t size, SmackerAudioTrack &track)
 		DecodeTree(bits, &h[i]);
         bits.SkipBits(1);
     }
+	// Dreamcast: each tree's codes looked up a byte at a time (the trees come with every packet,
+	// but a table costs 256 writes against the thousands of codes read through it)
+	static CodeLut audioLut[4];
+	const int *tree[4] = {};
+	for (i = 0; i < (1 << (sampleBits + stereo)); i++) {
+		if (h[i].values.size()) {
+			tree[i] = &h[i].values[0];
+			FillLut(tree[i], 0, 0, 0, audioLut[i]);
+		}
+	}
+#define SMK_AUDIO_CODE(n) (tree[n] != nullptr ? GetCodeLutPlain(bits, tree[n], audioLut[n]) : 0)
     if (sampleBits) { //decode 16-bit data
         for (i = stereo; i >= 0; i--)
             pred[i] = av_bswap16(bits.GetBits(16));
@@ -1028,28 +1056,16 @@ int SmackerDecoder::DecodeAudio(uint32_t size, SmackerAudioTrack &track)
             *samples++ = pred[i];
         for (; i < unpackedSize / 2; i++) {
             if (i & stereo) {
-				if (h[2].values.size())
-					res = GetCode(bits, h[2].values, nullptr);
-                else
-                    res = 0;
+                res = SMK_AUDIO_CODE(2);
                 val  = res;
-				if (h[3].values.size())
-					res = GetCode(bits, h[3].values, nullptr);
-                else
-                    res = 0;
+                res = SMK_AUDIO_CODE(3);
                 val |= res << 8;
                 pred[1] += (int16_t)val;
                 *samples++ = pred[1];
             } else {
-				if (h[0].values.size())
-					res = GetCode(bits, h[0].values, nullptr);
-                else
-                    res = 0;
+                res = SMK_AUDIO_CODE(0);
                 val  = res;
-				if (h[1].values.size())
-					res = GetCode(bits, h[1].values, nullptr);
-                else
-                    res = 0;
+                res = SMK_AUDIO_CODE(1);
                 val |= res << 8;
                 pred[0] += val;
                 *samples++ = pred[0];
@@ -1062,22 +1078,17 @@ int SmackerDecoder::DecodeAudio(uint32_t size, SmackerAudioTrack &track)
             *samples8++ = pred[i];
         for (; i < unpackedSize; i++) {
             if (i & stereo){
-				if (h[1].values.size())
-					res = GetCode(bits, h[1].values, nullptr);
-                else
-                    res = 0;
+                res = SMK_AUDIO_CODE(1);
                 pred[1] += (int8_t)res;
                 *samples8++ = pred[1];
             } else {
-				if (h[0].values.size())
-				res = GetCode(bits, h[0].values, nullptr);
-                else
-                    res = 0;
+                res = SMK_AUDIO_CODE(0);
                 pred[0] += (int8_t)res;
                 *samples8++ = pred[0];
             }
         }
 	}
+#undef SMK_AUDIO_CODE
 
 	track.bytesReadThisFrame = unpackedSize;
 

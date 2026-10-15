@@ -545,6 +545,11 @@ bool SVidPlayContinueDreamcast()
 	if (ShouldPushAudioData()) {
 		std::int16_t *buf = SVidAudioBuffer.get();
 		const auto len = Smacker_GetAudioData(SVidHandle, 0, buf);
+		if (dc::VideoChecksumWanted) {
+			const auto *p = reinterpret_cast<const uint8_t *>(buf);
+			for (size_t i = 0; i < len; i++)
+				dc::VideoChecksum = (dc::VideoChecksum ^ p[i]) * 16777619U;
+		}
 		if (SVidAudioDepth == 16) {
 			SVidAudioDecoder->PushSamples(buf, len / 2);
 		} else {

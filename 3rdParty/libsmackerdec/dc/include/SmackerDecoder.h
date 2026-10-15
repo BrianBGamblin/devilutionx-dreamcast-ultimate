@@ -176,6 +176,8 @@ class SmackerDecoder
 		CodeLut mmap_lut, mclr_lut, full_lut, type_lut;
 		static void BuildLut(const std::vector<int> &recode, CodeLut &lut);
 		static int GetCodeLut(SmackerCommon::BitReader &bits, std::vector<int> &recode, const CodeLut &lut, int *last);
+		static void FillLut(const int *recode, uint32_t pos, uint32_t depth, uint32_t prefix, CodeLut &lut);
+		static int GetCodeLutPlain(SmackerCommon::BitReader &bits, const int *recode, const CodeLut &lut);
 
 		std::vector<uint32_t> frameSizes;
 		std::vector<uint8_t> frameFlags;
