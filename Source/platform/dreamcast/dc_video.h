@@ -183,6 +183,14 @@ void SetChipWholeUpload(bool whole);
 void SetChipCheckTextures(bool check);
 /** Test switch: the chip's tile store made small, so that many tiles are refused. */
 void SetChipFewWays(bool few);
+/** Test switch: videos the old way (doubled by the processor, the whole frame copied). */
+void SetChipVideoWanted(bool wanted);
+/**
+ * With the chip on: a video frame of `width` x `height` palette pixels, shown `scale` times its
+ * size in the middle of the picture (the chip does the enlarging).
+ * @return false: not with the chip, or a size it cannot take; show it the usual way
+ */
+bool PresentVideoFrame(const uint8_t *pixels, int width, int height, int scale);
 /** For test output, since the start: pieces whose slot held another tile, textures found changed, frames that found dithering on. */
 void ChipCheckStats(unsigned *slotChanged, unsigned *textureChanged, unsigned *ditherFound);
 /** @param seeThrough at half strength over what lies behind it (and then nothing is keyed out of the frame) */

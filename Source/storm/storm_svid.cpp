@@ -243,6 +243,9 @@ bool BlitFrame()
 		const int width = static_cast<int>(SVidWidth);
 		const int height = static_cast<int>(SVidHeight);
 		const int scale = (width * 2 <= out->w && height * 2 <= out->h) ? 2 : 1;
+		// with the chip: the frame as it is, the chip enlarges it
+		if (width * scale <= out->w && height * scale <= out->h && dc::PresentVideoFrame(SVidFrameBuffer.get(), width, height, scale))
+			return true;
 		if (width * scale <= out->w && height * scale <= out->h) {
 			auto *dstRow = static_cast<uint8_t *>(out->pixels) + ((out->h - height * scale) / 2) * out->pitch + (out->w - width * scale) / 2;
 			const uint8_t *src = SVidFrameBuffer.get();

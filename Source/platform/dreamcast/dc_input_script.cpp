@@ -629,12 +629,13 @@ void PumpInputScript()
 			TestRevealMap(entry.code);
 			entry.done = true;
 		} else if (entry.type == 'X') {
-			// chip parts while playing (not `W`: that is the third controller): 1 walls by the processor, 2 floor too, 4 the frame copied whole
+			// chip parts while playing (not `W`: that is the third controller): 1 walls by the processor, 2 floor too, 4 the frame copied whole, 32 videos the old way
 			SetChipWallsWanted((entry.code & 1) == 0);
 			SetChipFloorWanted((entry.code & 2) == 0);
 			SetChipWholeUpload((entry.code & 4) != 0);
 			SetChipCheckTextures((entry.code & 8) != 0);
 			SetChipFewWays((entry.code & 16) != 0);
+			SetChipVideoWanted((entry.code & 32) == 0);
 			std::printf("CHIPPARTS t=%u %d\n", static_cast<unsigned>(now), entry.code);
 			entry.done = true;
 		} else if (entry.type == 'E') {

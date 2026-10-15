@@ -621,6 +621,8 @@ inline uint32_t PackTexels(uint32_t upper, uint32_t lower)
 uint64_t ChipKeyPieces[NumChipTextures][ScreenRows / 8];
 /** Test switch (script `W 4`): every frame copied whole, nothing left out. */
 bool ChipWholeEveryFrame = false;
+/** Test switch (script `X 32`): videos doubled by the processor and copied whole, as before. */
+bool DisableChipVideo = false;
 unsigned ChipPiecesCopied = 0;
 unsigned ChipPiecesSkipped = 0;
 
@@ -1036,7 +1038,120 @@ bool ChipPresent(const uint8_t *pixels)
 	LastTextBlocks = 0;
 	return true;
 }
+
+/**
+ * A video frame (320x240 for all of the game's videos) goes to the chip at its own size and the
+ * chip draws it doubled: a quarter of the copying, and no doubling by the processor.
+ */
+bool ChipPresentVideo(const uint8_t *pixels, int width, int height, int scale)
+{
+	if ((width & 3) != 0 || (height & 7) != 0 || width > 512 || height > 512)
+		return false;
+	{
+		const int irq = irq_disable();
+		while (ChipRefreshes - ChipLastFrameAt < MinRefreshesPerFrame) {
+			if (genwait_wait(const_cast<int *>(&ChipRefreshes), "chip", 100, nullptr) < 0)
+				break;
+		}
+		ChipLastFrameAt = ChipRefreshes;
+		irq_restore(irq);
+	}
+	pvr_wait_ready();
+
+	const int target = ChipTarget;
+	ChipTarget = (ChipTarget + 1) % NumChipTextures;
+	// (the game's next frame finds both textures overwritten: it is copied whole)
+	MarkEverything();
+	std::memset(ChipKeyPieces, 0, sizeof(ChipKeyPieces));
+	const int stride = width / 4;
+	uint32_t *const base = sq_lock(ChipTexture[target]);
+	for (int group = 0; group < height / 8; group++) {
+		const auto *r = reinterpret_cast<const uint32_t *>(pixels + group * 8 * width);
+		const uint32_t rowBits = SpreadBits[group] << 6;
+		for (int block = 0; block < stride; block++, r++) {
+			uint32_t *const sq = base + (rowBits | (SpreadBits[block] << 5)) / 4;
+			const uint32_t r0 = r[0], r1 = r[stride], r2 = r[stride * 2], r3 = r[stride * 3];
+			const uint32_t r4 = r[stride * 4], r5 = r[stride * 5], r6 = r[stride * 6], r7 = r[stride * 7];
+			sq[0] = PackTexels(r0, r1);
+			sq[1] = PackTexels(r2, r3);
+			sq[2] = PackTexels(r0 >> 16, r1 >> 16);
+			sq[3] = PackTexels(r2 >> 16, r3 >> 16);
+			sq[4] = PackTexels(r4, r5);
+			sq[5] = PackTexels(r6, r7);
+			sq[6] = PackTexels(r4 >> 16, r5 >> 16);
+			sq[7] = PackTexels(r6 >> 16, r7 >> 16);
+			sq_flush(sq);
+		}
+	}
+	sq_unlock();
+	// (no floor behind a video: the key colour is a colour like any other)
+	if (PaletteChanged || ChipKeyOpen) {
+		PaletteChanged = false;
+		ChipKeyOpen = false;
+		for (int i = 0; i < 256; i++)
+			pvr_set_pal_entry(i, paletteArgb[i]);
+	}
+
+	const bool fitted = FitRows != ScreenRows || PictureCols != ScreenCols;
+	pvr_poly_cxt_t context;
+	pvr_poly_cxt_txr(&context, PVR_LIST_PT_POLY, PVR_TXRFMT_PAL8BPP | PVR_TXRFMT_8BPP_PAL(0),
+	    ChipTextureWidth, ChipTextureHeight, ChipTexture[target], fitted ? PVR_FILTER_BILINEAR : PVR_FILTER_NEAREST);
+	context.gen.culling = PVR_CULLING_NONE;
+	pvr_poly_hdr_t header;
+	pvr_poly_compile(&header, &context);
+	if ((PVR_GET(PVR_FB_CFG_2) & 8) != 0) {
+		DitherFound++;
+		vid_set_dithering(false);
+	}
+
+	// where the doubled frame lies in the 640x480 picture, then fitted like the picture
+	const float nudge = fitted ? 0.0f : ChipNudge;
+	const float sx = static_cast<float>(PictureCols) / ScreenCols;
+	const float sy = static_cast<float>(FitRows) / ScreenRows;
+	const float x0 = static_cast<float>(PictureLeft) + static_cast<float>((ScreenCols - width * scale) / 2) * sx - nudge;
+	const float x1 = x0 + static_cast<float>(width * scale) * sx;
+	const float y0 = static_cast<float>((ScreenRows - FitRows) / 2 + FitShift) + static_cast<float>((ScreenRows - height * scale) / 2) * sy - nudge;
+	const float y1 = y0 + static_cast<float>(height * scale) * sy;
+	const float u1 = static_cast<float>(width) / ChipTextureWidth;
+	const float v1 = static_cast<float>(height) / ChipTextureHeight;
+
+	pvr_scene_begin();
+	pvr_list_begin(PVR_LIST_PT_POLY);
+	pvr_prim(&header, sizeof(header));
+	pvr_vertex_t vertex {};
+	vertex.z = 2.0f;
+	vertex.argb = 0xFFFFFFFF;
+	vertex.flags = PVR_CMD_VERTEX;
+	vertex.x = x0;
+	vertex.y = y0;
+	vertex.u = 0.0f;
+	vertex.v = 0.0f;
+	pvr_prim(&vertex, sizeof(vertex));
+	vertex.x = x1;
+	vertex.u = u1;
+	pvr_prim(&vertex, sizeof(vertex));
+	vertex.x = x0;
+	vertex.y = y1;
+	vertex.u = 0.0f;
+	vertex.v = v1;
+	pvr_prim(&vertex, sizeof(vertex));
+	vertex.x = x1;
+	vertex.u = u1;
+	vertex.flags = PVR_CMD_VERTEX_EOL;
+	pvr_prim(&vertex, sizeof(vertex));
+	pvr_list_finish();
+	pvr_scene_finish();
+	return true;
+}
 } // namespace
+
+bool PresentVideoFrame(const uint8_t *pixels, int width, int height, int scale)
+{
+	if (!ChipOn || DisableChipVideo)
+		return false;
+	FramesPresented++;
+	return ChipPresentVideo(pixels, width, height, scale);
+}
 
 /**
  * Flicker filter "Everything" with the chip: the chip's own filter, which mixes each row with
@@ -1094,6 +1209,11 @@ void SetChipFewWays(bool few)
 {
 	WaysUsed = few ? 4 : FloorWays;
 	std::memset(FloorVictim, 0, sizeof(FloorVictim));
+}
+
+void SetChipVideoWanted(bool wanted)
+{
+	DisableChipVideo = !wanted;
 }
 
 void ChipCheckStats(unsigned *slotChanged, unsigned *textureChanged, unsigned *ditherFound)
