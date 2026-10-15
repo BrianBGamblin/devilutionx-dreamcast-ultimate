@@ -14,6 +14,7 @@
 
 #include "dc_video.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -839,6 +840,15 @@ void SubmitFloor(bool seeThrough)
 	const float scaleY = static_cast<float>(FitRows) / ScreenRows;
 	const float left = static_cast<float>(PictureLeft);
 	const float top = static_cast<float>((ScreenRows - FitRows) / 2 + FitShift);
+	// A squeezed or narrowed picture puts tile edges between screen pixels, and a pixel just
+	// inside an edge then takes its colour from the very edge of the tile's texture; a real
+	// console may round that into the tile stored next to it in the atlas: one-line streaks of
+	// some other tile's light, a frame at a time, most seen in the dark (Brian's PVM video,
+	// disc 9, Picture Height below 480; the emulator's exact sums never did it). There the edges
+	// go to whole pixels, half a pixel from any pixel's middle.
+	const bool fitted = scaleX != 1.0f || scaleY != 1.0f;
+	const float nudge = fitted ? 0.0f : ChipNudge;
+	const auto place = [fitted](float at) { return fitted ? std::floor(at + 0.5f) : at; };
 	pvr_sprite_txr_t quad {};
 	quad.flags = PVR_CMD_VERTEX_EOL;
 	for (int i = 0; i < NumFloorQuads; i++) {
@@ -847,10 +857,10 @@ void SubmitFloor(bool seeThrough)
 			continue;
 		q.slot &= static_cast<uint16_t>(~SeeThroughFlag);
 		quad.az = quad.bz = quad.cz = 1.0f + static_cast<float>(q.order) * (1.0f / 4096);
-		const float x0 = left + static_cast<float>(q.x) * scaleX - ChipNudge;
-		const float y0 = top + static_cast<float>(q.y) * scaleY - ChipNudge;
-		const float x1 = left + static_cast<float>(q.x + TileSize) * scaleX - ChipNudge;
-		const float y1 = top + static_cast<float>(q.y + TileSize) * scaleY - ChipNudge;
+		const float x0 = place(left + static_cast<float>(q.x) * scaleX) - nudge;
+		const float y0 = place(top + static_cast<float>(q.y) * scaleY) - nudge;
+		const float x1 = place(left + static_cast<float>(q.x + TileSize) * scaleX) - nudge;
+		const float y1 = place(top + static_cast<float>(q.y + TileSize) * scaleY) - nudge;
 		const float u0 = static_cast<float>((q.slot & 31) * 32) / FloorAtlasWidth;
 		const float v0 = static_cast<float>((q.slot >> 5) * 32) / FloorAtlasHeight;
 		const float u1 = u0 + 32.0f / FloorAtlasWidth;
