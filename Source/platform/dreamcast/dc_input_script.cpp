@@ -541,8 +541,9 @@ void PumpInputScript()
 				}
 				std::printf("PERF t=%u logic %u draw %u show %u wait %u frame %u us, text blocks %u\n", static_cast<unsigned>(now), static_cast<unsigned>(PerfShownUs(0)),
 				    static_cast<unsigned>(PerfShownUs(1)), static_cast<unsigned>(PerfShownUs(2)), static_cast<unsigned>(PerfShownUs(3)), static_cast<unsigned>(PerfShownUs(4)), static_cast<unsigned>(LastTextBlocks));
-				std::printf("VIDEO frames drawn %u of %u, %u ms of work in all (decoding %u ms, showing %u ms), checksum %08x\n", VideoFramesDrawn, VideoFramesDecoded, VideoMs,
-				    static_cast<unsigned>(VideoDecodeUs / 1000), static_cast<unsigned>(VideoShowUs / 1000), static_cast<unsigned>(VideoChecksum));
+				std::printf("VIDEO frames drawn %u of %u, %u ms of work in all (decoding %u ms, showing %u ms), sound thread %u ms, late %u ms, checksum %08x\n", VideoFramesDrawn, VideoFramesDecoded, VideoMs,
+				    static_cast<unsigned>(VideoDecodeUs / 1000), static_cast<unsigned>(VideoShowUs / 1000), static_cast<unsigned>(VideoSoundUs / 1000),
+				    static_cast<unsigned>(VideoLateUs / 1000), static_cast<unsigned>(VideoChecksum));
 				std::printf("PATHS known %u, looked up on the disc %u; disc index %u entries, wrong %u\n", dc_path_hits, dc_path_misses, dc_index_entries(), dc_index_wrong);
 			}
 			dc_aligncheck_dump();

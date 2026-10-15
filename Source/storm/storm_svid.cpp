@@ -46,10 +46,16 @@
 
 #include "platform/dreamcast/dc_perf.hpp"
 #include "platform/dreamcast/dc_video.h"
+
+extern "C" unsigned long long SDL_DC_AudioCpuTime(void);
 #endif
 
 namespace devilution {
 namespace {
+
+#ifdef __DREAMCAST__
+unsigned long long SVidSoundCpuAtStart = 0;
+#endif
 
 #ifndef NOSOUND
 #ifdef USE_SDL3
@@ -463,6 +469,7 @@ bool SVidPlayBegin(const char *filename, int flags)
 	Smacker_GetFrameSize(SVidHandle, SVidWidth, SVidHeight);
 #ifdef __DREAMCAST__
 	std::printf("VIDEO %s %ux%u, %u frames a second\n", filename, static_cast<unsigned>(SVidWidth), static_cast<unsigned>(SVidHeight), static_cast<unsigned>(Smacker_GetFrameRate(SVidHandle)));
+	SVidSoundCpuAtStart = SDL_DC_AudioCpuTime();
 #endif
 
 #ifndef USE_SDL1
@@ -575,15 +582,13 @@ bool SVidPlayContinueDreamcast()
 		skippedInARow++;
 	}
 
-	now = GetTicksSmk();
-	// (noted before the next frame is loaded: that moves SVidFrameEnd on)
-	const uint32_t waitedMs = now < SVidFrameEnd ? static_cast<uint32_t>(TimeSmkToMs(SVidFrameEnd - now)) : 0;
-	if (waitedMs > 0)
-		SDL_Delay(waitedMs);
+	// The next frame is decoded now and then waits for its time, so that it is shown on time
+	// whatever it cost to decode. (Waiting first and decoding after, as before, showed each
+	// frame late by its own decoding time, which changes from frame to frame: the picture
+	// moved unevenly.)
+	const uint64_t nextAt = SVidFrameEnd; // (the next frame's time: loading it moves SVidFrameEnd on)
 	if (dc_sim_slow_video_ms > 0)
 		SDL_Delay(static_cast<Uint32>(dc_sim_slow_video_ms));
-
-	// the work alone, without the wait for the frame's time to come
 	const uint64_t decodeStart = timer_us_gettime64();
 	const bool more = SVidLoadNextFrame();
 	dc::VideoDecodeUs += timer_us_gettime64() - decodeStart;
@@ -593,7 +598,15 @@ bool SVidPlayContinueDreamcast()
 			dc::VideoChecksum = (dc::VideoChecksum ^ p[i]) * 16777619U;
 	}
 	const uint32_t tookMs = SDL_GetTicks() - frameStartMs;
-	dc::VideoMs += tookMs > waitedMs ? tookMs - waitedMs : 0;
+	dc::VideoMs += tookMs;
+
+	now = GetTicksSmk();
+	if (now < nextAt)
+		SDL_Delay(static_cast<uint32_t>(TimeSmkToMs(nextAt - now)));
+	// (how late the wait ended, for the VIDEO line)
+	now = GetTicksSmk();
+	if (now > nextAt && now < nextAt + 4 * SVidFrameLength)
+		dc::VideoLateUs += (now - nextAt) * 10;
 	return more;
 }
 #endif
@@ -652,6 +665,9 @@ bool SVidPlayContinue()
 
 void SVidPlayEnd()
 {
+#ifdef __DREAMCAST__
+	dc::VideoSoundUs += (SDL_DC_AudioCpuTime() - SVidSoundCpuAtStart) / 1000;
+#endif
 #ifndef NOSOUND
 	if (SVidAudioStream) {
 #ifdef USE_SDL3

@@ -58,6 +58,10 @@ extern unsigned VideoMs;
 /** Of that: microseconds decoding (the next frame and its sound) and showing (doubling + present). */
 extern uint64_t VideoDecodeUs;
 extern uint64_t VideoShowUs;
+/** Microseconds the sound thread used while videos played (making their sound ready for the chip). */
+extern uint64_t VideoSoundUs;
+/** Microseconds frames came later than their time, all frames together (the wait overslept, or the work took too long). */
+extern uint64_t VideoLateUs;
 /** Test aid (script `n 524288`): every decoded video frame folded into one number. */
 extern bool VideoChecksumWanted;
 extern uint32_t VideoChecksum;
