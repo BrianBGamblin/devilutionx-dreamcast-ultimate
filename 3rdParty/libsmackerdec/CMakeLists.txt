@@ -1,3 +1,8 @@
+if(DREAMCAST)
+  # Dreamcast: our copy (dc/), whose bit reader reads a packet with one read instead of four
+  # bytes at a time.
+  set(libsmackerdec_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/dc)
+else()
 include(functions/FetchContent_ExcludeFromAll_backport)
 
 include(FetchContent)
@@ -6,6 +11,7 @@ FetchContent_Declare_ExcludeFromAll(libsmackerdec
     URL_HASH SHA256=c3a7fbc91531eee8989b1d281415adc0209d84ffc0437c6b0b4f677ae7fd3b41
 )
 FetchContent_MakeAvailable_ExcludeFromAll(libsmackerdec)
+endif()
 
 add_library(libsmackerdec STATIC
   ${libsmackerdec_SOURCE_DIR}/src/BitReader.cpp

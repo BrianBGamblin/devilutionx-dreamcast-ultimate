@@ -299,6 +299,46 @@ int SmackerDecoder::GetCode(SmackerCommon::BitReader &bits, std::vector<int> &re
     return v;
 }
 
+void SmackerDecoder::BuildLut(const std::vector<int> &recode, CodeLut &lut)
+{
+	for (uint32_t p = 0; p < 256; p++) {
+		uint32_t pos = 0;
+		uint32_t len = 0;
+		while (len < 8 && (recode[pos] & kSMKnode)) {
+			if ((p >> len) & 1)
+				pos += recode[pos] & (~kSMKnode);
+			pos++;
+			len++;
+		}
+		lut.pos[p] = pos;
+		lut.len[p] = static_cast<uint8_t>(len);
+	}
+}
+
+/* GetCode, the first 8 bits through the table */
+int SmackerDecoder::GetCodeLut(SmackerCommon::BitReader &bits, std::vector<int> &recode, const CodeLut &lut, int *last)
+{
+	const uint32_t p = bits.Peek8();
+	bits.SkipBits(lut.len[p]);
+	int *table = &recode[lut.pos[p]];
+
+	while (*table & kSMKnode)
+	{
+		if (bits.GetBit())
+			table += (*table) & (~kSMKnode);
+		table++;
+	}
+	const int v = *table;
+
+	if (v != recode[last[0]]) {
+		recode[last[2]] = recode[last[1]];
+		recode[last[1]] = recode[last[0]];
+		recode[last[0]] = v;
+	}
+
+	return v;
+}
+
 #ifdef USE_SDL3
 bool SmackerDecoder::Open(SDL_IOStream *rwops)
 #else
@@ -675,6 +715,11 @@ bool SmackerDecoder::DecodeHeaderTrees()
 	uint32_t left = bits.GetSize() - bits.GetPosition();
 	bits.SkipBits(left);
 
+	BuildLut(mmap_tbl, mmap_lut);
+	BuildLut(mclr_tbl, mclr_lut);
+	BuildLut(full_tbl, full_lut);
+	BuildLut(type_tbl, type_lut);
+
 	return true;
 }
 
@@ -795,7 +840,7 @@ int SmackerDecoder::DecodeFrame(uint32_t frameSize)
 		int type, run, mode;
         uint16_t pix;
 
-        type = GetCode(bits, type_tbl, type_last);
+        type = GetCodeLut(bits, type_tbl, type_lut, type_last);
         run = block_runs[(type >> 2) & 0x3F];
         switch (type & 3)
 		{
@@ -804,8 +849,8 @@ int SmackerDecoder::DecodeFrame(uint32_t frameSize)
 			{
                 int clr, map;
                 int hi, lo;
-                clr = GetCode(bits, mclr_tbl, mclr_last);
-                map = GetCode(bits, mmap_tbl, mmap_last);
+                clr = GetCodeLut(bits, mclr_tbl, mclr_lut, mclr_last);
+                map = GetCodeLut(bits, mmap_tbl, mmap_lut, mmap_last);
 
                 out = picture + (blk / bw) * (stride * 4) + (blk % bw) * 4;
 
@@ -838,12 +883,12 @@ int SmackerDecoder::DecodeFrame(uint32_t frameSize)
                 case 0:
                     for (i = 0; i < 4; i++)
 					{
-                        pix = GetCode(bits, full_tbl, full_last);
+                        pix = GetCodeLut(bits, full_tbl, full_lut, full_last);
 // FIX                        AV_WL16(out+2, pix);
 						out[2] = pix & 0xff;
 						out[3] = pix >> 8;
 
-                        pix = GetCode(bits, full_tbl, full_last);
+                        pix = GetCodeLut(bits, full_tbl, full_lut, full_last);
 // FIX                        AV_WL16(out, pix);
 						out[0] = pix & 0xff;
 						out[1] = pix >> 8;
@@ -851,14 +896,14 @@ int SmackerDecoder::DecodeFrame(uint32_t frameSize)
                     }
                     break;
                 case 1:
-                    pix = GetCode(bits, full_tbl, full_last);
+                    pix = GetCodeLut(bits, full_tbl, full_lut, full_last);
                     out[0] = out[1] = pix & 0xFF;
                     out[2] = out[3] = pix >> 8;
                     out += stride;
                     out[0] = out[1] = pix & 0xFF;
                     out[2] = out[3] = pix >> 8;
                     out += stride;
-                    pix = GetCode(bits, full_tbl, full_last);
+                    pix = GetCodeLut(bits, full_tbl, full_lut, full_last);
                     out[0] = out[1] = pix & 0xFF;
                     out[2] = out[3] = pix >> 8;
                     out += stride;
@@ -870,8 +915,8 @@ int SmackerDecoder::DecodeFrame(uint32_t frameSize)
                     for (i = 0; i < 2; i++)
 					{
                         uint16_t pix1, pix2;
-                        pix2 = GetCode(bits, full_tbl, full_last);
-                        pix1 = GetCode(bits, full_tbl, full_last);
+                        pix2 = GetCodeLut(bits, full_tbl, full_lut, full_last);
+                        pix1 = GetCodeLut(bits, full_tbl, full_lut, full_last);
 
 // FIX                        AV_WL16(out, pix1);
 // FIX                        AV_WL16(out+2, pix2);

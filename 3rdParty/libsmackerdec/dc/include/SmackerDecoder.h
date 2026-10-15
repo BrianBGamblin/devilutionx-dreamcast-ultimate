@@ -167,6 +167,16 @@ class SmackerDecoder
 
 		int mmap_last[3], mclr_last[3], full_last[3], type_last[3];
 
+		// Dreamcast: where in a tree the next 8 bits lead, and how many of them that takes, so
+		// a code is looked up a byte at a time instead of walked a bit at a time.
+		struct CodeLut {
+			uint32_t pos[256];
+			uint8_t len[256];
+		};
+		CodeLut mmap_lut, mclr_lut, full_lut, type_lut;
+		static void BuildLut(const std::vector<int> &recode, CodeLut &lut);
+		static int GetCodeLut(SmackerCommon::BitReader &bits, std::vector<int> &recode, const CodeLut &lut, int *last);
+
 		std::vector<uint32_t> frameSizes;
 		std::vector<uint8_t> frameFlags;
 

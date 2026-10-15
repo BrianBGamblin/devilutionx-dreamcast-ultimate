@@ -30,6 +30,10 @@ namespace dc {
 unsigned VideoFramesDecoded = 0;
 unsigned VideoFramesDrawn = 0;
 unsigned VideoMs = 0;
+uint64_t VideoDecodeUs = 0;
+uint64_t VideoShowUs = 0;
+bool VideoChecksumWanted = false;
+uint32_t VideoChecksum = 2166136261U;
 
 namespace {
 

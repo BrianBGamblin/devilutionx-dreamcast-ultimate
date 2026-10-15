@@ -18,97 +18,29 @@
  */
 
 #include "BitReader.h"
-#include <assert.h>
+
+#include <string.h>
+#include <vector>
 
 namespace SmackerCommon {
 
+namespace {
+// One packet at a time is read (the decoder never has two readers open), so one buffer
+// serves them all; it grows to the largest packet and stays.
+std::vector<uint8_t> PacketBuffer;
+}
+
 BitReader::BitReader(SmackerCommon::FileStream &file, uint32_t size)
 {
-	this->file = &file;
-	this->totalSize = size;
-	this->nCachedBits = 0;
-	this->currentOffset = 0;
-	this->bytesRead = 0;
-
-	FillCache();
-}
-
-BitReader::~BitReader()
-{
-//	file->Skip(totalSize - (currentOffset/8));
-}
-
-void BitReader::FillCache()
-{
-	if (bytesRead < totalSize - 4)
-	{
-		this->cache = this->file->ReadUint32LE();
-		nCachedBits = 32;
-		bytesRead += 4;
-	}
-	else if (bytesRead < totalSize)
-	{
-		this->cache = this->file->ReadByte();
-		nCachedBits = 8;
-		bytesRead++;
-	}
-	else
-	{
-		assert(0);
-	}
-}
-
-uint32_t BitReader::GetSize()
-{
-	return totalSize * 8;
-}
-
-uint32_t BitReader::GetPosition()
-{
-	return currentOffset;
-}
-
-uint32_t BitReader::GetBit()
-{
-	if (nCachedBits == 0)
-		FillCache();
-
-	uint32_t ret = cache & 1;
-
-	cache >>= 1;
-	nCachedBits--;
-	currentOffset++;
-
-	return ret;
-}
-
-uint32_t BitReader::GetBits(uint32_t n)
-{
-	uint32_t ret = 0;
-
-	int bitsTodo = n;
-
-	uint32_t theShift = 0;
-
-	while (bitsTodo)
-	{
-		uint32_t bit = GetBit();
-		bit <<= theShift;
-
-		theShift++;
-
-		ret |= bit;
-
-		bitsTodo--;
-	}
-
-	return ret;
-}
-
-void BitReader::SkipBits(uint32_t n)
-{
-	GetBits(n);
+	// (two spare bytes for Peek8 at the very end)
+	if (PacketBuffer.size() < size + 2)
+		PacketBuffer.resize(size + 2);
+	const int32_t got = size != 0 ? file.ReadBytes(PacketBuffer.data(), size) : 0;
+	const uint32_t kept = got > 0 ? static_cast<uint32_t>(got) : 0;
+	memset(PacketBuffer.data() + kept, 0, size + 2 - kept);
+	data = PacketBuffer.data();
+	totalBits = size * 8;
+	currentOffset = 0;
 }
 
 } // close namespace SmackerCommon
-

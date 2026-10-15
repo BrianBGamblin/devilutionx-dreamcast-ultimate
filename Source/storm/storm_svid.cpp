@@ -42,6 +42,8 @@
 #ifdef __DREAMCAST__
 #include <cstring>
 
+#include <arch/timer.h>
+
 #include "platform/dreamcast/dc_perf.hpp"
 #include "platform/dreamcast/dc_video.h"
 #endif
@@ -245,7 +247,16 @@ bool BlitFrame()
 			auto *dstRow = static_cast<uint8_t *>(out->pixels) + ((out->h - height * scale) / 2) * out->pitch + (out->w - width * scale) / 2;
 			const uint8_t *src = SVidFrameBuffer.get();
 			for (int y = 0; y < height; y++) {
-				if (scale == 2) {
+				if (scale == 2 && (reinterpret_cast<uintptr_t>(dstRow) & 3) == 0 && (width & 1) == 0) {
+					// two source pixels make one 32-bit store
+					auto *dst = reinterpret_cast<uint32_t *>(dstRow);
+					for (int x = 0; x < width; x += 2) {
+						const uint32_t a = src[x];
+						const uint32_t b = src[x + 1];
+						*dst++ = a * 0x0101U | (b * 0x0101U) << 16;
+					}
+					memcpy(dstRow + out->pitch, dstRow, static_cast<size_t>(width) * 2);
+				} else if (scale == 2) {
 					uint8_t *dst = dstRow;
 					for (int x = 0; x < width; x++) {
 						const uint8_t pixel = src[x];
@@ -447,6 +458,9 @@ bool SVidPlayBegin(const char *filename, int flags)
 	// to FPS, which is always an integer, and here we convert it back to SMK time units.
 	SVidFrameLength = 100000 / static_cast<uint32_t>(Smacker_GetFrameRate(SVidHandle));
 	Smacker_GetFrameSize(SVidHandle, SVidWidth, SVidHeight);
+#ifdef __DREAMCAST__
+	std::printf("VIDEO %s %ux%u, %u frames a second\n", filename, static_cast<unsigned>(SVidWidth), static_cast<unsigned>(SVidHeight), static_cast<unsigned>(Smacker_GetFrameRate(SVidHandle)));
+#endif
 
 #ifndef USE_SDL1
 	if (renderer != nullptr) {
@@ -545,8 +559,10 @@ bool SVidPlayContinueDreamcast()
 	if (now < SVidFrameEnd || skippedInARow >= 2) {
 		skippedInARow = 0;
 		dc::VideoFramesDrawn++;
+		const uint64_t showStart = timer_us_gettime64();
 		if (!BlitFrame())
 			return false;
+		dc::VideoShowUs += timer_us_gettime64() - showStart;
 	} else {
 		skippedInARow++;
 	}
@@ -560,7 +576,14 @@ bool SVidPlayContinueDreamcast()
 		SDL_Delay(static_cast<Uint32>(dc_sim_slow_video_ms));
 
 	// the work alone, without the wait for the frame's time to come
+	const uint64_t decodeStart = timer_us_gettime64();
 	const bool more = SVidLoadNextFrame();
+	dc::VideoDecodeUs += timer_us_gettime64() - decodeStart;
+	if (dc::VideoChecksumWanted) {
+		const uint8_t *p = SVidFrameBuffer.get();
+		for (size_t i = 0, n = static_cast<size_t>(SVidWidth) * SVidHeight; i < n; i++)
+			dc::VideoChecksum = (dc::VideoChecksum ^ p[i]) * 16777619U;
+	}
 	const uint32_t tookMs = SDL_GetTicks() - frameStartMs;
 	dc::VideoMs += tookMs > waitedMs ? tookMs - waitedMs : 0;
 	return more;

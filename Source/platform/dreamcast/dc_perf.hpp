@@ -55,6 +55,12 @@ uint32_t PerfShownUs(int section);
 extern unsigned VideoFramesDecoded;
 extern unsigned VideoFramesDrawn;
 extern unsigned VideoMs;
+/** Of that: microseconds decoding (the next frame and its sound) and showing (doubling + present). */
+extern uint64_t VideoDecodeUs;
+extern uint64_t VideoShowUs;
+/** Test aid (script `n 524288`): every decoded video frame folded into one number. */
+extern bool VideoChecksumWanted;
+extern uint32_t VideoChecksum;
 
 /** Shows or hides the meter (the Performance Meter setting). */
 void PerfSetShown(bool shown);

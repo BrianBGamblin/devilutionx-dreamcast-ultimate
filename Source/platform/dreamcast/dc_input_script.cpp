@@ -404,6 +404,8 @@ void StartHangWatchdog()
 			// 262144: every hero's used animations load with the level whatever room there is
 			// (as before; runs the deepest levels out of memory, to test what happens then)
 			DcPreloadRegardless = (code & 262144) != 0;
+			// 524288: every decoded video frame folded into a checksum (VIDEO line), to compare decoders
+			VideoChecksumWanted = (code & 524288) != 0;
 			std::printf("SAFE MODE from script: vram heap %s, page flip %s\n", DisableVramHeap ? "off" : "on", DisablePageFlip ? "off" : "on");
 		}
 		if (type == 'p') {
@@ -539,7 +541,8 @@ void PumpInputScript()
 				}
 				std::printf("PERF t=%u logic %u draw %u show %u wait %u frame %u us, text blocks %u\n", static_cast<unsigned>(now), static_cast<unsigned>(PerfShownUs(0)),
 				    static_cast<unsigned>(PerfShownUs(1)), static_cast<unsigned>(PerfShownUs(2)), static_cast<unsigned>(PerfShownUs(3)), static_cast<unsigned>(PerfShownUs(4)), static_cast<unsigned>(LastTextBlocks));
-				std::printf("VIDEO frames drawn %u of %u, %u ms of work in all\n", VideoFramesDrawn, VideoFramesDecoded, VideoMs);
+				std::printf("VIDEO frames drawn %u of %u, %u ms of work in all (decoding %u ms, showing %u ms), checksum %08x\n", VideoFramesDrawn, VideoFramesDecoded, VideoMs,
+				    static_cast<unsigned>(VideoDecodeUs / 1000), static_cast<unsigned>(VideoShowUs / 1000), static_cast<unsigned>(VideoChecksum));
 				std::printf("PATHS known %u, looked up on the disc %u; disc index %u entries, wrong %u\n", dc_path_hits, dc_path_misses, dc_index_entries(), dc_index_wrong);
 			}
 			dc_aligncheck_dump();

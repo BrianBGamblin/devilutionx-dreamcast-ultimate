@@ -25,29 +25,55 @@
 
 namespace SmackerCommon {
 
+/*
+ * Dreamcast: the whole packet is read into memory with one read when the reader is made, and
+ * bits come from there (the upstream reader read the file four bytes at a time, each a call
+ * through SDL, and skipped what was left of a packet bit by bit). The file ends up where it
+ * did: just past the packet.
+ */
 class BitReader
 {
 	public:
 		BitReader(SmackerCommon::FileStream &file, uint32_t size);
-		~BitReader();
-		uint32_t GetBit();
-		uint32_t GetBits(uint32_t n);
-		void SkipBits(uint32_t n);
 
-		uint32_t GetSize();
-		uint32_t GetPosition();
+		uint32_t GetBit()
+		{
+			if (currentOffset >= totalBits)
+				return 0;
+			const uint32_t ret = (data[currentOffset >> 3] >> (currentOffset & 7)) & 1;
+			currentOffset++;
+			return ret;
+		}
+
+		uint32_t GetBits(uint32_t n)
+		{
+			uint32_t ret = 0;
+			for (uint32_t shift = 0; shift < n; shift++)
+				ret |= GetBit() << shift;
+			return ret;
+		}
+
+		/** The next 8 bits, first bit lowest, without taking them (zeros past the packet). */
+		uint32_t Peek8()
+		{
+			const uint32_t at = currentOffset >> 3;
+			return ((data[at] | (data[at + 1] << 8)) >> (currentOffset & 7)) & 0xFF;
+		}
+
+		void SkipBits(uint32_t n)
+		{
+			currentOffset += n;
+			if (currentOffset > totalBits)
+				currentOffset = totalBits;
+		}
+
+		uint32_t GetSize() { return totalBits; }
+		uint32_t GetPosition() { return currentOffset; }
 
 	private:
-		uint32_t totalSize;
+		const uint8_t *data;
+		uint32_t totalBits;
 		uint32_t currentOffset;
-		uint32_t bytesRead;
-
-		SmackerCommon::FileStream *file;
-
-		uint32_t cache;
-		uint32_t nCachedBits;
-
-		void FillCache();
 };
 
 } // close namespace SmackerCommon
