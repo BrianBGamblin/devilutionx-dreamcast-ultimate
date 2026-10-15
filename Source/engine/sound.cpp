@@ -5,6 +5,10 @@
  */
 #ifdef __DREAMCAST__
 #include "platform/dreamcast/dc_stream_buffer.hpp"
+
+#include <cstdlib>
+
+#include "platform/dreamcast/dc_init.hpp"
 #endif
 #include "engine/sound.h"
 
@@ -121,10 +125,19 @@ tl::expected<void, std::string> LoadAudioFile(const char *path, bool stream, Sou
 		// Samples live in spare video memory when it has room: they are read a few KB per
 		// second while playing, and a level's sounds are 1 MB or more of the 16 MB main RAM.
 		ArraySharedPtr<std::uint8_t> waveFile;
-		if (void *vram = dc::VramAlloc(size, /*high=*/dc::VramLevelScope::depth == 0); vram != nullptr)
+		if (void *vram = dc::VramAlloc(size, /*high=*/dc::VramLevelScope::depth == 0); vram != nullptr) {
 			waveFile = ArraySharedPtr<std::uint8_t>(static_cast<std::uint8_t *>(vram), dc::VramFree);
-		else
+		} else if (!dc::OnGameThread()) {
+			// The background loader: `new` would end the game when main memory is full (only the
+			// game's thread can let go of things, and without exceptions a failed `new` cannot be
+			// caught). With no room the sound is left out, as any sound that fails to load.
+			void *ram = std::malloc(size);
+			if (ram == nullptr)
+				return tl::make_unexpected(StrCat("No room for ", foundPath));
+			waveFile = ArraySharedPtr<std::uint8_t>(static_cast<std::uint8_t *>(ram), std::free);
+		} else {
 			waveFile = MakeArraySharedPtr<std::uint8_t>(size);
+		}
 #else
 		auto waveFile = MakeArraySharedPtr<std::uint8_t>(size);
 #endif
