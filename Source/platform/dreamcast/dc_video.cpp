@@ -14,6 +14,7 @@
 
 #include "dc_video.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -1067,13 +1068,22 @@ bool ChipPresent(const uint8_t *pixels)
 }
 
 /**
- * A video frame (320x240 for all of the game's videos) goes to the chip at its own size and the
+ * A video frame (Hellfire's 320x240, Diablo's 320x156) goes to the chip at its own size and the
  * chip draws it doubled: a quarter of the copying, and no doubling by the processor.
  */
 bool ChipPresentVideo(const uint8_t *pixels, int width, int height, int scale)
 {
-	if ((width & 3) != 0 || (height & 7) != 0 || width > 512 || height > 512)
+	if ((width & 3) != 0 || width > 512 || height > 512)
 		return false;
+	// rows past a whole group of 8 (Diablo's 156 = 19 groups and 4): the last group is copied
+	// from here with its last row repeated, so a filtered picture's bottom edge stays clean
+	alignas(32) static uint8_t lastGroup[512 * 8];
+	const int groups = (height + 7) / 8;
+	if ((height & 7) != 0) {
+		const int whole = height & ~7;
+		for (int row = 0; row < 8; row++)
+			std::memcpy(lastGroup + row * width, pixels + std::min(whole + row, height - 1) * width, width);
+	}
 	{
 		const int irq = irq_disable();
 		while (ChipRefreshes - ChipLastFrameAt < MinRefreshesPerFrame) {
@@ -1092,8 +1102,8 @@ bool ChipPresentVideo(const uint8_t *pixels, int width, int height, int scale)
 	std::memset(ChipKeyPieces, 0, sizeof(ChipKeyPieces));
 	const int stride = width / 4;
 	uint32_t *const base = sq_lock(ChipTexture[target]);
-	for (int group = 0; group < height / 8; group++) {
-		const auto *r = reinterpret_cast<const uint32_t *>(pixels + group * 8 * width);
+	for (int group = 0; group < groups; group++) {
+		const auto *r = reinterpret_cast<const uint32_t *>(group * 8 < (height & ~7) ? pixels + group * 8 * width : lastGroup);
 		const uint32_t rowBits = SpreadBits[group] << 6;
 		for (int block = 0; block < stride; block++, r++) {
 			uint32_t *const sq = base + (rowBits | (SpreadBits[block] << 5)) / 4;
