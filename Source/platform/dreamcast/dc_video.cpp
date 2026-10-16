@@ -755,6 +755,10 @@ int WaysUsed = FloorWays;
  * pixels are covered either way.
  */
 constexpr float ChipNudge = 0.25f;
+/** Test switch (script `X 64`): a fitted picture placed as on disc 10, on whole pixels without the nudge. */
+bool FitUnnudged = false;
+/** A fitted picture's tiles: whole pixels, and this little up and left (see SubmitFloor). */
+constexpr float FitNudge = 0.125f;
 FloorQuad FloorQuads[MaxFloorQuads];
 int NumFloorQuads = 0;
 uint32_t FloorFrame = 1;
@@ -847,9 +851,14 @@ void SubmitFloor(bool seeThrough)
 	// console may round that into the tile stored next to it in the atlas: one-line streaks of
 	// some other tile's light, a frame at a time, most seen in the dark (Brian's PVM video,
 	// disc 9, Picture Height below 480; the emulator's exact sums never did it). There the edges
-	// go to whole pixels, half a pixel from any pixel's middle.
+	// go to whole pixels, and then an eighth of a pixel up and left (FitNudge): on whole pixels
+	// alone a chip that measures from a pixel's corner samples a tile's first row and column
+	// exactly on the line to its neighbour in the atlas (a little was left on disc 10). A quarter,
+	// as at the picture's own size, changed which texel rows the squeezed tiles leave out enough
+	// to make them shimmer while walking (emulator, same walk: 2-6 times the one-frame pixels);
+	// an eighth was about even with disc 10 there.
 	const bool fitted = scaleX != 1.0f || scaleY != 1.0f;
-	const float nudge = fitted ? 0.0f : ChipNudge;
+	const float nudge = !fitted ? ChipNudge : (FitUnnudged ? 0.0f : FitNudge);
 	const auto place = [fitted](float at) { return fitted ? std::floor(at + 0.5f) : at; };
 	pvr_sprite_txr_t quad {};
 	quad.flags = PVR_CMD_VERTEX_EOL;
@@ -1021,6 +1030,24 @@ bool ChipPresent(const uint8_t *pixels)
 	if (filterFrom < ScreenRows) {
 		band(filterHeader, filterFrom, ScreenRows - 1, filterShift);
 		band(header, ScreenRows - 1, ScreenRows, 0.0f);
+	}
+	if (FitUnnudged) {
+		// (a white mark in the top left corner, above a fitted picture, for the recording to tell it apart)
+		pvr_poly_cxt_t markContext;
+		pvr_poly_cxt_col(&markContext, PVR_LIST_PT_POLY);
+		pvr_poly_hdr_t markHeader;
+		pvr_poly_compile(&markHeader, &markContext);
+		pvr_prim(&markHeader, sizeof(markHeader));
+		pvr_vertex_t mark {};
+		mark.z = 3.0f;
+		mark.argb = 0xFFFFFFFF;
+		const float corners[4][2] = { { 4, 4 }, { 20, 4 }, { 4, 12 }, { 20, 12 } };
+		for (int k = 0; k < 4; k++) {
+			mark.flags = k == 3 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
+			mark.x = corners[k][0];
+			mark.y = corners[k][1];
+			pvr_prim(&mark, sizeof(mark));
+		}
 	}
 	pvr_list_finish();
 	if (NumSeeThroughQuads != 0 || NumDarkBoxes != 0) {
@@ -1209,6 +1236,11 @@ void SetChipFewWays(bool few)
 {
 	WaysUsed = few ? 4 : FloorWays;
 	std::memset(FloorVictim, 0, sizeof(FloorVictim));
+}
+
+void SetChipFitUnnudged(bool unnudged)
+{
+	FitUnnudged = unnudged;
 }
 
 void SetChipVideoWanted(bool wanted)

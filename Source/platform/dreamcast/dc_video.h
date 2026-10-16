@@ -183,6 +183,8 @@ void SetChipWholeUpload(bool whole);
 void SetChipCheckTextures(bool check);
 /** Test switch: the chip's tile store made small, so that many tiles are refused. */
 void SetChipFewWays(bool few);
+/** Test switch: a fitted picture placed as on disc 10 (whole pixels, no quarter-pixel nudge). */
+void SetChipFitUnnudged(bool unnudged);
 /** Test switch: videos the old way (doubled by the processor, the whole frame copied). */
 void SetChipVideoWanted(bool wanted);
 /**
