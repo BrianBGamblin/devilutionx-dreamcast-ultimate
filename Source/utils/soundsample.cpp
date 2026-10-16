@@ -130,7 +130,8 @@ float VolumeLogToLinear(int logVolume, int logMin, int logMax)
 #ifndef USE_SDL3
 void SoundSample::SetFinishCallback(Aulib::Stream::Callback &&callback)
 {
-	stream_->setFinishCallback(std::forward<Aulib::Stream::Callback>(callback));
+	if (stream_)
+		stream_->setFinishCallback(std::forward<Aulib::Stream::Callback>(callback));
 }
 #endif
 
@@ -141,35 +142,53 @@ void SoundSample::Stop()
 		dc::ChipSoundStop(chip_.get());
 #endif
 #ifndef USE_SDL3
-	stream_->stop();
+	if (stream_)
+		stream_->stop();
 #endif
 }
 
 #ifdef __DREAMCAST__
 void SoundSample::Pause(int fadeMs)
 {
-	stream_->pause(std::chrono::milliseconds(fadeMs));
+	if (stream_)
+		stream_->pause(std::chrono::milliseconds(fadeMs));
 }
 
 void SoundSample::Resume(int fadeMs)
 {
-	stream_->resume(std::chrono::milliseconds(fadeMs));
+	if (stream_)
+		stream_->resume(std::chrono::milliseconds(fadeMs));
 }
 #endif
 
 void SoundSample::Mute()
 {
 #ifndef USE_SDL3
-	stream_->mute();
+	if (stream_)
+		stream_->mute();
 #endif
 }
 
 void SoundSample::Unmute()
 {
 #ifndef USE_SDL3
-	stream_->unmute();
+	if (stream_)
+		stream_->unmute();
 #endif
 }
+
+#ifdef __DREAMCAST__
+void SoundSample::SetChip(dc::ChipSoundHandle &&chip)
+{
+#ifndef USE_SDL3
+	stream_ = nullptr;
+#endif
+	file_data_ = nullptr;
+	file_data_size_ = 0;
+	isMp3_ = false;
+	chip_ = std::move(chip);
+}
+#endif
 
 void SoundSample::Release()
 {
@@ -266,12 +285,6 @@ int SoundSample::SetChunk(ArraySharedPtr<std::uint8_t> fileData, std::size_t dwB
 		LogError(LogCategory::Audio, "Aulib::Stream::open (from SoundSample::SetChunk): {}", SDL_GetError());
 		return -1;
 	}
-#ifdef __DREAMCAST__
-	// a plain WAV short enough goes to the sound chip as well, which then plays it itself
-	if (!isMp3_)
-		chip_ = dc::ChipSoundHandle(dc::ChipSoundLoad(file_data_.get(), dwBytes));
-#endif
-
 	return 0;
 #endif
 }
@@ -285,7 +298,8 @@ void SoundSample::SetVolume(int logVolume, int logMin, int logMax)
 	chipAttenuation_ = std::clamp(static_cast<int>(-millibels * (20.F / VolumeScale / 0.375F) + 0.5F), 0, 255);
 #endif
 #ifndef USE_SDL3
-	stream_->setVolume(VolumeLogToLinear(logVolume, logMin, logMax));
+	if (stream_)
+		stream_->setVolume(VolumeLogToLinear(logVolume, logMin, logMax));
 #endif
 }
 
@@ -297,7 +311,8 @@ void SoundSample::SetStereoPosition(int logPan)
 	chipPan_ = logPan < 0 ? -steps : steps;
 #endif
 #ifndef USE_SDL3
-	stream_->setStereoPosition(PanLogToLinear(logPan));
+	if (stream_)
+		stream_->setStereoPosition(PanLogToLinear(logPan));
 #endif
 }
 

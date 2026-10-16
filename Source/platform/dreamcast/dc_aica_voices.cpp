@@ -152,14 +152,6 @@ void KeyOff(int v)
 	voice.sound = -1;
 }
 
-struct WavInfo {
-	const uint8_t *data;
-	uint32_t bytes;
-	uint32_t rate;
-	uint16_t channels;
-	uint16_t bits;
-};
-
 uint32_t Read32(const uint8_t *p)
 {
 	return p[0] | (p[1] << 8) | (p[2] << 16) | (static_cast<uint32_t>(p[3]) << 24);
@@ -170,36 +162,41 @@ uint16_t Read16(const uint8_t *p)
 	return static_cast<uint16_t>(p[0] | (p[1] << 8));
 }
 
-bool ParseWav(const uint8_t *file, size_t size, WavInfo &info)
+} // namespace
+
+bool ChipVoicesReady()
 {
-	if (size < 12 || std::memcmp(file, "RIFF", 4) != 0 || std::memcmp(file + 8, "WAVE", 4) != 0)
+	return Ready;
+}
+
+bool ChipWavParse(const uint8_t *head, size_t headBytes, size_t fileSize, ChipWav &wav)
+{
+	if (headBytes < 12 || std::memcmp(head, "RIFF", 4) != 0 || std::memcmp(head + 8, "WAVE", 4) != 0)
 		return false;
 	bool haveFormat = false;
 	size_t at = 12;
-	while (at + 8 <= size) {
-		const uint8_t *chunk = file + at;
+	while (at + 8 <= headBytes) {
+		const uint8_t *chunk = head + at;
 		const uint32_t length = Read32(chunk + 4);
 		const size_t body = at + 8;
-		if (std::memcmp(chunk, "fmt ", 4) == 0 && length >= 16 && body + 16 <= size) {
-			if (Read16(file + body) != 1)
+		if (std::memcmp(chunk, "fmt ", 4) == 0 && length >= 16 && body + 16 <= headBytes) {
+			if (Read16(head + body) != 1)
 				return false; // not plain PCM
-			info.channels = Read16(file + body + 2);
-			info.rate = Read32(file + body + 4);
-			info.bits = Read16(file + body + 14);
+			wav.channels = Read16(head + body + 2);
+			wav.rate = Read32(head + body + 4);
+			wav.bits = Read16(head + body + 14);
 			haveFormat = true;
 		} else if (std::memcmp(chunk, "data", 4) == 0) {
-			if (!haveFormat)
+			if (!haveFormat || body > fileSize)
 				return false;
-			info.data = file + body;
-			info.bytes = static_cast<uint32_t>(std::min<size_t>(length, size - body));
-			return (info.channels == 1 || info.channels == 2) && (info.bits == 8 || info.bits == 16) && info.rate >= 2000 && info.rate <= 48000;
+			wav.dataOffset = static_cast<uint32_t>(body);
+			wav.dataBytes = static_cast<uint32_t>(std::min<size_t>(length, fileSize - body));
+			return (wav.channels == 1 || wav.channels == 2) && (wav.bits == 8 || wav.bits == 16) && wav.rate >= 2000 && wav.rate <= 48000;
 		}
 		at = body + length + (length & 1);
 	}
 	return false;
 }
-
-} // namespace
 
 void ChipVoicesInit()
 {
@@ -241,15 +238,12 @@ void ChipVoicesShutdown()
 	mutex_unlock(&Lock);
 }
 
-int ChipSoundLoad(const uint8_t *file, size_t size)
+int ChipSoundBegin(const ChipWav &wav)
 {
 	if (!Ready)
 		return -1;
-	WavInfo wav {};
-	if (!ParseWav(file, size, wav))
-		return -1;
 	const uint32_t frameBytes = wav.channels * (wav.bits / 8);
-	const uint32_t frames = wav.bytes / frameBytes;
+	const uint32_t frames = wav.dataBytes / frameBytes;
 	if (frames == 0 || frames > MaxFrames) {
 		Refused++;
 		return -1;
@@ -283,13 +277,27 @@ int ChipSoundLoad(const uint8_t *file, size_t size)
 	NextFree = (index + 1) % MaxSounds;
 	Loaded++;
 	mutex_unlock(&Lock);
+	return handle;
+}
 
+void ChipSoundWrite(int handle, const ChipWav &wav, uint32_t firstFrame, const uint8_t *data, uint32_t frames)
+{
+	mutex_lock(&Lock);
+	const int index = IndexOf(handle);
+	const uint32_t addr = index >= 0 ? Sounds[index].addr : 0;
+	const uint32_t total = index >= 0 ? Sounds[index].frames : 0;
+	mutex_unlock(&Lock);
+	if (addr == 0 || firstFrame >= total)
+		return;
+	frames = std::min(frames, total - firstFrame);
+	const uint32_t frameBytes = wav.channels * (wav.bits / 8);
+	const uint32_t sampleBytes = wav.bits / 8;
 	// The copy, a piece at a time (each piece with interrupts off for a moment, inside spu_memload).
 	alignas(32) uint8_t piece[1024];
 	const uint32_t framesPerPiece = sizeof(piece) / sampleBytes;
 	for (uint32_t done = 0; done < frames; done += framesPerPiece) {
 		const uint32_t n = std::min(framesPerPiece, frames - done);
-		const uint8_t *src = wav.data + done * frameBytes;
+		const uint8_t *src = data + done * frameBytes;
 		if (wav.bits == 8) {
 			for (uint32_t i = 0; i < n; i++) {
 				const int value = wav.channels == 1 ? src[i] : (src[2 * i] + src[2 * i + 1]) / 2;
@@ -308,8 +316,18 @@ int ChipSoundLoad(const uint8_t *file, size_t size)
 			}
 		}
 		const uint32_t pieceBytes = (n * sampleBytes + 3) & ~3U;
-		spu_memload(addr + done * sampleBytes, piece, pieceBytes);
+		spu_memload(addr + (firstFrame + done) * sampleBytes, piece, pieceBytes);
 	}
+}
+
+int ChipSoundLoad(const uint8_t *file, size_t size)
+{
+	ChipWav wav {};
+	if (!ChipWavParse(file, size, size, wav))
+		return -1;
+	const int handle = ChipSoundBegin(wav);
+	if (handle >= 0)
+		ChipSoundWrite(handle, wav, 0, file + wav.dataOffset, wav.dataBytes / (wav.channels * (wav.bits / 8)));
 	return handle;
 }
 

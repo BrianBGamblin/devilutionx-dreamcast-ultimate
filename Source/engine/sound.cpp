@@ -75,6 +75,46 @@ std::string GetMp3Path(const char *path)
 	return mp3Path;
 }
 
+#ifdef __DREAMCAST__
+/**
+ * A plain WAV effect straight from the disc into the sound chip's memory, 4 KB at a time: no copy
+ * of it in video or main memory, and the chip's own voices play it (dc_aica_voices.hpp).
+ * @return false: not such a WAV, too long, or no room there (the caller loads it as before)
+ */
+bool LoadOntoSoundChip(const std::string &path, SoundSample &result)
+{
+	if (!dc::ChipVoicesReady() || path.size() < 4 || path.compare(path.size() - 4, 4, ".wav") != 0)
+		return false;
+	AssetRef ref = FindAsset(path.c_str());
+	if (!ref.ok())
+		return false;
+	const size_t size = ref.size();
+	AssetHandle handle = OpenAsset(std::move(ref));
+	if (!handle.ok())
+		return false;
+	alignas(4) uint8_t head[256];
+	const size_t headBytes = std::min(size, sizeof(head));
+	dc::ChipWav wav {};
+	if (!handle.read(head, headBytes) || !dc::ChipWavParse(head, headBytes, size, wav))
+		return false;
+	dc::ChipSoundHandle chip(dc::ChipSoundBegin(wav));
+	if (!chip.has() || !handle.seek(static_cast<long>(wav.dataOffset)))
+		return false;
+	const uint32_t frameBytes = wav.channels * (wav.bits / 8);
+	// (the background loader's stack is 112 KB)
+	alignas(4) uint8_t piece[4096];
+	for (uint32_t done = 0; done < wav.dataBytes;) {
+		const uint32_t bytes = std::min<uint32_t>(sizeof(piece), wav.dataBytes - done);
+		if (!handle.read(piece, bytes))
+			return false;
+		dc::ChipSoundWrite(chip.get(), wav, done / frameBytes, piece, bytes / frameBytes);
+		done += bytes;
+	}
+	result.SetChip(std::move(chip));
+	return true;
+}
+#endif
+
 tl::expected<void, std::string> LoadAudioFile(const char *path, bool stream, SoundSample &result)
 {
 #ifdef DEVILUTIONX_FLAC_AUDIO
@@ -109,6 +149,10 @@ tl::expected<void, std::string> LoadAudioFile(const char *path, bool stream, Sou
 #endif
 #endif
 
+#ifdef __DREAMCAST__
+	if (!stream && !isMp3 && LoadOntoSoundChip(foundPath, result))
+		return {};
+#endif
 	if (stream) {
 		if (result.SetChunkStream(foundPath, isMp3, /*logErrors=*/true) != 0) {
 			return tl::make_unexpected(StrCat("Failed to load audio file\n", foundPath, "\n", SDL_GetError(), "\n" __FILE__ ":", __LINE__));

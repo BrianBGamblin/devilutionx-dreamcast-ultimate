@@ -26,8 +26,35 @@ void ChipVoicesInit();
 /** Before SDL's audio stops: every voice silenced, the pool forgotten. */
 void ChipVoicesShutdown();
 
+/** The chip's voices are set up (and not switched off for the run). */
+bool ChipVoicesReady();
+
+/** Where a WAV file's samples are and what they are. */
+struct ChipWav {
+	uint32_t dataOffset;
+	uint32_t dataBytes;
+	uint32_t rate;
+	uint16_t channels;
+	uint16_t bits;
+};
 /**
- * Copies a WAV file's samples into the chip's memory.
+ * Reads a WAV header from the start of a file (`headBytes` of it; the file is `fileSize` long).
+ * @return false: not plain PCM the chip can play, or its sample data does not start within `head`
+ */
+bool ChipWavParse(const uint8_t *head, size_t headBytes, size_t fileSize, ChipWav &wav);
+/**
+ * Room in the chip's memory for a sound (mono: stereo is mixed down as it is written).
+ * @return the sound's number, or -1: too long for the chip (65534 samples), or no room
+ */
+int ChipSoundBegin(const ChipWav &wav);
+/**
+ * Copies `frames` of the file's sample data (from frame `firstFrame` on) into the sound's memory.
+ * The chip's memory is written a word at a time: every piece but the last must end on a 4-byte
+ * boundary there (pieces of 4096 file bytes do).
+ */
+void ChipSoundWrite(int sound, const ChipWav &wav, uint32_t firstFrame, const uint8_t *data, uint32_t frames);
+/**
+ * Copies a whole WAV file in memory into the chip's memory.
  * @return the sound's number, or -1: not a WAV the chip can play, or no room (the processor plays it)
  */
 int ChipSoundLoad(const uint8_t *file, size_t size);

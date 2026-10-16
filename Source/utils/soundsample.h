@@ -33,6 +33,10 @@ public:
 
 	[[nodiscard]] bool IsLoaded() const
 	{
+#ifdef __DREAMCAST__
+		if (chip_.has())
+			return true;
+#endif
 #ifdef USE_SDL3
 		return false;
 #else
@@ -67,6 +71,10 @@ public:
 
 	[[nodiscard]] bool IsStreaming() const
 	{
+#ifdef __DREAMCAST__
+		if (chip_.has())
+			return false;
+#endif
 		return file_data_ == nullptr;
 	}
 
@@ -119,6 +127,8 @@ public:
 	{
 		return chip_.has();
 	}
+	/** The sound is in the sound chip's memory only: nothing for the processor to play from. */
+	void SetChip(dc::ChipSoundHandle &&chip);
 #endif
 
 private:
