@@ -824,8 +824,13 @@ int NumSpriteQuads = 0;
 bool SpritesWanted = true;
 unsigned SpritesMade = 0;
 unsigned SpritesRefused = 0;
-pvr_sprite_hdr_t SpriteHeader;
-pvr_sprite_hdr_t SpriteHeaderRed;
+/**
+ * Polygons with full-precision texture coordinates, not the tiles' sprites: those pack them in
+ * 16 bits, which across most of a 1024-texel texture lands only every 2 or 4 texels (exact for the
+ * tiles' 32-texel cells, not for a sprite's own size a texel in from its cell's edge).
+ */
+pvr_poly_hdr_t SpriteHeader;
+pvr_poly_hdr_t SpriteHeaderRed;
 /** A cell's picture in the chip's pixel order, made here and copied at once. */
 alignas(32) uint8_t SpriteScratch[SpriteCell * SpriteCell];
 /** Test switch (script `X 256`): the game's frame drawn over the whole picture, as before. */
@@ -1061,11 +1066,11 @@ void SubmitSprites()
 	const bool fitted = scaleX != 1.0f || scaleY != 1.0f;
 	const float nudge = !fitted ? ChipNudge : (FitUnnudged ? 0.0f : FitNudge);
 	const auto place = [fitted](float at) { return fitted ? std::floor(at + 0.5f) : at; };
-	pvr_sprite_txr_t quad {};
-	quad.flags = PVR_CMD_VERTEX_EOL;
+	pvr_vertex_t vertex {};
+	vertex.argb = 0xFFFFFFFF;
 	for (int i = 0; i < NumSpriteQuads; i++) {
 		const SpriteQuad &q = SpriteQuads[i];
-		quad.az = quad.bz = quad.cz = 1.0f + static_cast<float>(q.order) * (1.0f / 4096);
+		vertex.z = 1.0f + static_cast<float>(q.order) * (1.0f / 4096);
 		const float x0 = place(left + static_cast<float>(q.x) * scaleX) - nudge;
 		const float y0 = place(top + static_cast<float>(q.y) * scaleY) - nudge;
 		const float x1 = place(left + static_cast<float>(q.x + q.w) * scaleX) - nudge;
@@ -1076,18 +1081,24 @@ void SubmitSprites()
 		const float v0 = static_cast<float>(cellY * SpriteCell + 1) / SpriteAtlasSize;
 		const float u1 = u0 + static_cast<float>(q.texW) / SpriteAtlasSize;
 		const float v1 = v0 + static_cast<float>(q.texH) / SpriteAtlasSize;
-		quad.ax = x0;
-		quad.ay = y0;
-		quad.bx = x1;
-		quad.by = y0;
-		quad.cx = x1;
-		quad.cy = y1;
-		quad.dx = x0;
-		quad.dy = y1;
-		quad.auv = PVR_PACK_16BIT_UV(u0, v0);
-		quad.buv = PVR_PACK_16BIT_UV(u1, v0);
-		quad.cuv = PVR_PACK_16BIT_UV(u1, v1);
-		pvr_prim(&quad, sizeof(quad));
+		vertex.flags = PVR_CMD_VERTEX;
+		vertex.x = x0;
+		vertex.y = y0;
+		vertex.u = u0;
+		vertex.v = v0;
+		pvr_prim(&vertex, sizeof(vertex));
+		vertex.x = x1;
+		vertex.u = u1;
+		pvr_prim(&vertex, sizeof(vertex));
+		vertex.x = x0;
+		vertex.y = y1;
+		vertex.u = u0;
+		vertex.v = v1;
+		pvr_prim(&vertex, sizeof(vertex));
+		vertex.x = x1;
+		vertex.u = u1;
+		vertex.flags = PVR_CMD_VERTEX_EOL;
+		pvr_prim(&vertex, sizeof(vertex));
 	}
 }
 
@@ -2161,11 +2172,11 @@ bool StartVideoChip()
 		SpriteAtlas = pvr_mem_malloc(SpriteAtlasSize * SpriteAtlasSize);
 		if (SpriteAtlas != nullptr) {
 			sq_set(SpriteAtlas, ChipKeyColour, SpriteAtlasSize * SpriteAtlasSize);
-			pvr_sprite_cxt_t spriteContext;
-			pvr_sprite_cxt_txr(&spriteContext, PVR_LIST_PT_POLY, PVR_TXRFMT_PAL8BPP | PVR_TXRFMT_8BPP_PAL(0),
+			pvr_poly_cxt_t spriteContext;
+			pvr_poly_cxt_txr(&spriteContext, PVR_LIST_PT_POLY, PVR_TXRFMT_PAL8BPP | PVR_TXRFMT_8BPP_PAL(0),
 			    SpriteAtlasSize, SpriteAtlasSize, SpriteAtlas, PVR_FILTER_NEAREST);
 			spriteContext.gen.culling = PVR_CULLING_NONE;
-			pvr_sprite_compile(&SpriteHeader, &spriteContext);
+			pvr_poly_compile(&SpriteHeader, &spriteContext);
 			SpriteHeaderRed = SpriteHeader;
 			SpriteHeaderRed.mode3 |= PVR_TXRFMT_8BPP_PAL(1);
 		}
