@@ -546,8 +546,8 @@ void PumpInputScript()
 					uint32_t parts[static_cast<size_t>(DrawPart::Count)];
 					uint32_t frames = 0;
 					DrawPartsTaken(parts, &frames);
-					std::printf("PARTS us a frame over %u frames: clear %u floor %u cells %u monsters %u players %u items %u missiles %u objects %u view-rest %u (wall paint %u, wall key %u, tile make %u, wall chip %u, bleed %u) panel %u blit %u present %u\n", frames,
-					    parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], parts[6], parts[7], parts[8], parts[9], parts[10], parts[11], parts[12], parts[13], parts[14], parts[15], parts[16]);
+					std::printf("PARTS us a frame over %u frames: clear %u floor %u cells %u monsters %u players %u items %u missiles %u objects %u view-rest %u (wall paint %u, wall key %u, tile make %u) panel %u blit %u present %u\n", frames,
+					    parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], parts[6], parts[7], parts[8], parts[9], parts[10], parts[11], parts[12], parts[13], parts[14]);
 				}
 				std::printf("VIDEO frames drawn %u of %u, %u ms of work in all (decoding %u ms, showing %u ms), sound thread %u ms, late %u ms, checksum %08x\n", VideoFramesDrawn, VideoFramesDecoded, VideoMs,
 				    static_cast<unsigned>(VideoDecodeUs / 1000), static_cast<unsigned>(VideoShowUs / 1000), static_cast<unsigned>(VideoSoundUs / 1000),

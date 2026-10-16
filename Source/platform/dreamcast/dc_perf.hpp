@@ -81,9 +81,6 @@ enum class DrawPart : uint8_t {
 	WallPaint,
 	WallKey,
 	TileMake,
-	/** Handing wall pieces to the chip (ChipWallPiece, less the parts above); a cell's light bled up its walls. */
-	WallChip,
-	Bleed,
 	Panel,
 	Blit,
 	/** RenderPresent: the frame to the chip (or converted), and the wait for the display. */

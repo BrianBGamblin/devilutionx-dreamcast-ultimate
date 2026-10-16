@@ -708,7 +708,6 @@ bool ChipWallTile(const Surface &out, const Lightmap &lightmap, Point position, 
 /** A wall piece of a cell (see RenderTile). */
 bool ChipWallPiece(const Surface &out, const Lightmap &lightmap, Point position, LevelCelBlock levelCelBlock, MaskType maskType, const uint8_t *tbl)
 {
-	DC_DRAW_PART(WallChip);
 	if (!ChipWallNow)
 		return false;
 	const TileType tileType = levelCelBlock.type();
@@ -729,7 +728,6 @@ bool ChipWallPiece(const Surface &out, const Lightmap &lightmap, Point position,
 /** The foliage of a floor tile (see RenderTileFoliage). */
 bool ChipWallFoliage(const Surface &out, const Lightmap &lightmap, Point position, LevelCelBlock levelCelBlock, const uint8_t *tbl)
 {
-	DC_DRAW_PART(WallChip);
 	if (!ChipWallNow)
 		return false;
 	return ChipWallTile(out, lightmap, Point { position.x, position.y - 16 }, TileType::TransparentSquare,
@@ -744,9 +742,6 @@ bool ChipWallFoliage(const Surface &out, const Lightmap &lightmap, Point positio
  * @param tilePosition dPiece coordinates
  * @param targetBufferPosition Target buffer coordinates
  */
-#ifdef __DREAMCAST__
-alignas(dc::DrawPartTimer) unsigned char BleedTimerRoom[sizeof(dc::DrawPartTimer)];
-#endif
 void DrawCell(const Surface &out, const Lightmap lightmap, Point tilePosition, Point targetBufferPosition, int lightTableIndex)
 {
 	const uint16_t levelPieceId = dPiece[tilePosition.x][tilePosition.y];
@@ -809,13 +804,7 @@ void DrawCell(const Surface &out, const Lightmap lightmap, Point tilePosition, P
 
 	// Create a special lightmap buffer to bleed light up walls
 	uint8_t lightmapBuffer[TILE_WIDTH * TILE_HEIGHT];
-#ifdef __DREAMCAST__
-	dc::DrawPartTimer *bleedTimer = new (static_cast<void *>(BleedTimerRoom)) dc::DrawPartTimer(dc::DrawPart::Bleed);
-#endif
 	const Lightmap bleedLightmap = Lightmap::bleedUp(*GetOptions().Graphics.perPixelLighting, lightmap, targetBufferPosition, lightmapBuffer);
-#ifdef __DREAMCAST__
-	bleedTimer->~DrawPartTimer();
-#endif
 
 	// If the first micro tile is a floor tile, it may be followed
 	// by foliage which should be rendered now.

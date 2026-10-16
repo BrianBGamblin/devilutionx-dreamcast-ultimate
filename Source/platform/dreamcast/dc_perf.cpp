@@ -73,6 +73,9 @@ uint64_t PerfNowUs()
 
 namespace {
 uint64_t PartSum[static_cast<size_t>(DrawPart::Count)];
+/** The same sums for the meter, and its half-second averages (microseconds a frame). */
+uint64_t PartMeterSum[static_cast<size_t>(DrawPart::Count)];
+uint32_t PartShown[static_cast<size_t>(DrawPart::Count)];
 uint32_t PartFrames = 0;
 /** The innermost part being timed, and since when (the outer parts are paused meanwhile). */
 bool PartRunning = false;
@@ -86,8 +89,10 @@ DrawPartTimer::DrawPartTimer(DrawPart part)
     , hasOuter_(PartRunning)
 {
 	const uint64_t now = timer_us_gettime64();
-	if (PartRunning)
+	if (PartRunning) {
 		PartSum[static_cast<size_t>(PartNow)] += now - PartSince;
+		PartMeterSum[static_cast<size_t>(PartNow)] += now - PartSince;
+	}
 	PartRunning = true;
 	PartNow = part;
 	PartSince = now;
@@ -97,6 +102,7 @@ DrawPartTimer::~DrawPartTimer()
 {
 	const uint64_t now = timer_us_gettime64();
 	PartSum[static_cast<size_t>(part_)] += now - PartSince;
+	PartMeterSum[static_cast<size_t>(part_)] += now - PartSince;
 	PartRunning = hasOuter_;
 	PartNow = outer_;
 	PartSince = now;
@@ -142,6 +148,10 @@ void PerfFrameDone()
 	for (size_t i = 0; i < NumSections; i++) {
 		Shown[i] = static_cast<uint32_t>(Sum[i] / FramesPerUpdate);
 		Sum[i] = 0;
+	}
+	for (size_t i = 0; i < static_cast<size_t>(DrawPart::Count); i++) {
+		PartShown[i] = static_cast<uint32_t>(PartMeterSum[i] / FramesPerUpdate);
+		PartMeterSum[i] = 0;
 	}
 	Shown[NumSections] = PeriodStart != 0 ? static_cast<uint32_t>((now - PeriodStart) / FramesPerUpdate) : 0;
 	const uint64_t soundCpu = SDL_DC_AudioCpuTime();
@@ -217,6 +227,15 @@ void DrawPerfMeter(const Surface &out)
 	std::snprintf(text, sizeof(text), "sound %u%% late %u gap %u ms dry %u  video %u/%u %u ms", SoundShare, late, worstGapMs, StreamBufferWaits(),
 	    VideoFramesDrawn, VideoFramesDecoded, VideoFramesDecoded != 0 ? VideoMs / VideoFramesDecoded : 0);
 	DrawString(out, text, Point { Left, Top + rows + 2 + RowHeight }, { .flags = UiFlags::ColorWhite });
+	// Where the drawing goes, tenths of a millisecond a frame: clearing, floor and walls handed to
+	// the chip (walls the processor still paints, key fills), monsters and the rest of the
+	// sprites, the panel and the rest, and handing the frame to the chip (its wait included).
+	const auto ms10 = [](DrawPart part) { return static_cast<unsigned>(PartShown[static_cast<size_t>(part)] / 100); };
+	const unsigned sprites = ms10(DrawPart::Monsters) + ms10(DrawPart::Players) + ms10(DrawPart::Items) + ms10(DrawPart::Missiles) + ms10(DrawPart::Objects);
+	std::snprintf(text, sizeof(text), "clr %u flr %u wall %u (%u %u) spr %u pnl %u pres %u",
+	    ms10(DrawPart::Clear), ms10(DrawPart::Floor), ms10(DrawPart::Cells) + ms10(DrawPart::WallPaint) + ms10(DrawPart::WallKey) + ms10(DrawPart::TileMake),
+	    ms10(DrawPart::WallPaint), ms10(DrawPart::WallKey), sprites, ms10(DrawPart::ViewRest) + ms10(DrawPart::Panel) + ms10(DrawPart::Blit), ms10(DrawPart::Present));
+	DrawString(out, text, Point { Left, Top + rows + 2 + RowHeight * 2 }, { .flags = UiFlags::ColorWhite });
 	if (SDL_GetTicks() - lastGapLook > 5000) {
 		lastGapLook = SDL_GetTicks();
 		worstGapMs = 0;
