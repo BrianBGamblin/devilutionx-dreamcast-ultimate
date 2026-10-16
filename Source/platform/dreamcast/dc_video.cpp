@@ -795,6 +795,16 @@ bool ChipWholeFrame = false;
 int FrameSquaresDrawn = 0;
 /** Test (with ChipCheckTextures): pixels besides the key colour in squares the frame was left out of. */
 unsigned FrameSkipWrong = 0;
+/**
+ * Pause and death: the game reddens its view through a table (RedBack), the key colour left alone;
+ * the chip's tiles are drawn from a second palette, the first through that table (set per frame).
+ */
+const uint8_t *RedTable = nullptr;
+bool RedKeepCycling = false;
+bool RedNow = false;
+pvr_sprite_hdr_t FloorHeaderRed;
+pvr_sprite_hdr_t SolidHeaderRed;
+pvr_sprite_hdr_t SeeThroughHeaderRed;
 /** Where each pixel of a 32x32 tile goes in the chip's pixel order. */
 uint16_t TileTwiddle[32 * 32];
 alignas(32) uint8_t TileScratch[32 * 32];
@@ -876,11 +886,11 @@ void SubmitFloor(PieceList list)
 	if (NumFloorQuads == 0)
 		return;
 	if (list == PieceList::SeeThrough)
-		pvr_prim(&SeeThroughHeader, sizeof(SeeThroughHeader));
+		pvr_prim(RedNow ? &SeeThroughHeaderRed : &SeeThroughHeader, sizeof(SeeThroughHeader));
 	else if (list == PieceList::Solid)
-		pvr_prim(&SolidHeader, sizeof(SolidHeader));
+		pvr_prim(RedNow ? &SolidHeaderRed : &SolidHeader, sizeof(SolidHeader));
 	else
-		pvr_prim(&FloorHeader, sizeof(FloorHeader));
+		pvr_prim(RedNow ? &FloorHeaderRed : &FloorHeader, sizeof(FloorHeader));
 	const float scaleX = static_cast<float>(PictureCols) / ScreenCols;
 	const float scaleY = static_cast<float>(FitRows) / ScreenRows;
 	const float left = static_cast<float>(PictureLeft);
@@ -970,6 +980,14 @@ bool ChipPresent(const uint8_t *pixels)
 		if (keyOpen)
 			pvr_set_pal_entry(ChipKeyColour, 0);
 	}
+	RedNow = RedTable != nullptr && keyOpen;
+	if (RedNow) {
+		for (int i = 0; i < 256; i++) {
+			const int from = RedKeepCycling && i < 32 ? i : RedTable[i];
+			pvr_set_pal_entry(256 + i, i == ChipKeyColour ? 0 : paletteArgb[from]);
+		}
+	}
+	RedTable = nullptr;
 
 	// The picture as one rectangle, fitted by its corners. At its own size every texel is one
 	// pixel; squeezed, the chip mixes neighbours instead of leaving rows and columns out.
@@ -1408,6 +1426,15 @@ unsigned ChipFrameSkipWrong()
 	return FrameSkipWrong;
 }
 
+bool ChipRedBack(const uint8_t *table, bool keepCycling)
+{
+	if (!ChipOn || NumFloorQuads == 0)
+		return false;
+	RedTable = table;
+	RedKeepCycling = keepCycling;
+	return true;
+}
+
 void SetChipVideoWanted(bool wanted)
 {
 	DisableChipVideo = !wanted;
@@ -1765,6 +1792,13 @@ bool StartVideoChip()
 		floorContext.blend.dst = PVR_BLEND_INVSRCALPHA;
 		pvr_sprite_compile(&SeeThroughHeader, &floorContext);
 		SeeThroughHeader.argb = 0x80FFFFFF;
+		// (the same, reading the second palette: pause and death)
+		FloorHeaderRed = FloorHeader;
+		SolidHeaderRed = SolidHeader;
+		SeeThroughHeaderRed = SeeThroughHeader;
+		FloorHeaderRed.mode3 |= PVR_TXRFMT_8BPP_PAL(1);
+		SolidHeaderRed.mode3 |= PVR_TXRFMT_8BPP_PAL(1);
+		SeeThroughHeaderRed.mode3 |= PVR_TXRFMT_8BPP_PAL(1);
 		pvr_poly_cxt_t boxContext;
 		pvr_poly_cxt_col(&boxContext, PVR_LIST_TR_POLY);
 		boxContext.gen.culling = PVR_CULLING_NONE;

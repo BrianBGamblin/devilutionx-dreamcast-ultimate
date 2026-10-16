@@ -195,6 +195,12 @@ void SetChipWholeFrame(bool whole);
 unsigned ChipFrameSquares();
 /** Test (script `X 8`): pixels besides the key colour found in squares the frame was left out of, in all. */
 unsigned ChipFrameSkipWrong();
+/**
+ * Pause and death redden the view through `table` (colours below 32 kept when `keepCycling`).
+ * @return true: the chip's tiles are in this frame and will be reddened by the chip; the caller
+ * leaves the key colour as it is
+ */
+bool ChipRedBack(const uint8_t *table, bool keepCycling);
 /** Test switch: videos the old way (doubled by the processor, the whole frame copied). */
 void SetChipVideoWanted(bool wanted);
 /**

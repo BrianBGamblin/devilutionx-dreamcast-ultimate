@@ -25,6 +25,9 @@
 #include "qol/stash.h"
 #include "stores.h"
 #include "utils/sdl_compat.h"
+#ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_video.h"
+#endif
 
 namespace devilution {
 
@@ -774,6 +777,20 @@ void RedBack(const Surface &out)
 {
 	uint8_t *dst = out.begin();
 	uint8_t *tbl = GetPauseTRN();
+#ifdef __DREAMCAST__
+	// with the video chip's tiles in the view, the key colour (where they show) is left as it is
+	// and the chip reddens its tiles the same way (the view went black but for the monsters)
+	if (dc::ChipRedBack(tbl, leveltype == DTYPE_HELL)) {
+		for (int h = gnViewportHeight; h != 0; h--, dst += out.pitch() - gnScreenWidth) {
+			for (int w = gnScreenWidth; w != 0; w--) {
+				if (*dst != dc::ChipKeyColour && (leveltype != DTYPE_HELL || *dst >= 32))
+					*dst = tbl[*dst];
+				dst++;
+			}
+		}
+		return;
+	}
+#endif
 	for (int h = gnViewportHeight; h != 0; h--, dst += out.pitch() - gnScreenWidth) {
 		for (int w = gnScreenWidth; w != 0; w--) {
 			if (leveltype != DTYPE_HELL || *dst >= 32)
