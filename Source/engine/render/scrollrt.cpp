@@ -93,6 +93,13 @@
 
 namespace devilution {
 
+#ifdef __DREAMCAST__
+// times a part of drawing a frame (dc_perf.hpp; script `m` prints where the time goes)
+#define DC_DRAW_PART(part) const dc::DrawPartTimer dcDrawPart(dc::DrawPart::part)
+#else
+#define DC_DRAW_PART(part)
+#endif
+
 enum OutlineColors : uint8_t {
 	OutlineColorsPlayer1 = (PAL16_ORANGE + 7),
 	OutlineColorsPlayer2 = (PAL16_YELLOW + 7),
@@ -396,6 +403,7 @@ void DrawMissilePrivate(const Surface &out, const Missile &missile, Point target
  */
 void DrawMissile(const Surface &out, WorldTilePosition tilePosition, Point targetBufferPosition, bool pre, int lightTableIndex)
 {
+	DC_DRAW_PART(Missiles);
 	const auto it = MissilesAtRenderingTile.find(tilePosition);
 	if (it == MissilesAtRenderingTile.end()) return;
 	for (Missile *missile : it->second) {
@@ -511,6 +519,7 @@ uint8_t GetPlayerOutlineColor(int id)
  */
 void DrawPlayer(const Surface &out, const Player &player, Point tilePosition, Point targetBufferPosition, int lightTableIndex)
 {
+	DC_DRAW_PART(Players);
 	if (!IsTileLit(tilePosition) && !MyPlayer->_pInfraFlag && !MyPlayer->isOnArenaLevel() && leveltype != DTYPE_TOWN) {
 		return;
 	}
@@ -546,6 +555,7 @@ void DrawPlayer(const Surface &out, const Player &player, Point tilePosition, Po
  */
 void DrawDeadPlayer(const Surface &out, Point tilePosition, Point targetBufferPosition, int lightTableIndex)
 {
+	DC_DRAW_PART(Players);
 	dFlags[tilePosition.x][tilePosition.y] &= ~DungeonFlag::DeadPlayer;
 
 	for (const Player &player : Players) {
@@ -567,6 +577,7 @@ void DrawDeadPlayer(const Surface &out, Point tilePosition, Point targetBufferPo
  */
 void DrawObject(const Surface &out, const Object &objectToDraw, Point tilePosition, Point targetBufferPosition, int lightTableIndex)
 {
+	DC_DRAW_PART(Objects);
 	const ClxSprite sprite = objectToDraw.currentSprite();
 
 	const Point screenPosition = targetBufferPosition + objectToDraw.getRenderingOffset(sprite, tilePosition);
@@ -607,6 +618,7 @@ int ChipTileSlot(const Lightmap &lightmap, TileType type, const uint8_t *src, in
 	// (light tables are 256 bytes each: a table's address plus 1 to 4 names nothing else)
 	const int slot = dc::ChipFloorSlot(src, tbl + (part == ChipWhole ? 0 : (maskType == MaskType::Left ? 0 : 2) + part), &needsPixels);
 	if (slot >= 0 && needsPixels) {
+		DC_DRAW_PART(TileMake);
 		static OwnedSurface tile { 32, 32 };
 		for (int y = 0; y < 32; y++)
 			std::memset(tile.at(0, y), dc::ChipKeyColour, 32);
@@ -687,6 +699,7 @@ bool ChipWallTile(const Surface &out, const Lightmap &lightmap, Point position, 
 		dc::ChipWallCounts[3]++;
 	} else if (dc::ChipIsTouched(x, y, x + 31, y + 31)) {
 		dc::ChipWallCounts[2]++;
+		DC_DRAW_PART(WallKey);
 		RenderTileShape(out, lightmap, position, type, src, height, dc::ChipKeyColour, maskType);
 	}
 	return true;
@@ -695,6 +708,7 @@ bool ChipWallTile(const Surface &out, const Lightmap &lightmap, Point position, 
 /** A wall piece of a cell (see RenderTile). */
 bool ChipWallPiece(const Surface &out, const Lightmap &lightmap, Point position, LevelCelBlock levelCelBlock, MaskType maskType, const uint8_t *tbl)
 {
+	DC_DRAW_PART(WallChip);
 	if (!ChipWallNow)
 		return false;
 	const TileType tileType = levelCelBlock.type();
@@ -715,6 +729,7 @@ bool ChipWallPiece(const Surface &out, const Lightmap &lightmap, Point position,
 /** The foliage of a floor tile (see RenderTileFoliage). */
 bool ChipWallFoliage(const Surface &out, const Lightmap &lightmap, Point position, LevelCelBlock levelCelBlock, const uint8_t *tbl)
 {
+	DC_DRAW_PART(WallChip);
 	if (!ChipWallNow)
 		return false;
 	return ChipWallTile(out, lightmap, Point { position.x, position.y - 16 }, TileType::TransparentSquare,
@@ -729,6 +744,9 @@ bool ChipWallFoliage(const Surface &out, const Lightmap &lightmap, Point positio
  * @param tilePosition dPiece coordinates
  * @param targetBufferPosition Target buffer coordinates
  */
+#ifdef __DREAMCAST__
+alignas(dc::DrawPartTimer) unsigned char BleedTimerRoom[sizeof(dc::DrawPartTimer)];
+#endif
 void DrawCell(const Surface &out, const Lightmap lightmap, Point tilePosition, Point targetBufferPosition, int lightTableIndex)
 {
 	const uint16_t levelPieceId = dPiece[tilePosition.x][tilePosition.y];
@@ -791,7 +809,13 @@ void DrawCell(const Surface &out, const Lightmap lightmap, Point tilePosition, P
 
 	// Create a special lightmap buffer to bleed light up walls
 	uint8_t lightmapBuffer[TILE_WIDTH * TILE_HEIGHT];
+#ifdef __DREAMCAST__
+	dc::DrawPartTimer *bleedTimer = new (static_cast<void *>(BleedTimerRoom)) dc::DrawPartTimer(dc::DrawPart::Bleed);
+#endif
 	const Lightmap bleedLightmap = Lightmap::bleedUp(*GetOptions().Graphics.perPixelLighting, lightmap, targetBufferPosition, lightmapBuffer);
+#ifdef __DREAMCAST__
+	bleedTimer->~DrawPartTimer();
+#endif
 
 	// If the first micro tile is a floor tile, it may be followed
 	// by foliage which should be rendered now.
@@ -803,14 +827,20 @@ void DrawCell(const Surface &out, const Lightmap lightmap, Point tilePosition, P
 #ifdef __DREAMCAST__
 				if (!ChipWallFoliage(out, bleedLightmap, targetBufferPosition, levelCelBlock, foliageTbl))
 #endif
-				RenderTileFoliage(out, bleedLightmap, targetBufferPosition,
-				    pDungeonCels.get(), levelCelBlock, foliageTbl);
+				{
+					DC_DRAW_PART(WallPaint);
+					RenderTileFoliage(out, bleedLightmap, targetBufferPosition,
+					    pDungeonCels.get(), levelCelBlock, foliageTbl);
+				}
 			} else {
 #ifdef __DREAMCAST__
 				if (!ChipWallPiece(out, bleedLightmap, targetBufferPosition, levelCelBlock, getFirstTileMaskLeft(tileType), tbl))
 #endif
-				RenderTile(out, bleedLightmap, targetBufferPosition,
-				    pDungeonCels.get(), levelCelBlock, getFirstTileMaskLeft(tileType), tbl);
+				{
+					DC_DRAW_PART(WallPaint);
+					RenderTile(out, bleedLightmap, targetBufferPosition,
+					    pDungeonCels.get(), levelCelBlock, getFirstTileMaskLeft(tileType), tbl);
+				}
 			}
 		}
 	}
@@ -821,14 +851,20 @@ void DrawCell(const Surface &out, const Lightmap lightmap, Point tilePosition, P
 #ifdef __DREAMCAST__
 				if (!ChipWallFoliage(out, bleedLightmap, targetBufferPosition + RightFrameDisplacement, levelCelBlock, foliageTbl))
 #endif
-				RenderTileFoliage(out, bleedLightmap, targetBufferPosition + RightFrameDisplacement,
-				    pDungeonCels.get(), levelCelBlock, foliageTbl);
+				{
+					DC_DRAW_PART(WallPaint);
+					RenderTileFoliage(out, bleedLightmap, targetBufferPosition + RightFrameDisplacement,
+					    pDungeonCels.get(), levelCelBlock, foliageTbl);
+				}
 			} else {
 #ifdef __DREAMCAST__
 				if (!ChipWallPiece(out, bleedLightmap, targetBufferPosition + RightFrameDisplacement, levelCelBlock, getFirstTileMaskRight(tileType), tbl))
 #endif
-				RenderTile(out, bleedLightmap, targetBufferPosition + RightFrameDisplacement,
-				    pDungeonCels.get(), levelCelBlock, getFirstTileMaskRight(tileType), tbl);
+				{
+					DC_DRAW_PART(WallPaint);
+					RenderTile(out, bleedLightmap, targetBufferPosition + RightFrameDisplacement,
+					    pDungeonCels.get(), levelCelBlock, getFirstTileMaskRight(tileType), tbl);
+				}
 			}
 		}
 	}
@@ -841,9 +877,12 @@ void DrawCell(const Surface &out, const Lightmap lightmap, Point tilePosition, P
 #ifdef __DREAMCAST__
 				if (!ChipWallPiece(out, bleedLightmap, targetBufferPosition, levelCelBlock, transparency ? MaskType::Transparent : MaskType::Solid, foliageTbl))
 #endif
-				RenderTile(out, bleedLightmap, targetBufferPosition,
-				    pDungeonCels.get(), levelCelBlock,
-				    transparency ? MaskType::Transparent : MaskType::Solid, foliageTbl);
+				{
+					DC_DRAW_PART(WallPaint);
+					RenderTile(out, bleedLightmap, targetBufferPosition,
+					    pDungeonCels.get(), levelCelBlock,
+					    transparency ? MaskType::Transparent : MaskType::Solid, foliageTbl);
+				}
 			}
 		}
 		{
@@ -852,9 +891,12 @@ void DrawCell(const Surface &out, const Lightmap lightmap, Point tilePosition, P
 #ifdef __DREAMCAST__
 				if (!ChipWallPiece(out, bleedLightmap, targetBufferPosition + RightFrameDisplacement, levelCelBlock, transparency ? MaskType::Transparent : MaskType::Solid, foliageTbl))
 #endif
-				RenderTile(out, bleedLightmap, targetBufferPosition + RightFrameDisplacement,
-				    pDungeonCels.get(), levelCelBlock,
-				    transparency ? MaskType::Transparent : MaskType::Solid, foliageTbl);
+				{
+					DC_DRAW_PART(WallPaint);
+					RenderTile(out, bleedLightmap, targetBufferPosition + RightFrameDisplacement,
+					    pDungeonCels.get(), levelCelBlock,
+					    transparency ? MaskType::Transparent : MaskType::Solid, foliageTbl);
+				}
 			}
 		}
 		targetBufferPosition.y -= TILE_HEIGHT;
@@ -920,6 +962,7 @@ void DrawFloorTile(const Surface &out, const Lightmap &lightmap, Point tilePosit
  */
 void DrawItem(const Surface &out, int8_t itemIndex, Point targetBufferPosition, int lightTableIndex)
 {
+	DC_DRAW_PART(Items);
 	const Item &item = Items[itemIndex];
 	const ClxSprite sprite = item.AnimInfo.currentSprite();
 	const Point position = targetBufferPosition + item.getRenderingOffset(sprite);
@@ -939,6 +982,7 @@ void DrawItem(const Surface &out, int8_t itemIndex, Point targetBufferPosition, 
  */
 void DrawMonsterHelper(const Surface &out, Point tilePosition, Point targetBufferPosition, int lightTableIndex)
 {
+	DC_DRAW_PART(Monsters);
 	int mi = dMonster[tilePosition.x][tilePosition.y];
 
 	mi = std::abs(mi) - 1;
@@ -1556,8 +1600,13 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 	    *GetOptions().Graphics.zoom && CanPanelsCoverView() && IsLeftPanelOpen() ? SidePanelSize.width : 0,
 	    ChipFloorNow ? fullOut.surface : nullptr);
 	if (ChipFloorNow) {
-		for (int y = 0; y < out.h(); y++)
-			std::memset(out.at(0, y), dc::ChipKeyColour, out.w());
+		DC_DRAW_PART(Clear);
+		if (out.region.x == 0 && out.region.y == 0 && out.surface == fullOut.surface) {
+			dc::ChipClearView(out.at(0, 0), out.pitch(), out.w(), out.h());
+		} else {
+			for (int y = 0; y < out.h(); y++)
+				std::memset(out.at(0, y), dc::ChipKeyColour, out.w());
+		}
 		// What the game blends with the picture underneath (see-through walls, spells, the dark
 		// boxes behind text) would blend with the key colour where the floor is. Over the key a
 		// blended pixel is put down solid, and darkening the key leaves the key (the floor
@@ -1578,9 +1627,15 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 	dc::ChipMarkOn = ChipWallNow;
 	LitTilesInUse = true;
 #endif
-	DrawFloor(out, lightmap, position, Point {} + offset, rows, columns);
-	DrawTileContent(out, lightmap, position, Point {} + offset, rows, columns);
-	DrawOOB(out, lightmap, position, Point {} + offset, rows, columns);
+	{
+		DC_DRAW_PART(Floor);
+		DrawFloor(out, lightmap, position, Point {} + offset, rows, columns);
+	}
+	{
+		DC_DRAW_PART(Cells);
+		DrawTileContent(out, lightmap, position, Point {} + offset, rows, columns);
+		DrawOOB(out, lightmap, position, Point {} + offset, rows, columns);
+	}
 #ifdef __DREAMCAST__
 	dc::ChipMarkOn = false;
 	LitTilesInUse = false;
@@ -1616,6 +1671,7 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
  */
 void DrawView(const Surface &out, Point startPosition)
 {
+	DC_DRAW_PART(ViewRest);
 #ifdef _DEBUG
 	DebugCoordsMap.clear();
 #endif
@@ -1866,6 +1922,7 @@ void DoBlitScreen(Rectangle area)
  */
 void DrawMain(int dwHgt, bool drawDesc, bool drawHp, bool drawMana, bool drawSbar, bool drawBtn)
 {
+	DC_DRAW_PART(Blit);
 #ifdef __DREAMCAST__
 	if (!gbActive)
 		return;
@@ -2223,6 +2280,7 @@ void DrawAndBlit()
 
 #ifdef __DREAMCAST__
 	const uint64_t perfDrawStart = dc::PerfNowUs();
+	DC_DRAW_PART(Panel);
 #endif
 	const Surface &out = GlobalBackBuffer();
 	UndrawCursor(out);
@@ -2289,7 +2347,10 @@ void DrawAndBlit()
 #ifdef __DREAMCAST__
 	dc::PerfAdd(dc::PerfSection::Draw, dc::PerfNowUs() - perfDrawStart);
 #endif
-	RenderPresent();
+	{
+		DC_DRAW_PART(Present);
+		RenderPresent();
+	}
 #ifdef __DREAMCAST__
 	dc::PerfAdd(dc::PerfSection::Show, dc::LastConvertUs);
 	dc::PerfAdd(dc::PerfSection::Wait, dc::LastWaitUs);

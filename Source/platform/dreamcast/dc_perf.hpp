@@ -66,6 +66,48 @@ extern uint64_t VideoLateUs;
 extern bool VideoChecksumWanted;
 extern uint32_t VideoChecksum;
 
+/** Parts of drawing a frame, timed each on its own (a part inside another is not counted twice). */
+enum class DrawPart : uint8_t {
+	Clear,
+	Floor,
+	Cells,
+	Monsters,
+	Players,
+	Items,
+	Missiles,
+	Objects,
+	ViewRest,
+	/** Of the cells: wall pieces the processor paints (the chip had no room), key fills behind chip walls, lit tiles made for the chip. */
+	WallPaint,
+	WallKey,
+	TileMake,
+	/** Handing wall pieces to the chip (ChipWallPiece, less the parts above); a cell's light bled up its walls. */
+	WallChip,
+	Bleed,
+	Panel,
+	Blit,
+	/** RenderPresent: the frame to the chip (or converted), and the wait for the display. */
+	Present,
+	Count,
+};
+
+/** Times a part of drawing from here to the end of the scope (script `m` prints the sums). */
+class DrawPartTimer {
+public:
+	explicit DrawPartTimer(DrawPart part);
+	~DrawPartTimer();
+	DrawPartTimer(const DrawPartTimer &) = delete;
+	DrawPartTimer &operator=(const DrawPartTimer &) = delete;
+
+private:
+	DrawPart part_;
+	DrawPart outer_;
+	bool hasOuter_;
+};
+
+/** Microseconds a frame each part took since the last call, and the frames counted; then starts again. */
+void DrawPartsTaken(uint32_t usPerFrame[static_cast<size_t>(DrawPart::Count)], uint32_t *frames);
+
 /** Shows or hides the meter (the Performance Meter setting). */
 void PerfSetShown(bool shown);
 

@@ -71,6 +71,47 @@ uint64_t PerfNowUs()
 	return timer_us_gettime64();
 }
 
+namespace {
+uint64_t PartSum[static_cast<size_t>(DrawPart::Count)];
+uint32_t PartFrames = 0;
+/** The innermost part being timed, and since when (the outer parts are paused meanwhile). */
+bool PartRunning = false;
+DrawPart PartNow = DrawPart::Clear;
+uint64_t PartSince = 0;
+} // namespace
+
+DrawPartTimer::DrawPartTimer(DrawPart part)
+    : part_(part)
+    , outer_(PartNow)
+    , hasOuter_(PartRunning)
+{
+	const uint64_t now = timer_us_gettime64();
+	if (PartRunning)
+		PartSum[static_cast<size_t>(PartNow)] += now - PartSince;
+	PartRunning = true;
+	PartNow = part;
+	PartSince = now;
+}
+
+DrawPartTimer::~DrawPartTimer()
+{
+	const uint64_t now = timer_us_gettime64();
+	PartSum[static_cast<size_t>(part_)] += now - PartSince;
+	PartRunning = hasOuter_;
+	PartNow = outer_;
+	PartSince = now;
+}
+
+void DrawPartsTaken(uint32_t usPerFrame[static_cast<size_t>(DrawPart::Count)], uint32_t *frames)
+{
+	*frames = PartFrames;
+	for (size_t i = 0; i < static_cast<size_t>(DrawPart::Count); i++) {
+		usPerFrame[i] = PartFrames != 0 ? static_cast<uint32_t>(PartSum[i] / PartFrames) : 0;
+		PartSum[i] = 0;
+	}
+	PartFrames = 0;
+}
+
 void PerfAdd(PerfSection section, uint64_t microseconds)
 {
 	Sum[static_cast<size_t>(section)] += microseconds;
@@ -91,6 +132,7 @@ uint32_t PerfGameFrames()
 void PerfFrameDone()
 {
 	GameFrames++;
+	PartFrames++;
 	// the work of a frame (everything but waiting for the display), averaged over a few frames
 	WorkAverage = WorkAverage == 0 ? WorkThisFrame : (WorkAverage * 7 + WorkThisFrame) / 8;
 	WorkThisFrame = 0;

@@ -880,6 +880,65 @@ PieceList ListOf(uint16_t slot)
 	return (slot & SolidFlag) != 0 ? PieceList::Solid : PieceList::PunchThrough;
 }
 
+/**
+ * Where a piece's pixel columns and rows lie on the screen, worked out once per picture fit (the
+ * same sums AddTileQuad and SubmitFloor did for every piece: four divisions and four roundings each,
+ * slow on the console's processor). Indexed by the frame's column or row plus LutFrom.
+ */
+constexpr int LutFrom = 64;
+constexpr int LutCols = LutFrom + ScreenCols + 64 + 1;
+constexpr int LutRows = LutFrom + ScreenRows + 64 + 1;
+struct FitLut {
+	int pictureLeft = -1;
+	int pictureCols = -1;
+	int fitRows = -1;
+	int fitShift = -1;
+	bool unnudged = false;
+	/** The screen squares' sums (AddTileQuad): first pixel column, and end column rounded up. */
+	int16_t binX0[LutCols];
+	int16_t binX1[LutCols];
+	int16_t binY0[LutRows];
+	int16_t binY1[LutRows];
+	/** The chip's coordinates (SubmitFloor), placed and nudged. */
+	float placeX[LutCols];
+	float placeY[LutRows];
+};
+FitLut Lut;
+
+void UpdateFitLut()
+{
+	if (Lut.pictureLeft == PictureLeft && Lut.pictureCols == PictureCols && Lut.fitRows == FitRows && Lut.fitShift == FitShift && Lut.unnudged == FitUnnudged)
+		return;
+	Lut.pictureLeft = PictureLeft;
+	Lut.pictureCols = PictureCols;
+	Lut.fitRows = FitRows;
+	Lut.fitShift = FitShift;
+	Lut.unnudged = FitUnnudged;
+	const int topRow = (ScreenRows - FitRows) / 2 + FitShift;
+	for (int i = 0; i < LutCols; i++) {
+		const int x = i - LutFrom;
+		Lut.binX0[i] = static_cast<int16_t>(PictureLeft + x * PictureCols / ScreenCols);
+		Lut.binX1[i] = static_cast<int16_t>(PictureLeft + (x * PictureCols + ScreenCols - 1) / ScreenCols);
+	}
+	for (int i = 0; i < LutRows; i++) {
+		const int y = i - LutFrom;
+		Lut.binY0[i] = static_cast<int16_t>(topRow + y * FitRows / ScreenRows);
+		Lut.binY1[i] = static_cast<int16_t>(topRow + (y * FitRows + ScreenRows - 1) / ScreenRows);
+	}
+	// (see SubmitFloor)
+	const float scaleX = static_cast<float>(PictureCols) / ScreenCols;
+	const float scaleY = static_cast<float>(FitRows) / ScreenRows;
+	const float left = static_cast<float>(PictureLeft);
+	const float top = static_cast<float>(topRow);
+	const bool fitted = scaleX != 1.0f || scaleY != 1.0f;
+	const float nudge = !fitted ? ChipNudge : (FitUnnudged ? 0.0f : FitNudge);
+	const auto place = [fitted](float at) { return fitted ? std::floor(at + 0.5f) : at; };
+	for (int i = 0; i < LutCols; i++)
+		Lut.placeX[i] = place(left + static_cast<float>(i - LutFrom) * scaleX) - nudge;
+	for (int i = 0; i < LutRows; i++)
+		Lut.placeY[i] = place(top + static_cast<float>(i - LutFrom) * scaleY) - nudge;
+}
+
 /** @param list the pieces that go on that list of the chip's */
 void SubmitFloor(PieceList list)
 {
@@ -891,10 +950,6 @@ void SubmitFloor(PieceList list)
 		pvr_prim(RedNow ? &SolidHeaderRed : &SolidHeader, sizeof(SolidHeader));
 	else
 		pvr_prim(RedNow ? &FloorHeaderRed : &FloorHeader, sizeof(FloorHeader));
-	const float scaleX = static_cast<float>(PictureCols) / ScreenCols;
-	const float scaleY = static_cast<float>(FitRows) / ScreenRows;
-	const float left = static_cast<float>(PictureLeft);
-	const float top = static_cast<float>((ScreenRows - FitRows) / 2 + FitShift);
 	// A squeezed or narrowed picture puts tile edges between screen pixels, and a pixel just
 	// inside an edge then takes its colour from the very edge of the tile's texture; a real
 	// console may round that into the tile stored next to it in the atlas: one-line streaks of
@@ -906,9 +961,8 @@ void SubmitFloor(PieceList list)
 	// as at the picture's own size, changed which texel rows the squeezed tiles leave out enough
 	// to make them shimmer while walking (emulator, same walk: 2-6 times the one-frame pixels);
 	// an eighth was about even with disc 10 there.
-	const bool fitted = scaleX != 1.0f || scaleY != 1.0f;
-	const float nudge = !fitted ? ChipNudge : (FitUnnudged ? 0.0f : FitNudge);
-	const auto place = [fitted](float at) { return fitted ? std::floor(at + 0.5f) : at; };
+	// (the sums themselves: UpdateFitLut)
+	UpdateFitLut();
 	pvr_sprite_txr_t quad {};
 	quad.flags = PVR_CMD_VERTEX_EOL;
 	for (int i = 0; i < NumFloorQuads; i++) {
@@ -917,10 +971,24 @@ void SubmitFloor(PieceList list)
 			continue;
 		q.slot &= SlotMask;
 		quad.az = quad.bz = quad.cz = 1.0f + static_cast<float>(q.order) * (1.0f / 4096);
-		const float x0 = place(left + static_cast<float>(q.x) * scaleX) - nudge;
-		const float y0 = place(top + static_cast<float>(q.y) * scaleY) - nudge;
-		const float x1 = place(left + static_cast<float>(q.x + TileSize) * scaleX) - nudge;
-		const float y1 = place(top + static_cast<float>(q.y + TileSize) * scaleY) - nudge;
+		const float x0 = Lut.placeX[q.x + LutFrom];
+		const float y0 = Lut.placeY[q.y + LutFrom];
+		const float x1 = Lut.placeX[q.x + TileSize + LutFrom];
+		const float y1 = Lut.placeY[q.y + TileSize + LutFrom];
+		if (ChipCheckTextures) {
+			// (test: the tables give what the sums give)
+			const float scaleX = static_cast<float>(PictureCols) / ScreenCols;
+			const float scaleY = static_cast<float>(FitRows) / ScreenRows;
+			const float left = static_cast<float>(PictureLeft);
+			const float top = static_cast<float>((ScreenRows - FitRows) / 2 + FitShift);
+			const bool fitted = scaleX != 1.0f || scaleY != 1.0f;
+			const float nudge = !fitted ? ChipNudge : (FitUnnudged ? 0.0f : FitNudge);
+			const auto place = [fitted](float at) { return fitted ? std::floor(at + 0.5f) : at; };
+			FrameSkipWrong += x0 != place(left + static_cast<float>(q.x) * scaleX) - nudge ? 1 : 0;
+			FrameSkipWrong += y0 != place(top + static_cast<float>(q.y) * scaleY) - nudge ? 1 : 0;
+			FrameSkipWrong += x1 != place(left + static_cast<float>(q.x + TileSize) * scaleX) - nudge ? 1 : 0;
+			FrameSkipWrong += y1 != place(top + static_cast<float>(q.y + TileSize) * scaleY) - nudge ? 1 : 0;
+		}
 		const float u0 = static_cast<float>((q.slot & 31) * 32) / FloorAtlasWidth;
 		const float v0 = static_cast<float>((q.slot >> 5) * 32) / FloorAtlasHeight;
 		const float u1 = u0 + 32.0f / FloorAtlasWidth;
@@ -1426,6 +1494,41 @@ unsigned ChipFrameSkipWrong()
 	return FrameSkipWrong;
 }
 
+void ChipClearView(uint8_t *pixels, int pitch, int width, int height)
+{
+	// The texture the last frame went into holds what the game's frame holds now (both rows marked
+	// for both textures); a 16x8 piece known to be all key there is all key in the frame still.
+	const int last = (ChipTarget + NumChipTextures - 1) % NumChipTextures;
+	if (!ChipOn || width != ScreenCols || ChipWholeFrame) {
+		for (int y = 0; y < height; y++)
+			std::memset(pixels + y * pitch, ChipKeyColour, width);
+		return;
+	}
+	for (int group = 0; group * 8 < height; group++) {
+		const uint64_t allKey = ChipKeyPieces[last][group];
+		const int rowEnd = std::min(group * 8 + 8, height);
+		int piece = 0;
+		while (piece < ScreenCols / 16) {
+			if (((allKey >> piece) & 1) != 0) {
+				piece++;
+				continue;
+			}
+			const int from = piece;
+			while (piece < ScreenCols / 16 && ((allKey >> piece) & 1) == 0)
+				piece++;
+			for (int y = group * 8; y < rowEnd; y++)
+				std::memset(pixels + y * pitch + from * 16, ChipKeyColour, (piece - from) * 16);
+		}
+	}
+	if (ChipCheckTextures) {
+		// (test: the whole view must be key colour now)
+		for (int y = 0; y < height; y++) {
+			for (int x = 0; x < width; x++)
+				FrameSkipWrong += pixels[y * pitch + x] != ChipKeyColour ? 1 : 0;
+		}
+	}
+}
+
 bool ChipRedBack(const uint8_t *table, bool keepCycling)
 {
 	if (!ChipOn || NumFloorQuads == 0)
@@ -1466,6 +1569,7 @@ void ChipFloorBegin(int scale, int offsetX, const void *frameSurface)
 	std::memset(ChipTouched, 0, sizeof(ChipTouched));
 	std::memset(ChipWallCounts, 0, sizeof(ChipWallCounts));
 	FloorFrame++;
+	UpdateFitLut();
 }
 
 /**
@@ -1610,12 +1714,19 @@ bool AddTileQuad(int slot, int x, int y, unsigned order, bool seeThrough = false
 	}
 	if (x <= -TileSize || y <= -TileSize || x >= ScreenCols || y >= ScreenRows)
 		return true; // out of the view: nothing to draw
-	// the screen squares it touches, as SubmitFloor will place it
-	const int top = (ScreenRows - FitRows) / 2 + FitShift;
-	const int x0 = PictureLeft + x * PictureCols / ScreenCols;
-	const int x1 = PictureLeft + ((x + TileSize) * PictureCols + ScreenCols - 1) / ScreenCols;
-	const int y0 = top + y * FitRows / ScreenRows;
-	const int y1 = top + ((y + TileSize) * FitRows + ScreenRows - 1) / ScreenRows;
+	// the screen squares it touches, as SubmitFloor will place it (tables made in ChipFloorBegin)
+	const int x0 = Lut.binX0[x + LutFrom];
+	const int x1 = Lut.binX1[x + TileSize + LutFrom];
+	const int y0 = Lut.binY0[y + LutFrom];
+	const int y1 = Lut.binY1[y + TileSize + LutFrom];
+	if (ChipCheckTextures) {
+		// (test: the tables give what the sums give)
+		const int top = (ScreenRows - FitRows) / 2 + FitShift;
+		FrameSkipWrong += x0 != PictureLeft + x * PictureCols / ScreenCols ? 1 : 0;
+		FrameSkipWrong += x1 != PictureLeft + ((x + TileSize) * PictureCols + ScreenCols - 1) / ScreenCols ? 1 : 0;
+		FrameSkipWrong += y0 != top + y * FitRows / ScreenRows ? 1 : 0;
+		FrameSkipWrong += y1 != top + ((y + TileSize) * FitRows + ScreenRows - 1) / ScreenRows ? 1 : 0;
+	}
 	if (x1 <= 0 || y1 <= 0 || x0 >= ScreenCols || y0 >= ScreenRows)
 		return true; // off the screen: nothing to draw
 	int col0, row0, col1, row1;

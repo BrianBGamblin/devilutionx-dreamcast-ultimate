@@ -196,6 +196,11 @@ unsigned ChipFrameSquares();
 /** Test (script `X 8`): pixels besides the key colour found in squares the frame was left out of, in all. */
 unsigned ChipFrameSkipWrong();
 /**
+ * Fills the view with the key colour for a new frame, leaving out the 16x8 pieces the last frame
+ * already had all key (known from copying it to the chip). The view's top left is the frame's.
+ */
+void ChipClearView(uint8_t *pixels, int pitch, int width, int height);
+/**
  * Pause and death redden the view through `table` (colours below 32 kept when `keepCycling`).
  * @return true: the chip's tiles are in this frame and will be reddened by the chip; the caller
  * leaves the key colour as it is
