@@ -28,6 +28,10 @@ if(DC_MEMTRACK)
   add_link_options(-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=memalign,--wrap=free)
 endif()
 
+# KOS's pvr_init/pvr_shutdown clear all of video memory (vid_empty): every clear is reported
+# (dc_diag.cpp), since the video-memory heap's contents would be lost with it.
+add_link_options(-Wl,--wrap=vid_empty)
+
 # Diagnostic build: catch misaligned 16/32-bit accesses, which crash a real SH4 and pass
 # unnoticed in emulators (dc_aligncheck.c). Everything compiled here gets the check.
 option(DC_ALIGNCHECK "Trap misaligned memory accesses" OFF)

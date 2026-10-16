@@ -6,6 +6,7 @@
 #ifdef __DREAMCAST__
 
 #include "dc_diag.hpp"
+#include "dc_vram_heap.hpp"
 
 #include <cstdarg>
 #include <cstdint>
@@ -496,5 +497,13 @@ void SpeedReportShow(bool wait)
 
 } // namespace dc
 } // namespace devilution
+
+extern "C" void __real_vid_empty(void);
+/** KOS clears all of video memory in pvr_init and pvr_shutdown: say so, with what the heap held. */
+extern "C" void __wrap_vid_empty(void)
+{
+	std::printf("VID_EMPTY all of video memory cleared, heap in use %u bytes\n", static_cast<unsigned>(devilution::dc::GetVramHeapStats().used));
+	__real_vid_empty();
+}
 
 #endif
