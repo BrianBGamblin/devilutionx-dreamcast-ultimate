@@ -515,8 +515,9 @@ void PumpInputScript()
 					unsigned shown = 0;
 					unsigned made = 0;
 					unsigned spriteRefused = 0;
-					ChipSpriteStats(&shown, &made, &spriteRefused);
-					std::printf("SPRITES by the chip: %u in this frame; since the last line %u pictures made, %u sprites left to the processor\n", shown, made, spriteRefused);
+					unsigned why[4] {};
+					ChipSpriteStats(&shown, &made, &spriteRefused, why);
+					std::printf("SPRITES by the chip: %u in this frame; since the last line %u pictures made, %u sprites left to the processor (too large %u, over painted %u, square full %u, no cell %u)\n", shown, made, spriteRefused, why[0], why[1], why[2], why[3]);
 				}
 				std::printf("SOLID pieces on the chip's solid list: %u of the %u in this frame; game's frame drawn in %u of 300 screen squares (check: %u pixels wrongly left out)\n", ChipSolidCount(), quads, ChipFrameSquares(), ChipFrameSkipWrong());
 				unsigned slotChanged = 0;

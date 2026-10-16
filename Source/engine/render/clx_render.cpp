@@ -621,11 +621,20 @@ void ClxDrawWithLightmap(const Surface &out, Point position, ClxSprite clx, cons
 
 void ClxDrawBlended(const Surface &out, Point position, ClxSprite clx)
 {
+#ifdef __DREAMCAST__
+	// (blended by the processor, it would mix with the key colour where the chip draws what is behind)
+	if (dc::ChipSpritesNow && dc::ChipSprite(out.region.x, out.region.y, out.w(), out.h(), position.x, position.y, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), nullptr, true))
+		return;
+#endif
 	DoRenderBackwards(out, position, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), BlitBlended {});
 }
 
 void ClxDrawBlendedTRN(const Surface &out, Point position, ClxSprite clx, const uint8_t *trn)
 {
+#ifdef __DREAMCAST__
+	if (dc::ChipSpritesNow && dc::ChipSprite(out.region.x, out.region.y, out.w(), out.h(), position.x, position.y, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), trn, true))
+		return;
+#endif
 	DoRenderBackwards(out, position, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), BlitBlendedWithMap { trn });
 }
 

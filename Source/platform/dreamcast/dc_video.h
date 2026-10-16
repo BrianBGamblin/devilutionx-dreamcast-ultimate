@@ -231,14 +231,15 @@ extern const uint8_t *ChipSpriteSecondTable;
 /**
  * @param out, position as for ClxDraw (bottom left of the sprite)
  * @param trn the colour table, or nullptr
+ * @param blended at half strength over what lies behind it (ClxDrawBlended)
  * @return false: draw it the usual way (too large, no room in the texture or in the chip's lists)
  */
-bool ChipSprite(int outX, int outY, int outW, int outH, int x, int y, const uint8_t *pixelData, size_t pixelDataSize, unsigned width, unsigned height, const uint8_t *trn);
+bool ChipSprite(int outX, int outY, int outW, int outH, int x, int y, const uint8_t *pixelData, size_t pixelDataSize, unsigned width, unsigned height, const uint8_t *trn, bool blended = false);
 /** Test switch (script `X 512`): sprites painted by the processor, as before. */
 void SetChipSpritesWanted(bool wanted);
 bool ChipSpritesWanted();
 /** Sprites on the chip in the frame being made, pictures made since the last call, sprites refused since the last call. */
-void ChipSpriteStats(unsigned *shown, unsigned *made, unsigned *refused);
+void ChipSpriteStats(unsigned *shown, unsigned *made, unsigned *refused, unsigned why[4]);
 /** For test output, since the start: pieces whose slot held another tile, textures found changed, frames that found dithering on. */
 void ChipCheckStats(unsigned *slotChanged, unsigned *textureChanged, unsigned *ditherFound);
 /** @param seeThrough at half strength over what lies behind it (and then nothing is keyed out of the frame) */
