@@ -1,5 +1,6 @@
 #include "controls/modifier_hints.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -166,6 +167,18 @@ void InitModifierHints()
 	hintBox = LoadClx("data\\hintbox.clx");
 	hintBoxBackground = LoadClx("data\\hintboxbackground.clx");
 	hintIcons = LoadClx("data\\hinticons.clx");
+#ifdef __DREAMCAST__
+	// With the video chip drawing the dungeon, colour 255 (white) in the frame means "the chip's
+	// tile shows here": these white icons came out black over the dungeon (Brian, disc 11). Colour
+	// 240 is 243,243,243 in every level's palette.
+	std::array<uint8_t, 256> whiteToNearWhite;
+	for (int i = 0; i < 256; i++)
+		whiteToNearWhite[i] = static_cast<uint8_t>(i);
+	whiteToNearWhite[255] = 240;
+	ClxApplyTrans(ClxSpriteList { *hintBox }, whiteToNearWhite.data());
+	ClxApplyTrans(ClxSpriteList { *hintBoxBackground }, whiteToNearWhite.data());
+	ClxApplyTrans(ClxSpriteList { *hintIcons }, whiteToNearWhite.data());
+#endif
 }
 
 void FreeModifierHints()
