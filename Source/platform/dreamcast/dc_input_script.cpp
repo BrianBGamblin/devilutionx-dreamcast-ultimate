@@ -508,6 +508,7 @@ void PumpInputScript()
 				ChipWallStats(&walls, &binRefused);
 				std::printf("FLOOR by the chip: %u triangles in this frame; since the last line %u tiles made, %u triangles refused; key-colour pixels in the frame %u\n",
 				    quads - walls, uploads, refused, CountKeyPixels(GlobalBackBuffer().surface));
+				std::printf("SOLID pieces on the chip's solid list: %u of the %u in this frame; game's frame drawn in %u of 300 screen squares (check: %u pixels wrongly left out)\n", ChipSolidCount(), quads, ChipFrameSquares(), ChipFrameSkipWrong());
 				unsigned slotChanged = 0;
 				unsigned textureChanged = 0;
 				unsigned ditherFound = 0;
@@ -630,7 +631,7 @@ void PumpInputScript()
 			TestRevealMap(entry.code);
 			entry.done = true;
 		} else if (entry.type == 'X') {
-			// chip parts while playing (not `W`: that is the third controller): 1 walls by the processor, 2 floor too, 4 the frame copied whole, 32 videos the old way, 64 fitted pictures placed as on disc 10
+			// chip parts while playing (not `W`: that is the third controller): 1 walls by the processor, 2 floor too, 4 the frame copied whole, 32 videos the old way, 64 fitted pictures placed as on disc 10, 128 no solid list (everything punch-through), 256 the frame over the whole picture
 			SetChipWallsWanted((entry.code & 1) == 0);
 			SetChipFloorWanted((entry.code & 2) == 0);
 			SetChipWholeUpload((entry.code & 4) != 0);
@@ -638,6 +639,8 @@ void PumpInputScript()
 			SetChipFewWays((entry.code & 16) != 0);
 			SetChipVideoWanted((entry.code & 32) == 0);
 			SetChipFitUnnudged((entry.code & 64) != 0);
+			SetChipSolidWanted((entry.code & 128) == 0);
+			SetChipWholeFrame((entry.code & 256) != 0);
 			std::printf("CHIPPARTS t=%u %d\n", static_cast<unsigned>(now), entry.code);
 			entry.done = true;
 		} else if (entry.type == 'E') {

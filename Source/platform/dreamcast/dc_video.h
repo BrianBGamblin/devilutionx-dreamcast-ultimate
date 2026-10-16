@@ -185,6 +185,16 @@ void SetChipCheckTextures(bool check);
 void SetChipFewWays(bool few);
 /** Test switch: a fitted picture placed as on disc 10 (whole pixels, no quarter-pixel nudge). */
 void SetChipFitUnnudged(bool unnudged);
+/** Test switch: pieces with no key colour on the chip's solid list (or all punch-through, as before). */
+void SetChipSolidWanted(bool wanted);
+/** Pieces on the chip's solid list in the frame being made. */
+unsigned ChipSolidCount();
+/** Test switch: the game's frame over the whole picture (or only where it holds more than the key colour). */
+void SetChipWholeFrame(bool whole);
+/** The chip's 32x32 screen squares the game's frame was drawn in, last frame (of 300). */
+unsigned ChipFrameSquares();
+/** Test (script `X 8`): pixels besides the key colour found in squares the frame was left out of, in all. */
+unsigned ChipFrameSkipWrong();
 /** Test switch: videos the old way (doubled by the processor, the whole frame copied). */
 void SetChipVideoWanted(bool wanted);
 /**

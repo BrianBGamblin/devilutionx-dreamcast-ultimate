@@ -707,14 +707,31 @@ constexpr int MaxFloorQuads = 1500;
 constexpr int BinLimit = 28;
 /** The same for the list of see-through pieces (PVR_BINSIZE_16). */
 constexpr int BinLimitSeeThrough = 13;
+/** The same for the list of solid pieces (PVR_BINSIZE_16). */
+constexpr int BinLimitSolid = 13;
 /** In FloorQuad::slot: a see-through piece. */
 constexpr uint16_t SeeThroughFlag = 0x8000;
+/**
+ * In FloorQuad::slot: a piece with no key colour in it, on the chip's list of solid polygons. The
+ * chip works out first which solid piece is in front at each pixel and colours only that one;
+ * every piece on the punch-through list (the key colour see-through) is coloured to learn where
+ * it is see-through, layer after layer.
+ */
+constexpr uint16_t SolidFlag = 0x4000;
+constexpr uint16_t SlotMask = 0x03FF;
+enum class PieceList : uint8_t {
+	Solid,
+	PunchThrough,
+	SeeThrough,
+};
 constexpr int BinCols = ScreenCols / 32;
 constexpr int BinRows = ScreenRows / 32;
 struct FloorSlot {
 	const uint8_t *src;
 	const uint8_t *tbl;
 	uint32_t usedInFrame;
+	/** No key colour in the stored texture (ChipFloorStore). */
+	bool solid;
 };
 struct FloorQuad {
 	int16_t x;
@@ -767,6 +784,17 @@ uint32_t FloorFrame = 1;
 constexpr uint32_t FramesKept = 2;
 bool FloorWanted = true;
 pvr_sprite_hdr_t FloorHeader;
+pvr_sprite_hdr_t SolidHeader;
+int NumSolidQuads = 0;
+unsigned SolidQuadsShown = 0;
+/** Test switch (script `X 128` turns it off): pieces with no key colour on the solid list. */
+bool SolidWanted = true;
+/** Test switch (script `X 256`): the game's frame drawn over the whole picture, as before. */
+bool ChipWholeFrame = false;
+/** The chip's screen squares the game's frame was drawn in, last frame (of 300). */
+int FrameSquaresDrawn = 0;
+/** Test (with ChipCheckTextures): pixels besides the key colour in squares the frame was left out of. */
+unsigned FrameSkipWrong = 0;
 /** Where each pixel of a 32x32 tile goes in the chip's pixel order. */
 uint16_t TileTwiddle[32 * 32];
 alignas(32) uint8_t TileScratch[32 * 32];
@@ -775,7 +803,8 @@ unsigned FloorRefused = 0;
 bool WallsWanted = true;
 unsigned WallOrder = 0;
 unsigned BinRefused = 0;
-uint8_t BinCount[2][BinRows][BinCols];
+/** Pieces in each screen square's list: [0] punch-through, [1] blended, [2] solid. */
+uint8_t BinCount[3][BinRows][BinCols];
 int NumSeeThroughQuads = 0;
 pvr_sprite_hdr_t SeeThroughHeader;
 /** With Zoom the game draws the view at half size and enlarges it: tiles are 64x64 on the screen. */
@@ -834,13 +863,22 @@ void SubmitDarkBoxes()
 	}
 }
 
-/** @param seeThrough the see-through pieces (the chip's list of blended polygons) or all the others */
-void SubmitFloor(bool seeThrough)
+PieceList ListOf(uint16_t slot)
+{
+	if ((slot & SeeThroughFlag) != 0)
+		return PieceList::SeeThrough;
+	return (slot & SolidFlag) != 0 ? PieceList::Solid : PieceList::PunchThrough;
+}
+
+/** @param list the pieces that go on that list of the chip's */
+void SubmitFloor(PieceList list)
 {
 	if (NumFloorQuads == 0)
 		return;
-	if (seeThrough)
+	if (list == PieceList::SeeThrough)
 		pvr_prim(&SeeThroughHeader, sizeof(SeeThroughHeader));
+	else if (list == PieceList::Solid)
+		pvr_prim(&SolidHeader, sizeof(SolidHeader));
 	else
 		pvr_prim(&FloorHeader, sizeof(FloorHeader));
 	const float scaleX = static_cast<float>(PictureCols) / ScreenCols;
@@ -865,9 +903,9 @@ void SubmitFloor(bool seeThrough)
 	quad.flags = PVR_CMD_VERTEX_EOL;
 	for (int i = 0; i < NumFloorQuads; i++) {
 		FloorQuad q = FloorQuads[i];
-		if (((q.slot & SeeThroughFlag) != 0) != seeThrough)
+		if (ListOf(q.slot) != list)
 			continue;
-		q.slot &= static_cast<uint16_t>(~SeeThroughFlag);
+		q.slot &= SlotMask;
 		quad.az = quad.bz = quad.cz = 1.0f + static_cast<float>(q.order) * (1.0f / 4096);
 		const float x0 = place(left + static_cast<float>(q.x) * scaleX) - nudge;
 		const float y0 = place(top + static_cast<float>(q.y) * scaleY) - nudge;
@@ -976,15 +1014,15 @@ bool ChipPresent(const uint8_t *pixels)
 	}
 	for (int i = 0; i < NumFloorQuads; i++) {
 		const FloorQuad &q = FloorQuads[i];
-		const FloorSlot &held = FloorCache[q.slot & ~SeeThroughFlag];
+		const FloorSlot &held = FloorCache[q.slot & SlotMask];
 		if (held.src != q.src || held.tbl != q.tbl) {
 			if (SlotChanged++ < 20)
 				std::printf("SLOTCHANGED frame %u piece %d of %d slot %u order %u at %d,%d: was %p/%p now %p/%p\n", static_cast<unsigned>(FloorFrame), i, NumFloorQuads,
-				    static_cast<unsigned>(q.slot & ~SeeThroughFlag), static_cast<unsigned>(q.order), q.x, q.y, static_cast<const void *>(q.src), static_cast<const void *>(q.tbl),
+				    static_cast<unsigned>(q.slot & SlotMask), static_cast<unsigned>(q.order), q.x, q.y, static_cast<const void *>(q.src), static_cast<const void *>(q.tbl),
 				    static_cast<const void *>(held.src), static_cast<const void *>(held.tbl));
 		}
 		if (ChipCheckTextures) {
-			const unsigned slot = q.slot & ~SeeThroughFlag;
+			const unsigned slot = q.slot & SlotMask;
 			const uint32_t block = SpreadBits[slot >> 5] | (SpreadBits[slot & 31] << 1);
 			const auto *texels = reinterpret_cast<const uint32_t *>(static_cast<uint8_t *>(FloorAtlas) + block * 1024);
 			if (HashTexels(texels) != SlotHash[slot] && TextureChanged++ < 20)
@@ -992,8 +1030,14 @@ bool ChipPresent(const uint8_t *pixels)
 		}
 	}
 	pvr_scene_begin();
+	if (NumSolidQuads != 0) {
+		pvr_list_begin(PVR_LIST_OP_POLY);
+		SubmitFloor(PieceList::Solid);
+		pvr_list_finish();
+	}
+	SolidQuadsShown += static_cast<unsigned>(NumSolidQuads);
 	pvr_list_begin(PVR_LIST_PT_POLY);
-	SubmitFloor(false);
+	SubmitFloor(PieceList::PunchThrough);
 	// rows fromRow..toRow of the picture, the texture taken vShift lower
 	const auto band = [&](const pvr_poly_hdr_t &bandHeader, int fromRow, int toRow, float vShift) {
 		if (fromRow >= toRow)
@@ -1026,7 +1070,93 @@ bool ChipPresent(const uint8_t *pixels)
 		vertex.flags = PVR_CMD_VERTEX_EOL;
 		pvr_prim(&vertex, sizeof(vertex));
 	};
-	band(header, 0, filterFrom, 0.0f);
+	// With a floor behind it, the game's frame only where it holds something besides the key colour
+	// (ChipKeyPieces): over the rest the chip would colour every pixel only to find it see-through.
+	// One piece per run of the chip's screen squares in a row of them, so that a square's list takes
+	// at most two (its own row's, and the row below's reaching up a quarter of a pixel or onto the
+	// border), where the whole picture took one.
+	FrameSquaresDrawn = BinRows * BinCols;
+	if (keyOpen && filterFrom >= ScreenRows && !ChipWholeFrame) {
+		pvr_prim(&header, sizeof(header));
+		const float sx = static_cast<float>(PictureCols) / ScreenCols;
+		const float sy = static_cast<float>(FitRows) / ScreenRows;
+		const float nudge = fitted ? 0.0f : ChipNudge;
+		const uint64_t *keyPieces = ChipKeyPieces[target];
+		FrameSquaresDrawn = 0;
+		for (int k = 0; k < BinRows; k++) {
+			const float ys0 = std::max(32.0f * static_cast<float>(k), top);
+			const float ys1 = std::min(32.0f * static_cast<float>(k + 1), top + static_cast<float>(FitRows));
+			if (ys0 >= ys1)
+				continue;
+			const float pr0 = (ys0 - top) / sy;
+			const float pr1 = (ys1 - top) / sy;
+			// (a row more on each side: a filtered picture mixes in its neighbours)
+			const int g0 = std::max(0, static_cast<int>(pr0 - 1.0f) / 8);
+			const int g1 = std::min(ScreenRows / 8 - 1, static_cast<int>(std::ceil(pr1 + 1.0f) - 1) / 8);
+			uint64_t allKey = ~uint64_t { 0 };
+			for (int g = g0; g <= g1; g++)
+				allKey &= keyPieces[g];
+			const auto emit = [&](int colFrom, int colTo) {
+				const float xs0 = std::max(32.0f * static_cast<float>(colFrom), left);
+				const float xs1 = std::min(32.0f * static_cast<float>(colTo + 1), right);
+				const float u0 = (xs0 - left) / sx / ChipTextureWidth;
+				const float u1 = (xs1 - left) / sx / ChipTextureWidth;
+				vertex.flags = PVR_CMD_VERTEX;
+				vertex.x = xs0 - nudge;
+				vertex.y = ys0 - nudge;
+				vertex.u = u0;
+				vertex.v = pr0 / ChipTextureHeight;
+				pvr_prim(&vertex, sizeof(vertex));
+				vertex.x = xs1 - nudge;
+				vertex.u = u1;
+				pvr_prim(&vertex, sizeof(vertex));
+				vertex.x = xs0 - nudge;
+				vertex.y = ys1 - nudge;
+				vertex.u = u0;
+				vertex.v = pr1 / ChipTextureHeight;
+				pvr_prim(&vertex, sizeof(vertex));
+				vertex.x = xs1 - nudge;
+				vertex.u = u1;
+				vertex.flags = PVR_CMD_VERTEX_EOL;
+				pvr_prim(&vertex, sizeof(vertex));
+			};
+			int runStart = -1;
+			for (int c = 0; c <= BinCols; c++) {
+				bool needed = false;
+				if (c < BinCols) {
+					const float xs0 = std::max(32.0f * static_cast<float>(c), left);
+					const float xs1 = std::min(32.0f * static_cast<float>(c + 1), right);
+					if (xs0 < xs1) {
+						const int p0 = std::max(0, static_cast<int>((xs0 - left) / sx - 1.0f) / 16);
+						const int p1 = std::min(ScreenCols / 16 - 1, static_cast<int>(std::ceil((xs1 - left) / sx + 1.0f) - 1) / 16);
+						for (int p = p0; p <= p1 && !needed; p++)
+							needed = ((allKey >> p) & 1) == 0;
+					}
+				}
+				if (!needed && ChipCheckTextures && c < BinCols) {
+					// (test: a square left out must hold nothing but the key colour, a pixel around it included)
+					const int px0 = std::max(0, static_cast<int>((std::max(32.0f * static_cast<float>(c), left) - left) / sx) - 1);
+					const int px1 = std::min(ScreenCols, static_cast<int>(std::ceil((std::min(32.0f * static_cast<float>(c + 1), right) - left) / sx)) + 1);
+					const int py0 = std::max(0, static_cast<int>(pr0) - 1);
+					const int py1 = std::min(ScreenRows, static_cast<int>(std::ceil(pr1)) + 1);
+					for (int py = py0; py < py1; py++) {
+						for (int px = px0; px < px1; px++)
+							FrameSkipWrong += pixels[py * ScreenCols + px] != ChipKeyColour ? 1 : 0;
+					}
+				}
+				if (needed) {
+					FrameSquaresDrawn++;
+					if (runStart < 0)
+						runStart = c;
+				} else if (runStart >= 0) {
+					emit(runStart, c - 1);
+					runStart = -1;
+				}
+			}
+		}
+	} else {
+		band(header, 0, filterFrom, 0.0f);
+	}
 	// (the last row has no row below it: it would mix with whatever lies past the picture)
 	if (filterFrom < ScreenRows) {
 		band(filterHeader, filterFrom, ScreenRows - 1, filterShift);
@@ -1054,7 +1184,7 @@ bool ChipPresent(const uint8_t *pixels)
 	if (NumSeeThroughQuads != 0 || NumDarkBoxes != 0) {
 		pvr_list_begin(PVR_LIST_TR_POLY);
 		if (NumSeeThroughQuads != 0)
-			SubmitFloor(true);
+			SubmitFloor(PieceList::SeeThrough);
 		SubmitDarkBoxes();
 		pvr_list_finish();
 	}
@@ -1253,6 +1383,31 @@ void SetChipFitUnnudged(bool unnudged)
 	FitUnnudged = unnudged;
 }
 
+void SetChipSolidWanted(bool wanted)
+{
+	SolidWanted = wanted;
+}
+
+unsigned ChipSolidCount()
+{
+	return static_cast<unsigned>(NumSolidQuads);
+}
+
+void SetChipWholeFrame(bool whole)
+{
+	ChipWholeFrame = whole;
+}
+
+unsigned ChipFrameSquares()
+{
+	return static_cast<unsigned>(FrameSquaresDrawn);
+}
+
+unsigned ChipFrameSkipWrong()
+{
+	return FrameSkipWrong;
+}
+
 void SetChipVideoWanted(bool wanted)
 {
 	DisableChipVideo = !wanted;
@@ -1278,6 +1433,7 @@ void ChipFloorBegin(int scale, int offsetX, const void *frameSurface)
 	BoxSurface = frameSurface;
 	NumFloorQuads = 0;
 	NumSeeThroughQuads = 0;
+	NumSolidQuads = 0;
 	WallOrder = 0;
 	std::memset(BinCount, 0, sizeof(BinCount));
 	std::memset(ChipTouched, 0, sizeof(ChipTouched));
@@ -1338,6 +1494,7 @@ void ChipFloorReset()
 	BoxSurface = nullptr;
 	NumFloorQuads = 0;
 	NumSeeThroughQuads = 0;
+	NumSolidQuads = 0;
 	std::memset(FloorCache, 0, sizeof(FloorCache));
 	// (the palette entry of the key colour depends on whether there is a floor)
 	PaletteChanged = true;
@@ -1397,12 +1554,16 @@ int ChipFloorSlot(const uint8_t *src, const uint8_t *tbl, bool *needsPixels)
 
 void ChipFloorStore(int slot, const uint8_t *pixels, int pitch)
 {
+	bool solid = true;
 	for (int y = 0; y < 32; y++) {
 		const uint8_t *row = pixels + y * pitch;
 		const uint16_t *to = &TileTwiddle[y * 32];
-		for (int x = 0; x < 32; x++)
+		for (int x = 0; x < 32; x++) {
 			TileScratch[to[x]] = row[x];
+			solid = solid && row[x] != ChipKeyColour;
+		}
 	}
+	FloorCache[slot].solid = solid;
 	// A 32x32 square on a 32-pixel grid is one run of 1024 bytes in the chip's pixel order.
 	const uint32_t block = SpreadBits[slot >> 5] | (SpreadBits[slot & 31] << 1);
 	sq_cpy(static_cast<uint8_t *>(FloorAtlas) + block * 1024, TileScratch, 1024);
@@ -1432,6 +1593,26 @@ bool AddTileQuad(int slot, int x, int y, unsigned order, bool seeThrough = false
 		return true; // off the screen: nothing to draw
 	int col0, row0, col1, row1;
 	BinSpan(x0, y0, x1, y1, col0, row0, col1, row1);
+	const auto roomIn = [&](uint8_t (*count)[BinCols], int limit) {
+		for (int row = row0; row <= row1; row++) {
+			for (int col = col0; col <= col1; col++) {
+				if (count[row][col] >= limit)
+					return false;
+			}
+		}
+		return true;
+	};
+	// a piece with no key colour goes on the solid list while its squares there have room
+	if (!seeThrough && SolidWanted && FloorCache[slot].solid && roomIn(BinCount[2], BinLimitSolid)) {
+		for (int row = row0; row <= row1; row++) {
+			for (int col = col0; col <= col1; col++)
+				BinCount[2][row][col]++;
+		}
+		NumSolidQuads++;
+		const FloorSlot &held = FloorCache[slot];
+		FloorQuads[NumFloorQuads++] = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot | SolidFlag), static_cast<uint16_t>(order), held.src, held.tbl };
+		return true;
+	}
 	uint8_t (*const count)[BinCols] = BinCount[seeThrough ? 1 : 0];
 	const int limit = seeThrough ? BinLimitSeeThrough : BinLimit;
 	for (int row = row0; row <= row1; row++) {
@@ -1450,7 +1631,7 @@ bool AddTileQuad(int slot, int x, int y, unsigned order, bool seeThrough = false
 		slot |= SeeThroughFlag;
 		NumSeeThroughQuads++;
 	}
-	const FloorSlot &held = FloorCache[slot & ~SeeThroughFlag];
+	const FloorSlot &held = FloorCache[slot & SlotMask];
 	FloorQuads[NumFloorQuads++] = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot), static_cast<uint16_t>(order), held.src, held.tbl };
 	return true;
 }
@@ -1513,9 +1694,9 @@ bool StartVideoChip()
 		InitStreamBuffers();
 		return false;
 	}
-	// One list (solid polygons) in the smallest bins and a small vertex buffer: one rectangle a frame.
 	pvr_init_params_t params {};
-	params.opb_sizes[PVR_LIST_OP_POLY] = PVR_BINSIZE_8;
+	// tile and wall pieces with no key colour in them
+	params.opb_sizes[PVR_LIST_OP_POLY] = PVR_BINSIZE_16;
 	params.opb_sizes[PVR_LIST_PT_POLY] = PVR_BINSIZE_32;
 	// see-through wall pieces, blended in the order they are handed over
 	params.opb_sizes[PVR_LIST_TR_POLY] = PVR_BINSIZE_16;
@@ -1569,6 +1750,10 @@ bool StartVideoChip()
 		    FloorAtlasWidth, FloorAtlasHeight, FloorAtlas, PVR_FILTER_NEAREST);
 		floorContext.gen.culling = PVR_CULLING_NONE;
 		pvr_sprite_compile(&FloorHeader, &floorContext);
+		pvr_sprite_cxt_txr(&floorContext, PVR_LIST_OP_POLY, PVR_TXRFMT_PAL8BPP | PVR_TXRFMT_8BPP_PAL(0),
+		    FloorAtlasWidth, FloorAtlasHeight, FloorAtlas, PVR_FILTER_NEAREST);
+		floorContext.gen.culling = PVR_CULLING_NONE;
+		pvr_sprite_compile(&SolidHeader, &floorContext);
 		// the same tiles at half strength over what the chip has drawn so far
 		pvr_sprite_cxt_txr(&floorContext, PVR_LIST_TR_POLY, PVR_TXRFMT_PAL8BPP | PVR_TXRFMT_8BPP_PAL(0),
 		    FloorAtlasWidth, FloorAtlasHeight, FloorAtlas, PVR_FILTER_NEAREST);
