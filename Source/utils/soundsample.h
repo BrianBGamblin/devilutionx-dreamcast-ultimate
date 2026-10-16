@@ -20,6 +20,7 @@ class Stream;
 #ifdef __DREAMCAST__
 /** Sounds may be FLAC files: <name>.flac is looked for before <name>.wav. */
 #define DEVILUTIONX_FLAC_AUDIO
+#include "platform/dreamcast/dc_aica_voices.hpp"
 #endif
 
 namespace devilution {
@@ -112,7 +113,21 @@ public:
 	 */
 	int GetLength() const;
 
+#ifdef __DREAMCAST__
+	/** Played by the sound chip's own voices (dc_aica_voices.hpp): a second play is another voice, not a copy of the sample. */
+	[[nodiscard]] bool PlaysOnChip() const
+	{
+		return chip_.has();
+	}
+#endif
+
 private:
+#ifdef __DREAMCAST__
+	dc::ChipSoundHandle chip_;
+	/** For the chip: total level (0.375 dB steps) and pan (3 dB steps), from SetVolume and SetStereoPosition. */
+	int chipAttenuation_ = 0;
+	int chipPan_ = 0;
+#endif
 	// Non-streaming audio fields:
 	ArraySharedPtr<std::uint8_t> file_data_;
 	std::size_t file_data_size_;

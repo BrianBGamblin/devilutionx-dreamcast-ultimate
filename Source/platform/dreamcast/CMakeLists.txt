@@ -18,6 +18,7 @@ add_devilutionx_object_library(libdevilutionx_dreamcast
   dc_memtrack.c
   dc_aligncheck.c
   dc_video.cpp
+  dc_aica_voices.cpp
   dc_init.cpp
   dc_diag.cpp
   dc_input_script.cpp

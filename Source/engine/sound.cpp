@@ -254,7 +254,12 @@ void snd_play_snd(TSnd *pSnd, int lVolume, int lPan, int userVolume)
 	}
 
 	SoundSample *sound = &pSnd->DSB;
+#ifdef __DREAMCAST__
+	// (on the sound chip a second play is simply another voice)
+	if (sound->IsPlaying() && !sound->PlaysOnChip()) {
+#else
 	if (sound->IsPlaying()) {
+#endif
 		sound = DuplicateSound(*sound);
 		if (sound == nullptr)
 			return;
@@ -330,6 +335,10 @@ void snd_init()
 	LogVerbose(LogCategory::Audio, "Aulib sampleRate={} channels={} frameSize={} format={:#x}",
 	    Aulib::sampleRate(), Aulib::channelCount(), Aulib::frameSize(), Aulib::sampleFormat());
 #endif
+#ifdef __DREAMCAST__
+	// (after SDL's audio has started: it clears the sound chip's memory)
+	dc::ChipVoicesInit();
+#endif
 
 	duplicateSoundsMutex.emplace();
 	gbSndInited = true;
@@ -342,6 +351,9 @@ void snd_deinit()
 		const AudioOptions &audioOptions = GetOptions().Audio;
 		SDL_CloseAudioDevice(audioOptions.device.id());
 #else
+#ifdef __DREAMCAST__
+		dc::ChipVoicesShutdown();
+#endif
 		Aulib::quit();
 #endif
 		duplicateSoundsMutex = std::nullopt;

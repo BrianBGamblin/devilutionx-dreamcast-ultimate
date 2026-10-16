@@ -1,7 +1,9 @@
 #include "utils/soundsample.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstdint>
 #include <string_view>
 #include <utility>
@@ -134,6 +136,10 @@ void SoundSample::SetFinishCallback(Aulib::Stream::Callback &&callback)
 
 void SoundSample::Stop()
 {
+#ifdef __DREAMCAST__
+	if (chip_.has())
+		dc::ChipSoundStop(chip_.get());
+#endif
 #ifndef USE_SDL3
 	stream_->stop();
 #endif
@@ -167,6 +173,9 @@ void SoundSample::Unmute()
 
 void SoundSample::Release()
 {
+#ifdef __DREAMCAST__
+	chip_.reset();
+#endif
 #ifndef USE_SDL3
 	stream_ = nullptr;
 #endif
@@ -179,6 +188,10 @@ void SoundSample::Release()
  */
 bool SoundSample::IsPlaying()
 {
+#ifdef __DREAMCAST__
+	if (chip_.has())
+		return dc::ChipSoundIsPlaying(chip_.get());
+#endif
 #ifdef USE_SDL3
 	return false;
 #else
@@ -188,6 +201,12 @@ bool SoundSample::IsPlaying()
 
 bool SoundSample::Play(int numIterations)
 {
+#ifdef __DREAMCAST__
+	if (chip_.has()) {
+		dc::ChipSoundPlay(chip_.get(), chipAttenuation_, chipPan_, numIterations == 0);
+		return true;
+	}
+#endif
 #ifdef USE_SDL3
 	return false;
 #else
@@ -247,6 +266,11 @@ int SoundSample::SetChunk(ArraySharedPtr<std::uint8_t> fileData, std::size_t dwB
 		LogError(LogCategory::Audio, "Aulib::Stream::open (from SoundSample::SetChunk): {}", SDL_GetError());
 		return -1;
 	}
+#ifdef __DREAMCAST__
+	// a plain WAV short enough goes to the sound chip as well, which then plays it itself
+	if (!isMp3_)
+		chip_ = dc::ChipSoundHandle(dc::ChipSoundLoad(file_data_.get(), dwBytes));
+#endif
 
 	return 0;
 #endif
@@ -254,6 +278,12 @@ int SoundSample::SetChunk(ArraySharedPtr<std::uint8_t> fileData, std::size_t dwB
 
 void SoundSample::SetVolume(int logVolume, int logMin, int logMax)
 {
+#ifdef __DREAMCAST__
+	// VolumeLogToLinear's loudness as the chip's total level: millibels / 3321.9 is a power of
+	// ten in amplitude, 20 * log10 of that in decibels, 0.375 dB a step
+	const float millibels = math::Remap(static_cast<float>(logMin), static_cast<float>(logMax), MillibelMin, MillibelMax, static_cast<float>(logVolume));
+	chipAttenuation_ = std::clamp(static_cast<int>(-millibels * (20.F / VolumeScale / 0.375F) + 0.5F), 0, 255);
+#endif
 #ifndef USE_SDL3
 	stream_->setVolume(VolumeLogToLinear(logVolume, logMin, logMax));
 #endif
@@ -261,6 +291,11 @@ void SoundSample::SetVolume(int logVolume, int logMin, int logMax)
 
 void SoundSample::SetStereoPosition(int logPan)
 {
+#ifdef __DREAMCAST__
+	// the far side PanLogToLinear's way: |logPan| / 300 dB down; the chip pans in 3 dB steps
+	const int steps = std::min((std::abs(logPan) + 450) / 900, 15);
+	chipPan_ = logPan < 0 ? -steps : steps;
+#endif
 #ifndef USE_SDL3
 	stream_->setStereoPosition(PanLogToLinear(logPan));
 #endif
@@ -268,6 +303,10 @@ void SoundSample::SetStereoPosition(int logPan)
 
 int SoundSample::GetLength() const
 {
+#ifdef __DREAMCAST__
+	if (chip_.has())
+		return dc::ChipSoundLengthMs(chip_.get());
+#endif
 #ifdef USE_SDL3
 	return 0;
 #else

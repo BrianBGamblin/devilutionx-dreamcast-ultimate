@@ -2,6 +2,7 @@
 
 #include "dc_input_script.hpp"
 
+#include "dc_aica_voices.hpp"
 #include "dc_diag.hpp"
 #include "dc_extras.hpp"
 #include "controls/local_coop.hpp"
@@ -406,6 +407,8 @@ void StartHangWatchdog()
 			DcPreloadRegardless = (code & 262144) != 0;
 			// 524288: every decoded video frame folded into a checksum (VIDEO line), to compare decoders
 			VideoChecksumWanted = (code & 524288) != 0;
+			// 1048576: every sound effect mixed by the processor, none on the sound chip's own voices (as before)
+			ChipVoicesDisabled = (code & 1048576) != 0;
 			std::printf("SAFE MODE from script: vram heap %s, page flip %s\n", DisableVramHeap ? "off" : "on", DisablePageFlip ? "off" : "on");
 		}
 		if (type == 'p') {
@@ -539,6 +542,16 @@ void PumpInputScript()
 					unsigned stackPeak = 0;
 					DcBackgroundSoundStats(&loads, &lateLoads, &stackPeak);
 					std::printf("SFXBG sounds loaded in the background %u, of them too late to play %u, loader stack peak %u\n", loads, lateLoads, stackPeak);
+					unsigned busy = 0;
+					unsigned plays = 0;
+					unsigned stolen = 0;
+					unsigned chipLoaded = 0;
+					unsigned chipRefused = 0;
+					unsigned usedKb = 0;
+					unsigned freeKb = 0;
+					ChipVoicesStats(&busy, &plays, &stolen, &chipLoaded, &chipRefused, &usedKb, &freeKb);
+					std::printf("VOICES on the sound chip: %u sounding, %u plays and %u voices taken over since the last line; sounds put there %u, refused %u; sound memory %u KB used, %u KB free\n",
+					    busy, plays, stolen, chipLoaded, chipRefused, usedKb, freeKb);
 				}
 				std::printf("PERF t=%u logic %u draw %u show %u wait %u frame %u us, text blocks %u\n", static_cast<unsigned>(now), static_cast<unsigned>(PerfShownUs(0)),
 				    static_cast<unsigned>(PerfShownUs(1)), static_cast<unsigned>(PerfShownUs(2)), static_cast<unsigned>(PerfShownUs(3)), static_cast<unsigned>(PerfShownUs(4)), static_cast<unsigned>(LastTextBlocks));
