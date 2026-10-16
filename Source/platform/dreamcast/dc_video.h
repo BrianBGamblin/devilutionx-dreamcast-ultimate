@@ -17,6 +17,7 @@
 #ifdef __DREAMCAST__
 
 #include <SDL.h>
+#include <cstddef>
 #include <cstdint>
 
 namespace devilution {
@@ -214,6 +215,30 @@ void SetChipVideoWanted(bool wanted);
  * @return false: not with the chip, or a size it cannot take; show it the usual way
  */
 bool PresentVideoFrame(const uint8_t *pixels, int width, int height, int scale);
+/**
+ * Sprites by the chip (step 2): while the dungeon is drawn (the game sets this around its tiles and
+ * what stands on them), a sprite drawn plainly or through a colour table becomes a piece of the
+ * chip's instead of pixels in the frame. Its picture (the sprite through the table) is kept in a
+ * 1024x1024 texture of 128x128 cells; it lies before or behind the walls in the order drawn.
+ */
+extern bool ChipSpritesNow;
+/**
+ * A sprite drawn through two colour tables at once (ClxDrawWithTypeTrn) comes with the two made
+ * into one, at an address that names nothing; these name its picture instead (null otherwise).
+ */
+extern const uint8_t *ChipSpriteFirstTable;
+extern const uint8_t *ChipSpriteSecondTable;
+/**
+ * @param out, position as for ClxDraw (bottom left of the sprite)
+ * @param trn the colour table, or nullptr
+ * @return false: draw it the usual way (too large, no room in the texture or in the chip's lists)
+ */
+bool ChipSprite(int outX, int outY, int outW, int outH, int x, int y, const uint8_t *pixelData, size_t pixelDataSize, unsigned width, unsigned height, const uint8_t *trn);
+/** Test switch (script `X 512`): sprites painted by the processor, as before. */
+void SetChipSpritesWanted(bool wanted);
+bool ChipSpritesWanted();
+/** Sprites on the chip in the frame being made, pictures made since the last call, sprites refused since the last call. */
+void ChipSpriteStats(unsigned *shown, unsigned *made, unsigned *refused);
 /** For test output, since the start: pieces whose slot held another tile, textures found changed, frames that found dithering on. */
 void ChipCheckStats(unsigned *slotChanged, unsigned *textureChanged, unsigned *ditherFound);
 /** @param seeThrough at half strength over what lies behind it (and then nothing is keyed out of the frame) */

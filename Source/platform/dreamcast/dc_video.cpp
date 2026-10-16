@@ -789,6 +789,45 @@ int NumSolidQuads = 0;
 unsigned SolidQuadsShown = 0;
 /** Test switch (script `X 128` turns it off): pieces with no key colour on the solid list. */
 bool SolidWanted = true;
+
+// ---- Sprites by the chip (ChipSprite) ----
+constexpr int SpriteAtlasSize = 1024;
+constexpr int SpriteCell = 128;
+constexpr int SpriteCells = (SpriteAtlasSize / SpriteCell) * (SpriteAtlasSize / SpriteCell);
+/** A sprite lies a texel in from its cell's edges: a squeezed picture may sample past its edge. */
+constexpr int SpriteMax = SpriteCell - 2;
+constexpr int MaxSpriteQuads = 160;
+struct SpriteCellEntry {
+	const uint8_t *pixels;
+	const uint8_t *trn;
+	const uint8_t *second;
+	uint16_t width;
+	uint16_t height;
+	uint32_t usedInFrame;
+};
+struct SpriteQuad {
+	/** Top left and size on the 640x480 frame (with Zoom: twice the texture's). */
+	int16_t x;
+	int16_t y;
+	int16_t w;
+	int16_t h;
+	/** The picture's size in its cell. */
+	uint8_t texW;
+	uint8_t texH;
+	uint8_t cell;
+	uint16_t order;
+};
+pvr_ptr_t SpriteAtlas = nullptr;
+SpriteCellEntry SpriteCache[SpriteCells];
+SpriteQuad SpriteQuads[MaxSpriteQuads];
+int NumSpriteQuads = 0;
+bool SpritesWanted = true;
+unsigned SpritesMade = 0;
+unsigned SpritesRefused = 0;
+pvr_sprite_hdr_t SpriteHeader;
+pvr_sprite_hdr_t SpriteHeaderRed;
+/** A cell's picture in the chip's pixel order, made here and copied at once. */
+alignas(32) uint8_t SpriteScratch[SpriteCell * SpriteCell];
 /** Test switch (script `X 256`): the game's frame drawn over the whole picture, as before. */
 bool ChipWholeFrame = false;
 /** The chip's screen squares the game's frame was drawn in, last frame (of 300). */
@@ -1008,6 +1047,95 @@ void SubmitFloor(PieceList list)
 	}
 }
 
+/** The sprites on the chip, on the punch-through list after the tiles (they lie among them by depth). */
+void SubmitSprites()
+{
+	if (NumSpriteQuads == 0)
+		return;
+	pvr_prim(RedNow ? &SpriteHeaderRed : &SpriteHeader, sizeof(SpriteHeader));
+	// placed as the tiles are (SubmitFloor)
+	const float scaleX = static_cast<float>(PictureCols) / ScreenCols;
+	const float scaleY = static_cast<float>(FitRows) / ScreenRows;
+	const float left = static_cast<float>(PictureLeft);
+	const float top = static_cast<float>((ScreenRows - FitRows) / 2 + FitShift);
+	const bool fitted = scaleX != 1.0f || scaleY != 1.0f;
+	const float nudge = !fitted ? ChipNudge : (FitUnnudged ? 0.0f : FitNudge);
+	const auto place = [fitted](float at) { return fitted ? std::floor(at + 0.5f) : at; };
+	pvr_sprite_txr_t quad {};
+	quad.flags = PVR_CMD_VERTEX_EOL;
+	for (int i = 0; i < NumSpriteQuads; i++) {
+		const SpriteQuad &q = SpriteQuads[i];
+		quad.az = quad.bz = quad.cz = 1.0f + static_cast<float>(q.order) * (1.0f / 4096);
+		const float x0 = place(left + static_cast<float>(q.x) * scaleX) - nudge;
+		const float y0 = place(top + static_cast<float>(q.y) * scaleY) - nudge;
+		const float x1 = place(left + static_cast<float>(q.x + q.w) * scaleX) - nudge;
+		const float y1 = place(top + static_cast<float>(q.y + q.h) * scaleY) - nudge;
+		const int cellX = q.cell % (SpriteAtlasSize / SpriteCell);
+		const int cellY = q.cell / (SpriteAtlasSize / SpriteCell);
+		const float u0 = static_cast<float>(cellX * SpriteCell + 1) / SpriteAtlasSize;
+		const float v0 = static_cast<float>(cellY * SpriteCell + 1) / SpriteAtlasSize;
+		const float u1 = u0 + static_cast<float>(q.texW) / SpriteAtlasSize;
+		const float v1 = v0 + static_cast<float>(q.texH) / SpriteAtlasSize;
+		quad.ax = x0;
+		quad.ay = y0;
+		quad.bx = x1;
+		quad.by = y0;
+		quad.cx = x1;
+		quad.cy = y1;
+		quad.dx = x0;
+		quad.dy = y1;
+		quad.auv = PVR_PACK_16BIT_UV(u0, v0);
+		quad.buv = PVR_PACK_16BIT_UV(u1, v0);
+		quad.cuv = PVR_PACK_16BIT_UV(u1, v1);
+		pvr_prim(&quad, sizeof(quad));
+	}
+}
+
+/**
+ * A sprite's picture into SpriteScratch in the chip's pixel order, a texel in from the cell's
+ * edges, through its colour table. The key colour is "the chip's tiles show here" in the frame,
+ * but in a sprite it is the art's white: drawn as 240 (243,243,243 in every level palette).
+ * CLX: rows from the bottom up; below 0x80 a run of see-through pixels, to 0xBE a run of one
+ * colour, above that a run of colours; runs go on into the next row.
+ */
+void DecodeSprite(const uint8_t *src, size_t size, unsigned width, unsigned height, const uint8_t *trn)
+{
+	std::memset(SpriteScratch, ChipKeyColour, sizeof(SpriteScratch));
+	const uint8_t *const end = src + size;
+	unsigned x = 0;
+	unsigned row = 0;
+	const auto put = [&](uint8_t colour) {
+		if (row < height) {
+			uint8_t c = trn != nullptr ? trn[colour] : colour;
+			if (c == ChipKeyColour)
+				c = 240;
+			const unsigned ty = height - row;
+			SpriteScratch[SpreadBits[ty] | (SpreadBits[x + 1] << 1)] = c;
+		}
+		if (++x == width) {
+			x = 0;
+			row++;
+		}
+	};
+	while (src < end) {
+		const uint8_t control = *src++;
+		if (control < 0x80) {
+			x += control;
+			while (x >= width) {
+				x -= width;
+				row++;
+			}
+		} else if (control <= 0xBE) {
+			const uint8_t colour = *src++;
+			for (unsigned n = 0xBFU - control; n != 0; n--)
+				put(colour);
+		} else {
+			for (unsigned n = static_cast<uint8_t>(-static_cast<int8_t>(control)); n != 0; n--)
+				put(*src++);
+		}
+	}
+}
+
 bool ChipPresent(const uint8_t *pixels)
 {
 	const uint64_t start = timer_us_gettime64();
@@ -1124,6 +1252,7 @@ bool ChipPresent(const uint8_t *pixels)
 	SolidQuadsShown += static_cast<unsigned>(NumSolidQuads);
 	pvr_list_begin(PVR_LIST_PT_POLY);
 	SubmitFloor(PieceList::PunchThrough);
+	SubmitSprites();
 	// rows fromRow..toRow of the picture, the texture taken vShift lower
 	const auto band = [&](const pvr_poly_hdr_t &bandHeader, int fromRow, int toRow, float vShift) {
 		if (fromRow >= toRow)
@@ -1564,6 +1693,7 @@ void ChipFloorBegin(int scale, int offsetX, const void *frameSurface)
 	NumFloorQuads = 0;
 	NumSeeThroughQuads = 0;
 	NumSolidQuads = 0;
+	NumSpriteQuads = 0;
 	WallOrder = 0;
 	std::memset(BinCount, 0, sizeof(BinCount));
 	std::memset(ChipTouched, 0, sizeof(ChipTouched));
@@ -1626,7 +1756,11 @@ void ChipFloorReset()
 	NumFloorQuads = 0;
 	NumSeeThroughQuads = 0;
 	NumSolidQuads = 0;
+	NumSpriteQuads = 0;
 	std::memset(FloorCache, 0, sizeof(FloorCache));
+	// (a new level makes new light tables at the same addresses)
+	for (SpriteCellEntry &entry : SpriteCache)
+		entry.pixels = nullptr;
 	// (the palette entry of the key colour depends on whether there is a floor)
 	PaletteChanged = true;
 }
@@ -1788,6 +1922,109 @@ bool ChipWallAdd(int slot, int x, int y, bool seeThrough)
 	return true;
 }
 
+bool ChipSpritesNow = false;
+const uint8_t *ChipSpriteFirstTable = nullptr;
+const uint8_t *ChipSpriteSecondTable = nullptr;
+
+bool ChipSprite(int outX, int outY, int outW, int outH, int x, int y, const uint8_t *pixelData, size_t pixelDataSize, unsigned width, unsigned height, const uint8_t *trn)
+{
+	if (!ChipOn || !SpritesWanted || SpriteAtlas == nullptr || NumFloorQuads == 0)
+		return false;
+	// nothing of it in the view (as the processor would find)
+	if (y < 0 || y + 1 >= outH + static_cast<int>(height) || x + static_cast<int>(width) <= 0 || x >= outW)
+		return true;
+	if (width > SpriteMax || height > SpriteMax || NumSpriteQuads >= MaxSpriteQuads) {
+		SpritesRefused++;
+		return false;
+	}
+	// The frame lies in front of all the chip draws: where the processor painted into it already
+	// (a wall the chip had no room for, a sprite left to it), a sprite in front of that must be
+	// painted too, in its turn.
+	if (ChipIsTouched(outX + x, outY + y - static_cast<int>(height) + 1, outX + x + static_cast<int>(width) - 1, outY + y)) {
+		SpritesRefused++;
+		return false;
+	}
+	// where it goes on the frame (Zoom: the view drawn at half size is enlarged, as the tiles are)
+	const int scale = TileSize / 32;
+	const int frameX = TileOffsetX + (outX + x) * scale;
+	const int frameY = (outY + y - static_cast<int>(height) + 1) * scale;
+	const int frameW = static_cast<int>(width) * scale;
+	const int frameH = static_cast<int>(height) * scale;
+	// the chip's screen squares it touches, as SubmitSprites will place it
+	const int top = (ScreenRows - FitRows) / 2 + FitShift;
+	const int x0 = PictureLeft + frameX * PictureCols / ScreenCols;
+	const int x1 = PictureLeft + ((frameX + frameW) * PictureCols + ScreenCols - 1) / ScreenCols;
+	const int y0 = top + frameY * FitRows / ScreenRows;
+	const int y1 = top + ((frameY + frameH) * FitRows + ScreenRows - 1) / ScreenRows;
+	if (x1 <= 0 || y1 <= 0 || x0 >= ScreenCols || y0 >= ScreenRows)
+		return true;
+	int col0, row0, col1, row1;
+	BinSpan(x0, y0, x1, y1, col0, row0, col1, row1);
+	for (int row = row0; row <= row1; row++) {
+		for (int col = col0; col <= col1; col++) {
+			if (BinCount[0][row][col] >= BinLimit) {
+				SpritesRefused++;
+				return false;
+			}
+		}
+	}
+	// its picture: kept, or made in a cell no frame still waiting shows
+	const uint8_t *const keyTrn = ChipSpriteFirstTable != nullptr ? ChipSpriteFirstTable : trn;
+	int cell = -1;
+	int oldest = -1;
+	for (int i = 0; i < SpriteCells; i++) {
+		SpriteCellEntry &entry = SpriteCache[i];
+		if (entry.pixels == pixelData && entry.trn == keyTrn && entry.second == ChipSpriteSecondTable && entry.width == width && entry.height == height) {
+			cell = i;
+			break;
+		}
+		if (entry.usedInFrame + FramesKept < FloorFrame && (oldest < 0 || entry.usedInFrame < SpriteCache[oldest].usedInFrame))
+			oldest = i;
+	}
+	if (cell < 0) {
+		if (oldest < 0) {
+			SpritesRefused++;
+			return false;
+		}
+		cell = oldest;
+		DecodeSprite(pixelData, pixelDataSize, width, height, trn);
+		const int cellX = cell % (SpriteAtlasSize / SpriteCell);
+		const int cellY = cell / (SpriteAtlasSize / SpriteCell);
+		const uint32_t base = (SpreadBits[cellY] | (SpreadBits[cellX] << 1)) << 14;
+		sq_cpy(static_cast<uint8_t *>(SpriteAtlas) + base, SpriteScratch, sizeof(SpriteScratch));
+		SpriteCache[cell] = { pixelData, keyTrn, ChipSpriteSecondTable, static_cast<uint16_t>(width), static_cast<uint16_t>(height), FloorFrame };
+		SpritesMade++;
+	}
+	SpriteCache[cell].usedInFrame = FloorFrame;
+	for (int row = row0; row <= row1; row++) {
+		for (int col = col0; col <= col1; col++)
+			BinCount[0][row][col]++;
+	}
+	WallOrder++;
+	SpriteQuads[NumSpriteQuads++] = { static_cast<int16_t>(frameX), static_cast<int16_t>(frameY), static_cast<int16_t>(frameW), static_cast<int16_t>(frameH),
+		static_cast<uint8_t>(width), static_cast<uint8_t>(height), static_cast<uint8_t>(cell), static_cast<uint16_t>(WallOrder) };
+	return true;
+}
+
+void SetChipSpritesWanted(bool wanted)
+{
+	SpritesWanted = wanted;
+}
+
+bool ChipSpritesWanted()
+{
+	return SpritesWanted && SpriteAtlas != nullptr;
+}
+
+void ChipSpriteStats(unsigned *shown, unsigned *made, unsigned *refused)
+{
+	*shown = static_cast<unsigned>(NumSpriteQuads);
+	*made = SpritesMade;
+	*refused = SpritesRefused;
+	SpritesMade = 0;
+	SpritesRefused = 0;
+}
+
 void ChipWallStats(unsigned *walls, unsigned *binRefused)
 {
 	*walls = WallOrder;
@@ -1861,7 +2098,9 @@ bool StartVideoChip()
 	// texture memory, read through the cached address range as before.
 	// (half a megabyte less than without the chip, for the tiles' texture; the game's own
 	// cache of lit tiles in main memory is that much and more smaller in return, lighting.cpp)
-	constexpr size_t HeapBytes = 0x780000 - 0x260000 - 0x80000;
+	// (and a megabyte less again for the sprites' texture: the sound effects that kept it full
+	// went to the sound chip's own memory, dc_aica_voices.cpp)
+	constexpr size_t HeapBytes = 0x780000 - 0x260000 - 0x80000 - SpriteAtlasSize * SpriteAtlasSize;
 	bool heapMoved = false;
 	if (!DisableVramHeap) {
 		if (void *heap = pvr_mem_malloc(HeapBytes); heap != nullptr)
@@ -1918,13 +2157,25 @@ bool StartVideoChip()
 			for (int x = 0; x < 32; x++)
 				TileTwiddle[y * 32 + x] = static_cast<uint16_t>(SpreadBits[y] | (SpreadBits[x] << 1));
 		}
+		// The sprites' pictures, if there is room for them too.
+		SpriteAtlas = pvr_mem_malloc(SpriteAtlasSize * SpriteAtlasSize);
+		if (SpriteAtlas != nullptr) {
+			sq_set(SpriteAtlas, ChipKeyColour, SpriteAtlasSize * SpriteAtlasSize);
+			pvr_sprite_cxt_t spriteContext;
+			pvr_sprite_cxt_txr(&spriteContext, PVR_LIST_PT_POLY, PVR_TXRFMT_PAL8BPP | PVR_TXRFMT_8BPP_PAL(0),
+			    SpriteAtlasSize, SpriteAtlasSize, SpriteAtlas, PVR_FILTER_NEAREST);
+			spriteContext.gen.culling = PVR_CULLING_NONE;
+			pvr_sprite_compile(&SpriteHeader, &spriteContext);
+			SpriteHeaderRed = SpriteHeader;
+			SpriteHeaderRed.mode3 |= PVR_TXRFMT_8BPP_PAL(1);
+		}
 	}
 	PaletteChanged = true;
 	MarkEverything();
 	ChipOn = ChipTexture[0] != nullptr && ChipTexture[1] != nullptr;
 	ApplyChipBlur();
-	printf("VIDEO CHIP %s: heap in video memory %s, floor by the chip %s, %u KB of texture memory left\n", ChipOn ? "on" : "has no room for its textures",
-	    heapMoved ? "moved" : "off", FloorAtlas != nullptr ? "yes" : "no (no room)", static_cast<unsigned>(pvr_mem_available() / 1024));
+	printf("VIDEO CHIP %s: heap in video memory %s, floor by the chip %s, sprites by the chip %s, %u KB of texture memory left\n", ChipOn ? "on" : "has no room for its textures",
+	    heapMoved ? "moved" : "off", FloorAtlas != nullptr ? "yes" : "no (no room)", SpriteAtlas != nullptr ? "yes" : "no (no room)", static_cast<unsigned>(pvr_mem_available() / 1024));
 	InitStreamBuffers();
 	return ChipOn;
 }

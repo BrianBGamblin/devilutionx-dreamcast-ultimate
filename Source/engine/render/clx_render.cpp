@@ -597,11 +597,20 @@ std::string ClxDescribe(ClxSprite clx)
 
 void ClxDraw(const Surface &out, Point position, ClxSprite clx)
 {
+#ifdef __DREAMCAST__
+	// while the dungeon is drawn, a sprite can be the chip's (dc_video.h)
+	if (dc::ChipSpritesNow && dc::ChipSprite(out.region.x, out.region.y, out.w(), out.h(), position.x, position.y, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), nullptr))
+		return;
+#endif
 	DoRenderBackwards(out, position, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), BlitDirect {});
 }
 
 void ClxDrawTRN(const Surface &out, Point position, ClxSprite clx, const uint8_t *trn)
 {
+#ifdef __DREAMCAST__
+	if (dc::ChipSpritesNow && dc::ChipSprite(out.region.x, out.region.y, out.w(), out.h(), position.x, position.y, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), trn))
+		return;
+#endif
 	DoRenderBackwards(out, position, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), BlitWithMap { trn });
 }
 

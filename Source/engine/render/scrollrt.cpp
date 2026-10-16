@@ -282,7 +282,16 @@ void ClxDrawWithTypeTrn(const Surface &out, Point position, ClxSprite clx, const
 	uint8_t composed[256];
 	for (unsigned i = 0; i < 256; i++)
 		composed[i] = outer[typeTrn[i]];
+#ifdef __DREAMCAST__
+	// (the chip keeps its picture by the two tables, not by `composed`, whose address names nothing)
+	dc::ChipSpriteFirstTable = typeTrn;
+	dc::ChipSpriteSecondTable = outer;
+#endif
 	ClxDrawTRN(out, position, clx, composed);
+#ifdef __DREAMCAST__
+	dc::ChipSpriteFirstTable = nullptr;
+	dc::ChipSpriteSecondTable = nullptr;
+#endif
 }
 
 const uint8_t *TypeTrnOf(const CMonster &type)
@@ -1624,6 +1633,7 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 #endif
 #ifdef __DREAMCAST__
 	dc::ChipMarkOn = ChipWallNow;
+	dc::ChipSpritesNow = ChipWallNow && dc::ChipSpritesWanted();
 	LitTilesInUse = true;
 #endif
 	{
@@ -1637,6 +1647,7 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 	}
 #ifdef __DREAMCAST__
 	dc::ChipMarkOn = false;
+	dc::ChipSpritesNow = false;
 	LitTilesInUse = false;
 #endif
 
