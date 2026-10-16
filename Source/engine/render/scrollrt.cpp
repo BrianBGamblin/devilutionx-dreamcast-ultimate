@@ -860,6 +860,16 @@ void DrawCell(const Surface &out, const Lightmap lightmap, Point tilePosition, P
 	targetBufferPosition.y -= TILE_HEIGHT;
 
 	for (uint_fast8_t i = 2, n = MicroTileLen; i < n; i += 2) {
+#ifdef __DREAMCAST__
+		// A piece wholly above the view shows nothing, nor does any above it; one wholly below the
+		// view shows nothing either (the rows past the bottom are walked for their tall walls).
+		if (targetBufferPosition.y < 0)
+			break;
+		if (targetBufferPosition.y - (TILE_HEIGHT - 1) >= out.h()) {
+			targetBufferPosition.y -= TILE_HEIGHT;
+			continue;
+		}
+#endif
 		{
 			const LevelCelBlock levelCelBlock { pMap->mt[i] };
 			if (levelCelBlock.hasValue()) {
