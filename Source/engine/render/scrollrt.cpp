@@ -668,10 +668,12 @@ bool ChipFloorTriangle(const Surface &out, const Lightmap &lightmap, Point posit
 	// a tile in full darkness is black: nothing to draw, the background shows
 	if (lightmap.isFullyDarkLightTable(tbl))
 		return true;
-	const int slot = ChipTileSlot(lightmap, type, src, DunFrameTriangleHeight, 31, tbl);
+	// (lit by the chip: the tile at full light, darkened by the chip)
+	const int light = dc::ChipLightLevel(tbl);
+	const int slot = ChipTileSlot(lightmap, type, src, DunFrameTriangleHeight, 31, light >= 0 ? LightTables[0].data() : tbl);
 	if (slot < 0)
 		return false;
-	return dc::ChipFloorAdd(slot, out.region.x + position.x, out.region.y + position.y - 31);
+	return dc::ChipFloorAdd(slot, out.region.x + position.x, out.region.y + position.y - 31, std::max(light, 0));
 }
 
 /**
@@ -697,12 +699,13 @@ bool ChipWallTile(const Surface &out, const Lightmap &lightmap, Point position, 
 		dc::ChipWallCounts[0]++;
 		return false;
 	}
-	const int slot = ChipTileSlot(lightmap, type, src, height, bottomRow, tbl, part, maskType);
+	const int light = dc::ChipLightLevel(tbl);
+	const int slot = ChipTileSlot(lightmap, type, src, height, bottomRow, light >= 0 ? LightTables[0].data() : tbl, part, maskType);
 	if (slot < 0)
 		return false;
 	const int x = out.region.x + position.x;
 	const int y = out.region.y + top;
-	if (!dc::ChipWallAdd(slot, x, y, seeThrough))
+	if (!dc::ChipWallAdd(slot, x, y, seeThrough, std::max(light, 0)))
 		return false;
 	if (seeThrough) {
 		dc::ChipWallCounts[3]++;
@@ -1607,6 +1610,11 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 	dc::ChipFloorBegin(*GetOptions().Graphics.zoom ? 2 : 1,
 	    *GetOptions().Graphics.zoom && CanPanelsCoverView() && IsLeftPanelOpen() ? SidePanelSize.width : 0,
 	    ChipFloorNow ? fullOut.surface : nullptr);
+	// Lighting by the chip where the light tables only move colours down their ramps (not in hell,
+	// whose tables also light the blood walls, nor the crypt and nest, whose lava stays bright).
+	dc::ChipSetLighting(ChipFloorNow && *GetOptions().Dreamcast.chipLighting && IsAnyOf(leveltype, DTYPE_CATHEDRAL, DTYPE_CATACOMBS, DTYPE_CAVES)
+	        ? LightTables[0].data()
+	        : nullptr);
 	if (ChipFloorNow) {
 		DC_DRAW_PART(Clear);
 		if (out.region.x == 0 && out.region.y == 0 && out.surface == fullOut.surface) {

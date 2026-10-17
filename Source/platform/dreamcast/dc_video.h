@@ -176,8 +176,21 @@ void ChipFloorReset();
 void ChipFloorForget();
 int ChipFloorSlot(const uint8_t *src, const uint8_t *tbl, bool *needsPixels);
 void ChipFloorStore(int slot, const uint8_t *pixels, int pitch);
-/** @return false: the chip has no room for it at that place on the screen, paint it as usual */
-bool ChipFloorAdd(int slot, int x, int y);
+/**
+ * @param light its light level, with lighting by the chip (the slot then holds the tile at full light)
+ * @return false: the chip has no room for it at that place on the screen, paint it as usual
+ */
+bool ChipFloorAdd(int slot, int x, int y, int light = 0);
+/**
+ * Lighting by the chip, set for each frame of the dungeon: tiles and sprites are kept at full
+ * light and the chip darkens each piece by a colour for its light level, worked out from the
+ * palette and the light tables (Diablo's tables move each colour down its own ramp of the
+ * palette: the chip's colour per level is the closest a multiplication comes to that).
+ * @param tables the level's 16 light tables (LightTables), or null: lit through the tables as before
+ */
+void ChipSetLighting(const uint8_t *tables);
+/** The light level (0-15) that table is, or -1: not a light table, or lighting by the chip is off. */
+int ChipLightLevel(const uint8_t *table);
 /**
  * Solid wall pieces the same way (same slots), each over the floor and over the pieces handed
  * over before it. The game must also put the piece's shape into its frame in ChipKeyColour:
@@ -250,7 +263,7 @@ void ChipSpriteStats(unsigned *shown, unsigned *made, unsigned *refused, unsigne
 /** For test output, since the start: pieces whose slot held another tile, textures found changed, frames that found dithering on. */
 void ChipCheckStats(unsigned *slotChanged, unsigned *textureChanged, unsigned *ditherFound);
 /** @param seeThrough at half strength over what lies behind it (and then nothing is keyed out of the frame) */
-bool ChipWallAdd(int slot, int x, int y, bool seeThrough);
+bool ChipWallAdd(int slot, int x, int y, bool seeThrough, int light = 0);
 /** Wall pieces in this frame; pieces refused for want of room at their place since the last call. */
 void ChipWallStats(unsigned *walls, unsigned *binRefused);
 

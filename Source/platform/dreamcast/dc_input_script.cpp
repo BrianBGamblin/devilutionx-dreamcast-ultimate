@@ -664,7 +664,7 @@ void PumpInputScript()
 			TestRevealMap(entry.code);
 			entry.done = true;
 		} else if (entry.type == 'X') {
-			// chip parts while playing (not `W`: that is the third controller): 1 walls by the processor, 2 floor too, 4 the frame copied whole, 32 videos the old way, 64 fitted pictures placed as on disc 10, 128 no solid list (everything punch-through), 256 the frame over the whole picture, 512 sprites by the processor
+			// chip parts while playing (not `W`: that is the third controller): 1 walls by the processor, 2 floor too, 4 the frame copied whole, 32 videos the old way, 64 fitted pictures placed as on disc 10, 128 no solid list (everything punch-through), 256 the frame over the whole picture, 512 sprites by the processor, 1024 lighting through the tables
 			SetChipWallsWanted((entry.code & 1) == 0);
 			SetChipFloorWanted((entry.code & 2) == 0);
 			SetChipWholeUpload((entry.code & 4) != 0);
@@ -675,6 +675,8 @@ void PumpInputScript()
 			SetChipSolidWanted((entry.code & 128) == 0);
 			SetChipWholeFrame((entry.code & 256) != 0);
 			SetChipSpritesWanted((entry.code & 512) == 0);
+			// 1024: lit through the light tables, not by the chip (the Lighting by Video Chip setting off)
+			TestSetChipLighting((entry.code & 1024) == 0);
 			std::printf("CHIPPARTS t=%u %d\n", static_cast<unsigned>(now), entry.code);
 			entry.done = true;
 		} else if (entry.type == 'E') {

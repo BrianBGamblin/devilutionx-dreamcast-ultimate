@@ -59,6 +59,8 @@ constexpr int NumFrameBuffers = 3;
 // has to reach every buffer, so each keeps its own list.
 bool PartialPresent = false;
 bool PaletteChanged = true;
+/** Counts palette changes (the chip's light colours are worked out again after one). */
+uint32_t PaletteVersion = 0;
 constexpr int RowBlocks = 40;
 uint8_t RowFirst[NumFrameBuffers][ScreenRows];
 uint8_t RowEnd[NumFrameBuffers][ScreenRows];
@@ -228,8 +230,10 @@ void UpdatePaletteRange(const SDL_Color *colors, int firstColor, int nColors)
 		const SDL_Color &c = colors[i];
 		UpdatePaletteEntry(firstColor + i, RGB888toRGB565(c.r, c.g, c.b));
 		const uint32_t argb = 0xFF000000 | (static_cast<uint32_t>(c.r) << 16) | (static_cast<uint32_t>(c.g) << 8) | c.b;
-		if (paletteArgb[firstColor + i] != argb)
+		if (paletteArgb[firstColor + i] != argb) {
 			PaletteChanged = true;
+			PaletteVersion++;
+		}
 		paletteArgb[firstColor + i] = argb;
 	}
 }
@@ -742,7 +746,96 @@ struct FloorQuad {
 	/** What the slot held when the piece was handed over (checked before the chip draws it). */
 	const uint8_t *src;
 	const uint8_t *tbl;
+	/** Its light level, with lighting by the chip (0, full light, otherwise). */
+	uint8_t light;
 };
+/**
+ * Lighting by the chip: the tiles' and sprites' textures are kept at full light, and the chip
+ * lights them. Diablo's light tables move each colour down its own ramp of the palette, off its
+ * end into black: no multiplication does that (darkened by one colour per level alone, the
+ * shadows kept a grey trace of every texture and the bright mortar went dull: flat and murky
+ * next to the game's own). So the chip's four palettes hold the palette through four of the
+ * tables exactly (levels 0, 4, 8, 12), and a piece in between takes the one at or above its
+ * light and is darkened from there by a colour, the one that multiplied with that palette comes
+ * closest to the level's own table (least squares, per red, green, blue, weighted by how often
+ * each colour occurs in the level's tiles). Pause and death redden through a table after the
+ * light: palettes 1-3 then hold levels 0, 5 and 10 reddened (palette 0 stays the game's frame's).
+ */
+const uint8_t *LightTablesNow = nullptr;
+/** The colour of each level from the palette it takes, as usual and while reddened. */
+uint32_t LightRgb[16];
+uint32_t LightRgbRed[16];
+const uint8_t *LightRgbTables = nullptr;
+uint32_t LightRgbPalette = 0;
+bool LightRgbStale = true;
+/** Counts the times the colours (and so the palettes) were worked out. */
+uint32_t LightComputed = 0;
+/**
+ * How often each colour occurs in the level's tiles (counted as they are stored). Tiles are drawn
+ * mostly in the darker half of each ramp, which the tables push into black long before the rest.
+ */
+uint32_t ColourUse[256];
+uint32_t TilesCounted = 0;
+uint32_t LightRgbTiles = 0;
+
+/** The level whose table palette `bank` holds. */
+int BankLevel(int bank, bool red)
+{
+	return red ? (bank - 1) * 5 : bank * 4;
+}
+
+/** The palette a piece of that light level takes. */
+int BankOf(int level, bool red)
+{
+	return red ? 1 + (level < 5 ? 0 : (level < 10 ? 1 : 2)) : level >> 2;
+}
+
+/** The colour that, multiplied with the palette through table `from`, comes closest to the palette through table `to`. */
+uint32_t FitLight(const uint8_t *from, const uint8_t *to)
+{
+	float fromFrom[3] = {};
+	float fromTo[3] = {};
+	for (int c = 1; c < 255; c++) {
+		const float weight = static_cast<float>(ColourUse[c]) + 1.0f;
+		const uint32_t a = paletteArgb[from[c]];
+		const uint32_t b = paletteArgb[to[c]];
+		for (int ch = 0; ch < 3; ch++) {
+			const float f = static_cast<float>((a >> (16 - 8 * ch)) & 0xFF);
+			fromFrom[ch] += weight * f * f;
+			fromTo[ch] += weight * f * static_cast<float>((b >> (16 - 8 * ch)) & 0xFF);
+		}
+	}
+	uint32_t rgb = 0;
+	for (int ch = 0; ch < 3; ch++) {
+		const float gain = fromFrom[ch] > 0.0f ? std::clamp(fromTo[ch] / fromFrom[ch], 0.0f, 1.0f) : 0.0f;
+		rgb |= static_cast<uint32_t>(gain * 255.0f + 0.5f) << (16 - 8 * ch);
+	}
+	return rgb;
+}
+
+void UpdateLightRgb()
+{
+	// (again after every 64 new tiles: most come at the start of a level)
+	if (!LightRgbStale && LightRgbTables == LightTablesNow && LightRgbPalette == PaletteVersion && (TilesCounted >> 6) == (LightRgbTiles >> 6))
+		return;
+	LightRgbStale = false;
+	LightRgbTables = LightTablesNow;
+	LightRgbPalette = PaletteVersion;
+	LightRgbTiles = TilesCounted;
+	LightComputed++;
+	for (int level = 0; level < 16; level++) {
+		const uint8_t *table = LightTablesNow + level * 256;
+		LightRgb[level] = FitLight(LightTablesNow + BankLevel(BankOf(level, false), false) * 256, table);
+		LightRgbRed[level] = FitLight(LightTablesNow + BankLevel(BankOf(level, true), true) * 256, table);
+	}
+	static int printed = 0;
+	if (printed++ < 8) {
+		std::printf("LIGHTRGB");
+		for (const uint32_t rgb : LightRgb)
+			std::printf(" %06x", static_cast<unsigned>(rgb));
+		std::printf("\n");
+	}
+}
 /** Pieces whose slot held another tile by the time the chip was handed them (each frame). */
 unsigned SlotChanged = 0;
 /** Test switch (script `W 8`): each frame, every slot's texture read back and checked. */
@@ -826,6 +919,8 @@ struct SpriteQuad {
 	/** Drawn at half strength over what lies behind it (the chip's list of blended polygons). */
 	bool blended;
 	uint16_t order;
+	/** Its light level, with lighting by the chip (0 otherwise). */
+	uint8_t light;
 };
 pvr_ptr_t SpriteAtlas = nullptr;
 SpriteCellEntry SpriteCache[SpriteCells];
@@ -1004,12 +1099,41 @@ void SubmitFloor(PieceList list)
 {
 	if (NumFloorQuads == 0)
 		return;
-	if (list == PieceList::SeeThrough)
-		pvr_prim(RedNow ? &SeeThroughHeaderRed : &SeeThroughHeader, sizeof(SeeThroughHeader));
-	else if (list == PieceList::Solid)
-		pvr_prim(RedNow ? &SolidHeaderRed : &SolidHeader, sizeof(SolidHeader));
-	else
-		pvr_prim(RedNow ? &FloorHeaderRed : &FloorHeader, sizeof(FloorHeader));
+	const pvr_sprite_hdr_t &header = list == PieceList::SeeThrough ? (RedNow ? SeeThroughHeaderRed : SeeThroughHeader)
+	    : list == PieceList::Solid                                 ? (RedNow ? SolidHeaderRed : SolidHeader)
+	                                                               : (RedNow ? FloorHeaderRed : FloorHeader);
+	// Lit by the chip: the header carries the colour of a light level, so the pieces go level by
+	// level (the see-through ones in their order, which their mixing depends on: a header wherever
+	// the level changes; the others lie by depth, in any order).
+	const bool lit = LightTablesNow != nullptr;
+	static uint16_t byLight[MaxFloorQuads];
+	int count = 0;
+	if (lit) {
+		if (list == PieceList::SeeThrough) {
+			for (int i = 0; i < NumFloorQuads; i++) {
+				if (ListOf(FloorQuads[i].slot) == list)
+					byLight[count++] = static_cast<uint16_t>(i);
+			}
+		} else {
+			int start[17] = {};
+			for (int i = 0; i < NumFloorQuads; i++) {
+				if (ListOf(FloorQuads[i].slot) == list)
+					start[FloorQuads[i].light + 1]++;
+			}
+			for (int level = 0; level < 16; level++)
+				start[level + 1] += start[level];
+			count = start[16];
+			for (int i = 0; i < NumFloorQuads; i++) {
+				if (ListOf(FloorQuads[i].slot) == list)
+					byLight[start[FloorQuads[i].light]++] = static_cast<uint16_t>(i);
+			}
+		}
+		if (count == 0)
+			return;
+	} else {
+		pvr_prim(const_cast<pvr_sprite_hdr_t *>(&header), sizeof(header));
+	}
+	int headerLight = -1;
 	// A squeezed or narrowed picture puts tile edges between screen pixels, and a pixel just
 	// inside an edge then takes its colour from the very edge of the tile's texture; a real
 	// console may round that into the tile stored next to it in the atlas: one-line streaks of
@@ -1025,10 +1149,17 @@ void SubmitFloor(PieceList list)
 	UpdateFitLut();
 	pvr_sprite_txr_t quad {};
 	quad.flags = PVR_CMD_VERTEX_EOL;
-	for (int i = 0; i < NumFloorQuads; i++) {
-		FloorQuad q = FloorQuads[i];
-		if (ListOf(q.slot) != list)
+	for (int n = 0; n < (lit ? count : NumFloorQuads); n++) {
+		FloorQuad q = FloorQuads[lit ? byLight[n] : n];
+		if (!lit && ListOf(q.slot) != list)
 			continue;
+		if (lit && q.light != headerLight) {
+			headerLight = q.light;
+			pvr_sprite_hdr_t levelHeader = header;
+			levelHeader.mode3 = (header.mode3 & ~PVR_TXRFMT_8BPP_PAL(3)) | PVR_TXRFMT_8BPP_PAL(BankOf(headerLight, RedNow));
+			levelHeader.argb = (header.argb & 0xFF000000) | (RedNow ? LightRgbRed : LightRgb)[headerLight];
+			pvr_prim(&levelHeader, sizeof(levelHeader));
+		}
 		q.slot &= SlotMask;
 		quad.az = quad.bz = quad.cz = 1.0f + static_cast<float>(q.order) * (1.0f / 4096);
 		const float x0 = Lut.placeX[q.x + LutFrom];
@@ -1076,10 +1207,12 @@ void SubmitSprites(bool blended)
 {
 	if ((blended ? NumBlendedSprites : NumSpriteQuads - NumBlendedSprites) == 0)
 		return;
-	if (blended)
-		pvr_prim(RedNow ? &SpriteHeaderBlendRed : &SpriteHeaderBlend, sizeof(SpriteHeaderBlend));
-	else
-		pvr_prim(RedNow ? &SpriteHeaderRed : &SpriteHeader, sizeof(SpriteHeader));
+	const pvr_poly_hdr_t &header = blended ? (RedNow ? SpriteHeaderBlendRed : SpriteHeaderBlend) : (RedNow ? SpriteHeaderRed : SpriteHeader);
+	// (lit by the chip: a header for each change of palette, see SubmitFloor)
+	const bool lit = LightTablesNow != nullptr;
+	if (!lit)
+		pvr_prim(const_cast<pvr_poly_hdr_t *>(&header), sizeof(header));
+	int headerBank = -1;
 	// placed as the tiles are (SubmitFloor)
 	const float scaleX = static_cast<float>(PictureCols) / ScreenCols;
 	const float scaleY = static_cast<float>(FitRows) / ScreenRows;
@@ -1089,11 +1222,18 @@ void SubmitSprites(bool blended)
 	const float nudge = !fitted ? ChipNudge : (FitUnnudged ? 0.0f : FitNudge);
 	const auto place = [fitted](float at) { return fitted ? std::floor(at + 0.5f) : at; };
 	pvr_vertex_t vertex {};
-	vertex.argb = blended ? 0x80FFFFFF : 0xFFFFFFFF;
+	const uint32_t alpha = blended ? 0x80000000 : 0xFF000000;
 	for (int i = 0; i < NumSpriteQuads; i++) {
 		const SpriteQuad &q = SpriteQuads[i];
 		if (q.blended != blended)
 			continue;
+		if (lit && BankOf(q.light, RedNow) != headerBank) {
+			headerBank = BankOf(q.light, RedNow);
+			pvr_poly_hdr_t bankHeader = header;
+			bankHeader.mode3 = (header.mode3 & ~PVR_TXRFMT_8BPP_PAL(3)) | PVR_TXRFMT_8BPP_PAL(headerBank);
+			pvr_prim(&bankHeader, sizeof(bankHeader));
+		}
+		vertex.argb = alpha | (lit ? (RedNow ? LightRgbRed : LightRgb)[q.light] : 0x00FFFFFF);
 		vertex.z = 1.0f + static_cast<float>(q.order) * (1.0f / 4096);
 		const float x0 = place(left + static_cast<float>(q.x) * scaleX) - nudge;
 		const float y0 = place(top + static_cast<float>(q.y) * scaleY) - nudge;
@@ -1282,20 +1422,39 @@ bool ChipPresent(const uint8_t *pixels)
 	std::memset(RowEnd[target], 0, ScreenRows);
 	// The key colour is see-through only while there is a floor behind it.
 	const bool keyOpen = NumFloorQuads != 0;
-	if (PaletteChanged || keyOpen != ChipKeyOpen) {
+	// (lit by the chip: palettes 1-3 hold the palette through three more light tables, see LightTablesNow)
+	const bool lit = LightTablesNow != nullptr && keyOpen;
+	RedNow = RedTable != nullptr && keyOpen;
+	static bool banksLit = false;
+	static uint32_t banksComputed = 0;
+	if (PaletteChanged || keyOpen != ChipKeyOpen || lit != banksLit || (lit && banksComputed != LightComputed)) {
 		PaletteChanged = false;
 		ChipKeyOpen = keyOpen;
+		banksLit = lit;
+		banksComputed = LightComputed;
 		for (int i = 0; i < 256; i++)
 			pvr_set_pal_entry(i, paletteArgb[i]);
 		if (keyOpen)
 			pvr_set_pal_entry(ChipKeyColour, 0);
-	}
-	RedNow = RedTable != nullptr && keyOpen;
-	if (RedNow) {
-		for (int i = 0; i < 256; i++) {
-			const int from = RedKeepCycling && i < 32 ? i : RedTable[i];
-			pvr_set_pal_entry(256 + i, i == ChipKeyColour ? 0 : paletteArgb[from]);
+		if (lit && !RedNow) {
+			for (int bank = 1; bank < 4; bank++) {
+				const uint8_t *table = LightTablesNow + BankLevel(bank, false) * 256;
+				for (int i = 0; i < 256; i++)
+					pvr_set_pal_entry(bank * 256 + i, i == ChipKeyColour ? 0 : paletteArgb[table[i]]);
+			}
 		}
+	}
+	if (RedNow) {
+		for (int bank = 1; bank < (lit ? 4 : 2); bank++) {
+			const uint8_t *table = lit ? LightTablesNow + BankLevel(bank, true) * 256 : nullptr;
+			for (int i = 0; i < 256; i++) {
+				const int at = table != nullptr ? table[i] : i;
+				const int from = RedKeepCycling && at < 32 ? at : RedTable[at];
+				pvr_set_pal_entry(bank * 256 + i, i == ChipKeyColour ? 0 : paletteArgb[from]);
+			}
+		}
+		// (the usual palettes again after it)
+		banksComputed = LightComputed - 1;
 	}
 	RedTable = nullptr;
 
@@ -1884,10 +2043,14 @@ void ChipFloorReset()
 	std::memset(TooLarge, 0, sizeof(TooLarge));
 	// (the palette entry of the key colour depends on whether there is a floor)
 	PaletteChanged = true;
+	// (and the light tables at the same address, and other tiles)
+	LightRgbStale = true;
+	std::memset(ColourUse, 0, sizeof(ColourUse));
 }
 
 void ChipFloorForget()
 {
+	LightRgbStale = true;
 	// No slot names a tile any more, but one that a frame still waiting showed keeps its texture
 	// as long as ChipFloorSlot keeps any other: emptied at once, the next frames would replace
 	// textures the chip has yet to draw.
@@ -1947,8 +2110,10 @@ void ChipFloorStore(int slot, const uint8_t *pixels, int pitch)
 		for (int x = 0; x < 32; x++) {
 			TileScratch[to[x]] = row[x];
 			solid = solid && row[x] != ChipKeyColour;
+			ColourUse[row[x]]++;
 		}
 	}
+	TilesCounted++;
 	FloorCache[slot].solid = solid;
 	// A 32x32 square on a 32-pixel grid is one run of 1024 bytes in the chip's pixel order.
 	const uint32_t block = SpreadBits[slot >> 5] | (SpreadBits[slot & 31] << 1);
@@ -1958,7 +2123,7 @@ void ChipFloorStore(int slot, const uint8_t *pixels, int pitch)
 }
 
 namespace {
-bool AddTileQuad(int slot, int x, int y, unsigned order, bool seeThrough = false)
+bool AddTileQuad(int slot, int x, int y, unsigned order, bool seeThrough, int light)
 {
 	if (NumFloorQuads >= MaxFloorQuads)
 		return false;
@@ -2003,7 +2168,7 @@ bool AddTileQuad(int slot, int x, int y, unsigned order, bool seeThrough = false
 		}
 		NumSolidQuads++;
 		const FloorSlot &held = FloorCache[slot];
-		FloorQuads[NumFloorQuads++] = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot | SolidFlag), static_cast<uint16_t>(order), held.src, held.tbl };
+		FloorQuads[NumFloorQuads++] = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot | SolidFlag), static_cast<uint16_t>(order), held.src, held.tbl, static_cast<uint8_t>(light) };
 		return true;
 	}
 	uint8_t (*const count)[BinCols] = BinCount[seeThrough ? 1 : 0];
@@ -2025,19 +2190,34 @@ bool AddTileQuad(int slot, int x, int y, unsigned order, bool seeThrough = false
 		NumSeeThroughQuads++;
 	}
 	const FloorSlot &held = FloorCache[slot & SlotMask];
-	FloorQuads[NumFloorQuads++] = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot), static_cast<uint16_t>(order), held.src, held.tbl };
+	FloorQuads[NumFloorQuads++] = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot), static_cast<uint16_t>(order), held.src, held.tbl, static_cast<uint8_t>(light) };
 	return true;
 }
 } // namespace
 
-bool ChipFloorAdd(int slot, int x, int y)
+void ChipSetLighting(const uint8_t *tables)
 {
-	return AddTileQuad(slot, x, y, 0);
+	LightTablesNow = ChipOn ? tables : nullptr;
+	if (LightTablesNow != nullptr)
+		UpdateLightRgb();
 }
 
-bool ChipWallAdd(int slot, int x, int y, bool seeThrough)
+int ChipLightLevel(const uint8_t *table)
 {
-	if (!AddTileQuad(slot, x, y, WallOrder + 1, seeThrough))
+	if (LightTablesNow == nullptr || table < LightTablesNow || table >= LightTablesNow + 16 * 256)
+		return -1;
+	const auto offset = static_cast<size_t>(table - LightTablesNow);
+	return (offset & 255) == 0 ? static_cast<int>(offset >> 8) : -1;
+}
+
+bool ChipFloorAdd(int slot, int x, int y, int light)
+{
+	return AddTileQuad(slot, x, y, 0, false, light);
+}
+
+bool ChipWallAdd(int slot, int x, int y, bool seeThrough, int light)
+{
+	if (!AddTileQuad(slot, x, y, WallOrder + 1, seeThrough, light))
 		return false;
 	WallOrder++;
 	return true;
@@ -2061,12 +2241,28 @@ bool ChipSprite(int outX, int outY, int outW, int outH, int x, int y, const uint
 	}
 	// its picture kept in a cell, or the box round its drawn pixels (a monster's 128x128 frames draw
 	// in much less: the box is what goes in a cell)
+	// Lit by the chip: a light table (alone, or after the monster type's own) is left out of the
+	// picture, and the chip darkens it by its level instead.
+	int light = 0;
+	const uint8_t *second = ChipSpriteSecondTable;
+	if (LightTablesNow != nullptr) {
+		const int level = ChipLightLevel(ChipSpriteFirstTable != nullptr ? second : trn);
+		if (level >= 0) {
+			light = level;
+			if (ChipSpriteFirstTable != nullptr) {
+				trn = ChipSpriteFirstTable;
+				second = nullptr;
+			} else {
+				trn = nullptr;
+			}
+		}
+	}
 	const uint8_t *const keyTrn = ChipSpriteFirstTable != nullptr ? ChipSpriteFirstTable : trn;
 	int cell = -1;
 	int oldest = -1;
 	for (int i = 0; i < SpriteCells; i++) {
 		SpriteCellEntry &entry = SpriteCache[i];
-		if (entry.pixels == pixelData && entry.trn == keyTrn && entry.second == ChipSpriteSecondTable && entry.width == width && entry.height == height) {
+		if (entry.pixels == pixelData && entry.trn == keyTrn && entry.second == second && entry.width == width && entry.height == height) {
 			cell = i;
 			break;
 		}
@@ -2145,7 +2341,7 @@ bool ChipSprite(int outX, int outY, int outW, int outH, int x, int y, const uint
 		const int cellY = cell / (SpriteAtlasSize / SpriteCell);
 		const uint32_t base = (SpreadBits[cellY] | (SpreadBits[cellX] << 1)) << 14;
 		sq_cpy(static_cast<uint8_t *>(SpriteAtlas) + base, SpriteScratch, sizeof(SpriteScratch));
-		SpriteCache[cell] = { pixelData, keyTrn, ChipSpriteSecondTable, static_cast<uint16_t>(width), static_cast<uint16_t>(height), FloorFrame,
+		SpriteCache[cell] = { pixelData, keyTrn, second, static_cast<uint16_t>(width), static_cast<uint16_t>(height), FloorFrame,
 			static_cast<uint16_t>(boxX), static_cast<uint16_t>(boxY), static_cast<uint16_t>(boxW), static_cast<uint16_t>(boxH) };
 		SpritesMade++;
 	}
@@ -2157,7 +2353,7 @@ bool ChipSprite(int outX, int outY, int outW, int outH, int x, int y, const uint
 	WallOrder++;
 	NumBlendedSprites += blended ? 1 : 0;
 	SpriteQuads[NumSpriteQuads++] = { static_cast<int16_t>(frameX), static_cast<int16_t>(frameY), static_cast<int16_t>(frameW), static_cast<int16_t>(frameH),
-		static_cast<uint8_t>(boxW), static_cast<uint8_t>(boxH), static_cast<uint8_t>(cell), blended, static_cast<uint16_t>(WallOrder) };
+		static_cast<uint8_t>(boxW), static_cast<uint8_t>(boxH), static_cast<uint8_t>(cell), blended, static_cast<uint16_t>(WallOrder), static_cast<uint8_t>(light) };
 	return true;
 }
 

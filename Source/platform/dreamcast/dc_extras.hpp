@@ -28,6 +28,8 @@ void TestSetPicture(int rows, int shift);
 
 /** For test scripts: picture width and side position, the flicker filter, a short speed report. */
 void TestSetPictureSide(int cols, int shift);
+/** For test scripts: the Lighting by Video Chip setting. */
+void TestSetChipLighting(bool on);
 void TestSetFlickerFilter(int mode);
 void TestSpeedReport();
 /** For test scripts: the map key pressed this many times (map, transparent map, minimap, off). */
