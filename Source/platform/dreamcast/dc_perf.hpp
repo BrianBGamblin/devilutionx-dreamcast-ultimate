@@ -85,6 +85,8 @@ enum class DrawPart : uint8_t {
 	Blit,
 	/** RenderPresent: the frame to the chip (or converted), and the wait for the display. */
 	Present,
+	/** Of the present, with the chip: the frame copied into the chip's texture. */
+	Upload,
 	Count,
 };
 

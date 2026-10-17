@@ -22,6 +22,7 @@
 #include <kos.h>
 
 #include "dc_init.hpp"
+#include "dc_perf.hpp"
 #include "dc_stream_buffer.hpp"
 #include "dc_vram_heap.hpp"
 
@@ -649,6 +650,12 @@ void ChipUpload(const uint8_t *pixels, pvr_ptr_t texture, const uint8_t *rowFirs
 		const auto *r = reinterpret_cast<const uint32_t *>(pixels + group * 8 * ScreenCols) + first * 4;
 		const uint32_t rowBits = SpreadBits[group] << 6;
 		for (int block = first * 4; block < end * 4; block++, r++) {
+			if ((block & 7) == 0) {
+				// (the frame's rows two pieces on asked for from memory now: most pieces are only
+				// looked at, and the console waits on memory far longer than the looking takes)
+				for (int row = 0; row < 8; row++)
+					__builtin_prefetch(r + 16 + row * (ScreenCols / 4));
+			}
 			if ((block & 3) == 0) {
 				// a new piece of 16 columns: all key colour, in the frame and in the texture?
 				uint32_t same = KeyWord;
@@ -1417,7 +1424,10 @@ bool ChipPresent(const uint8_t *pixels)
 	// (a whole frame also refreshes the other texture's key pieces the next time round)
 	if (whole)
 		std::memset(ChipKeyPieces, 0, sizeof(ChipKeyPieces));
-	ChipUpload(pixels, ChipTexture[target], RowFirst[target], RowEnd[target], ChipKeyPieces[target], false);
+	{
+		const DrawPartTimer timer(DrawPart::Upload);
+		ChipUpload(pixels, ChipTexture[target], RowFirst[target], RowEnd[target], ChipKeyPieces[target], false);
+	}
 	std::memset(RowFirst[target], RowBlocks, ScreenRows);
 	std::memset(RowEnd[target], 0, ScreenRows);
 	// The key colour is see-through only while there is a floor behind it.

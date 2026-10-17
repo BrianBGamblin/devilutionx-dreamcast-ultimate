@@ -243,11 +243,11 @@ void DrawPerfMeter(const Surface &out)
 		roomLost += lost;
 		if (blocks > worstRoom)
 			worstRoom = blocks;
-		std::snprintf(room, sizeof(room), "  ovf %u/%u", worstRoom, roomLost);
+		std::snprintf(room, sizeof(room), " ovf %u/%u", worstRoom, roomLost);
 	}
-	std::snprintf(text, sizeof(text), "clr %u flr %u wall %u (%u %u) spr %u pnl %u pres %u%s",
+	std::snprintf(text, sizeof(text), "clr %u flr %u wall %u (%u %u) spr %u pnl %u pres %u up %u%s",
 	    ms10(DrawPart::Clear), ms10(DrawPart::Floor), ms10(DrawPart::Cells) + ms10(DrawPart::WallPaint) + ms10(DrawPart::WallKey) + ms10(DrawPart::TileMake),
-	    ms10(DrawPart::WallPaint), ms10(DrawPart::WallKey), sprites, ms10(DrawPart::ViewRest) + ms10(DrawPart::Panel) + ms10(DrawPart::Blit), ms10(DrawPart::Present), room);
+	    ms10(DrawPart::WallPaint), ms10(DrawPart::WallKey), sprites, ms10(DrawPart::ViewRest) + ms10(DrawPart::Panel) + ms10(DrawPart::Blit), ms10(DrawPart::Present), ms10(DrawPart::Upload), room);
 	DrawString(out, text, Point { Left, Top + rows + 2 + RowHeight * 2 }, { .flags = UiFlags::ColorWhite });
 	if (SDL_GetTicks() - lastGapLook > 5000) {
 		lastGapLook = SDL_GetTicks();
