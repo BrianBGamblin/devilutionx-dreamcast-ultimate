@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -25,6 +26,10 @@
 #include "utils/str_cat.hpp"
 
 namespace devilution {
+
+/** The dungeon level the hero is on (levels/gendung.h, out of this library's include path). */
+extern uint8_t currlevel;
+
 namespace dc {
 
 namespace {
@@ -35,8 +40,6 @@ constexpr size_t NameSize = 20;
 constexpr size_t ContainerHeaderSize = 12;
 constexpr size_t ContainerEntrySize = NameSize + 8;
 constexpr size_t VmuBlockSize = 512;
-/** VMU package header (128 bytes) plus one 512-byte icon, see dc_save_codec.cpp; and its "DXZ1" header. */
-constexpr size_t VmuFileOverhead = 128 + 512 + 16;
 
 /**
  * The memory card files of a save slot: the hero, the game state, then the visited levels in
@@ -76,6 +79,8 @@ struct Archive {
 
 std::vector<Archive> Archives;
 std::string LastProblem;
+/** Levels left out of saves because the card was full, since the player was last told. */
+std::vector<int> LevelsLeftOut;
 /** Names of the files on the card, read once and kept current as we write and delete. */
 std::vector<std::string> CardDirectory;
 bool CardDirectoryKnown = false;
@@ -244,7 +249,10 @@ size_t BlocksOnCard(const std::string &fileName)
 		return 0;
 	const size_t total = fs_total(fd);
 	fs_close(fd);
-	return total != static_cast<size_t>(-1) ? (total + 128 + 512 + VmuBlockSize - 1) / VmuBlockSize : 0;
+	// KallistiOS gives the whole file in blocks, its package header and icon included (adding
+	// them again counted each file a block or two large: a full card passed the check for the
+	// whole save, then a file of it did not fit).
+	return total != static_cast<size_t>(-1) ? (total + VmuBlockSize - 1) / VmuBlockSize : 0;
 }
 
 size_t FreeBlocksOnCard()
@@ -317,7 +325,11 @@ size_t PrepareCardFile(Archive &archive, CardFile file, uint32_t &count)
 
 size_t BlocksFor(size_t containerSize)
 {
-	return containerSize != 0 ? (containerSize + VmuFileOverhead + VmuBlockSize - 1) / VmuBlockSize : 0;
+	// KallistiOS grows the file's data in whole blocks as it is written, then puts the package
+	// header and icon (640 bytes) in front and pads again: data blocks + 2. (Header, icon and data
+	// added up and padded once came a block short, and the old file is gone before a new one that
+	// does not fit fails.) The "DXZ1" wrapper's own pass can only make the data smaller.
+	return containerSize != 0 ? (containerSize + 16 + VmuBlockSize - 1) / VmuBlockSize + 2 : 0;
 }
 
 bool CommitCardFile(Archive &archive, CardFile file)
@@ -448,23 +460,68 @@ bool SaveStoreCommit(std::string_view archive)
 		// state) would be worse than none.
 		if (IsVmuAvailable()) {
 			size_t needed = 0;
-			size_t available = FreeBlocksOnCard();
-			for (uint8_t file = 0; file < NumCardFiles; file++) {
-				if (!target.dirty[file])
-					continue;
-				uint32_t count = 0;
-				needed += BlocksFor(PrepareCardFile(target, file, count));
-				available += BlocksOnCard(CardFileName(target, file));
+			size_t available = 0;
+			const auto measure = [&]() {
+				needed = 0;
+				available = FreeBlocksOnCard();
+				for (uint8_t file = 0; file < NumCardFiles; file++) {
+					if (!target.dirty[file])
+						continue;
+					uint32_t count = 0;
+					needed += BlocksFor(PrepareCardFile(target, file, count));
+					available += BlocksOnCard(CardFileName(target, file));
+				}
+				if (TestBlockLimit >= 0 && available > static_cast<size_t>(TestBlockLimit))
+					available = static_cast<size_t>(TestBlockLimit);
+			};
+			measure();
+			// A whole game's levels can outgrow one card (Hellfire's 24, littered with drops:
+			// about 270 blocks of 200). Rather than refuse the save, the levels farthest from the
+			// hero are left out of it; the game makes them afresh on the next visit, as a new
+			// multiplayer game does. Town, quest levels and the hero's own level always stay.
+			while (needed > available) {
+				Entry *farthest = nullptr;
+				int farthestLevel = 0;
+				for (Entry &entry : target.entries) {
+					const std::string &name = entry.name;
+					if (name.size() != 7 || name.compare(0, 5, "perml") != 0 || name[5] < '0' || name[5] > '9' || name[6] < '0' || name[6] > '9')
+						continue;
+					const int level = (name[5] - '0') * 10 + (name[6] - '0');
+					if (level == 0 || level == currlevel)
+						continue;
+					if (farthest == nullptr || std::abs(level - currlevel) > std::abs(farthestLevel - currlevel)) {
+						farthest = &entry;
+						farthestLevel = level;
+					}
+				}
+				if (farthest == nullptr)
+					break;
+				const std::string name = farthest->name;
+				target.dirty[CardFileOf(name)] = true;
+				Erase(target, name);
+				LevelsLeftOut.push_back(farthestLevel);
+				LogError("[DC Save] memory card full: level {} left out of the save (made afresh on the next visit)", farthestLevel);
+				measure();
 			}
-			if (TestBlockLimit >= 0 && available > static_cast<size_t>(TestBlockLimit))
-				available = static_cast<size_t>(TestBlockLimit);
 			if (needed > available) {
 				LogError("[DC Save] memory card full: the save needs {} blocks, {} available", needed, available);
 				LastProblem = StrCat("Memory card full: not saved (", needed, " blocks needed, ", available, " free)");
 				return false;
 			}
 		}
+		// Files that shrink first: the save fits as a whole, but a file that grows is written
+		// whole before the old one goes, so it needs the blocks the others give back.
+		uint8_t order[NumCardFiles];
+		int growth[NumCardFiles] = {};
 		for (uint8_t file = 0; file < NumCardFiles; file++) {
+			order[file] = file;
+			if (target.dirty[file] && IsVmuAvailable()) {
+				uint32_t count = 0;
+				growth[file] = static_cast<int>(BlocksFor(PrepareCardFile(target, file, count))) - static_cast<int>(BlocksOnCard(CardFileName(target, file)));
+			}
+		}
+		std::stable_sort(order, order + NumCardFiles, [&](uint8_t a, uint8_t b) { return growth[a] < growth[b]; });
+		for (const uint8_t file : order) {
 			if (!target.dirty[file])
 				continue;
 			if (!IsVmuAvailable()) {
@@ -486,6 +543,16 @@ std::string SaveStoreTakeProblem()
 {
 	std::string result = std::move(LastProblem);
 	LastProblem.clear();
+	if (result.empty() && !LevelsLeftOut.empty()) {
+		std::sort(LevelsLeftOut.begin(), LevelsLeftOut.end());
+		result = "Saved. Memory card full: level";
+		if (LevelsLeftOut.size() > 1)
+			result += "s";
+		for (size_t i = 0; i < LevelsLeftOut.size(); i++)
+			StrAppend(result, i == 0 ? " " : (i + 1 == LevelsLeftOut.size() ? " and " : ", "), LevelsLeftOut[i]);
+		result += " will be new when you return";
+	}
+	LevelsLeftOut.clear();
 	return result;
 }
 

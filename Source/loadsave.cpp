@@ -2943,4 +2943,17 @@ tl::expected<void, std::string> LoadLevel()
 	return LoadLevel(nullptr);
 }
 
+bool LevelStateSaved()
+{
+	std::optional<SaveReader> archive = OpenSaveArchive(gSaveNumber);
+	if (!archive)
+		return false;
+	char szName[MaxMpqPathSize];
+	GetTempLevelNames(szName);
+	if (archive->HasFile(szName))
+		return true;
+	GetPermLevelNames(szName);
+	return archive->HasFile(szName);
+}
+
 } // namespace devilution

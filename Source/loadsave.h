@@ -43,6 +43,8 @@ void SaveGameData(SaveWriter &saveWriter);
 void SaveGame();
 void SaveLevel(SaveWriter &saveWriter);
 tl::expected<void, std::string> LoadLevel();
+/** Whether the save holds the current level (a full Dreamcast memory card leaves far levels out). */
+bool LevelStateSaved();
 tl::expected<void, std::string> ConvertLevels(SaveWriter &saveWriter);
 void LoadStash();
 void SaveStash(SaveWriter &stashWriter);
