@@ -748,15 +748,18 @@ constexpr int FloorSlots = 1024;
 constexpr int FloorWays = 16;
 constexpr int MaxFloorQuads = 1500;
 /**
- * The chip sorts what it draws into 32x32 screen squares, a list of fixed length for each
- * (PVR_BINSIZE_32, no overflow room: a longer list would run into its neighbour's). A square
- * that already holds this many of our pieces takes no more; the processor paints the rest.
+ * The chip sorts what it draws into 32x32 screen squares, a list for each (PVR_BINSIZE_32 holds
+ * 31 pieces), going on into a second one from the spare room when it is full
+ * (opb_overflow_count 1: room for one more list of each kind for every square of the screen). A
+ * square that already holds this many of our pieces takes no more; the processor paints the
+ * rest, and every sprite in front of that has to be painted too. At 28 (one list, no spare room)
+ * a fight refused some 14 wall pieces a frame and so some 6-8 sprites.
  */
-constexpr int BinLimit = 28;
-/** The same for the list of see-through pieces (PVR_BINSIZE_16). */
-constexpr int BinLimitSeeThrough = 13;
+constexpr int BinLimit = 56;
+/** The same for the list of see-through pieces (PVR_BINSIZE_16, 15 to a list). */
+constexpr int BinLimitSeeThrough = 26;
 /** The same for the list of solid pieces (PVR_BINSIZE_16). */
-constexpr int BinLimitSolid = 13;
+constexpr int BinLimitSolid = 26;
 /** In FloorQuad::slot: a see-through piece. */
 constexpr uint16_t SeeThroughFlag = 0x8000;
 /**
@@ -928,10 +931,20 @@ bool SolidWanted = true;
 // ---- Sprites by the chip (ChipSprite) ----
 constexpr int SpriteAtlasSize = 1024;
 constexpr int SpriteCell = 128;
-constexpr int SpriteCells = (SpriteAtlasSize / SpriteCell) * (SpriteAtlasSize / SpriteCell);
+/**
+ * A picture takes a quarter of a 128x128 cell (to 62x62), its left or right half (to 62x126) or
+ * all of it: in the chip's pixel order each of those is one run of the texture (4, 8 or 16 KB).
+ * A monster's frame trimmed to its drawn pixels is 2,900 pixels on average, half of them fit a
+ * quarter and nine in ten a half: with whole cells only 64 pictures were kept, too few for a
+ * fight (3-5 made again every frame).
+ */
+constexpr int SpriteQuarter = 64;
+constexpr int SpriteQuarters = (SpriteAtlasSize / SpriteQuarter) * (SpriteAtlasSize / SpriteQuarter);
 /** A sprite lies a texel in from its cell's edges: a squeezed picture may sample past its edge. */
 constexpr int SpriteMax = SpriteCell - 2;
+constexpr int SpriteMaxSmall = SpriteQuarter - 2;
 constexpr int MaxSpriteQuads = 160;
+/** A kept picture, by the first quarter it takes (cell * 4 + 0 top left, 1 bottom left, 2 top right, 3 bottom right). */
 struct SpriteCellEntry {
 	const uint8_t *pixels;
 	const uint8_t *trn;
@@ -944,6 +957,8 @@ struct SpriteCellEntry {
 	uint16_t boxY;
 	uint16_t boxW;
 	uint16_t boxH;
+	/** Quarters it takes: 1, 2 (a half) or 4 (the cell). */
+	uint8_t span;
 };
 /** Sprites found too large for a cell even trimmed to their drawn pixels (by the picture's address), so they are not looked at again every frame. */
 constexpr int TooLargeKept = 64;
@@ -965,7 +980,90 @@ struct SpriteQuad {
 	uint8_t light;
 };
 pvr_ptr_t SpriteAtlas = nullptr;
-SpriteCellEntry SpriteCache[SpriteCells];
+SpriteCellEntry SpriteCache[SpriteQuarters];
+/** For each quarter, the picture in it (its first quarter), or -1. */
+int16_t QuarterOwner[SpriteQuarters];
+/** Pictures by their key: first of each bucket, and the next one in it. */
+constexpr int SpriteBuckets = 256;
+int16_t SpriteBucket[SpriteBuckets];
+int16_t SpriteNext[SpriteQuarters];
+/** Where the search for room for a new picture goes on from. */
+int SpriteHand = 0;
+
+unsigned SpriteBucketOf(const uint8_t *pixels, const uint8_t *trn)
+{
+	const auto key = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(pixels)) ^ (static_cast<uint32_t>(reinterpret_cast<uintptr_t>(trn)) * 31U);
+	return (key * 2654435761U) >> 24;
+}
+
+void SpriteCacheClear()
+{
+	for (SpriteCellEntry &entry : SpriteCache)
+		entry.pixels = nullptr;
+	std::fill(std::begin(QuarterOwner), std::end(QuarterOwner), static_cast<int16_t>(-1));
+	std::fill(std::begin(SpriteBucket), std::end(SpriteBucket), static_cast<int16_t>(-1));
+}
+
+/** Where a picture's first quarter lies in the texture, in texels. */
+void QuarterOrigin(int k, int &x, int &y)
+{
+	const int cell = k >> 2;
+	x = (cell % (SpriteAtlasSize / SpriteCell)) * SpriteCell + ((k & 2) != 0 ? SpriteQuarter : 0);
+	y = (cell / (SpriteAtlasSize / SpriteCell)) * SpriteCell + ((k & 1) != 0 ? SpriteQuarter : 0);
+}
+
+void SpriteForget(int k)
+{
+	SpriteCellEntry &entry = SpriteCache[k];
+	int16_t *link = &SpriteBucket[SpriteBucketOf(entry.pixels, entry.trn)];
+	while (*link >= 0 && *link != k)
+		link = &SpriteNext[*link];
+	if (*link == k)
+		*link = SpriteNext[k];
+	for (int q = k; q < k + entry.span; q++)
+		QuarterOwner[q] = -1;
+	entry.pixels = nullptr;
+}
+
+/**
+ * Room for a picture of `span` quarters that no frame still waiting shows: free quarters first,
+ * then ones whose pictures are old enough to be replaced. -1: none.
+ */
+int SpriteRoom(int span)
+{
+	// free quarters, or else the place whose newest picture was last shown longest ago
+	int best = -1;
+	uint32_t bestUsed = 0;
+	for (int tries = 0; tries < SpriteQuarters / span; tries++) {
+		const int at = (SpriteHand + tries * span) % SpriteQuarters & ~(span - 1);
+		uint32_t newest = 0;
+		bool ok = true;
+		for (int q = at; q < at + span && ok; q++) {
+			const int owner = QuarterOwner[q];
+			if (owner < 0)
+				continue;
+			const uint32_t used = SpriteCache[owner].usedInFrame;
+			ok = used + FramesKept < FloorFrame;
+			newest = std::max(newest, used + 1);
+		}
+		if (!ok)
+			continue;
+		if (best < 0 || newest < bestUsed) {
+			best = at;
+			bestUsed = newest;
+			if (newest == 0)
+				break; // all free
+		}
+	}
+	if (best < 0)
+		return -1;
+	for (int q = best; q < best + span; q++) {
+		if (QuarterOwner[q] >= 0)
+			SpriteForget(QuarterOwner[q]);
+	}
+	SpriteHand = (best + span) % SpriteQuarters;
+	return best;
+}
 SpriteQuad SpriteQuads[MaxSpriteQuads];
 int NumSpriteQuads = 0;
 int NumBlendedSprites = 0;
@@ -974,6 +1072,8 @@ unsigned SpritesMade = 0;
 unsigned SpritesRefused = 0;
 /** Sprites left to the processor since the last line: too large or no quad left, over something painted, a square's list full, no cell. */
 unsigned SpritesRefusedWhy[4];
+/** Sprites the chip took over something the processor had painted (the key colour filled in their shape), since the last line. */
+unsigned SpritesStamped = 0;
 /**
  * Polygons with full-precision texture coordinates, not the tiles' sprites: those pack them in
  * 16 bits, which across most of a 1024-texel texture lands only every 2 or 4 texels (exact for the
@@ -1024,7 +1124,7 @@ int TileOffsetX = 0;
  */
 constexpr int MaxDarkBoxes = 48;
 /** The list of blended pieces has room for a box or two on top of a full square of wall pieces. */
-constexpr int BinLimitBoxes = 14;
+constexpr int BinLimitBoxes = 27;
 struct DarkBox {
 	int16_t x;
 	int16_t y;
@@ -1281,10 +1381,10 @@ void SubmitSprites(bool blended)
 		const float y0 = place(top + static_cast<float>(q.y) * scaleY) - nudge;
 		const float x1 = place(left + static_cast<float>(q.x + q.w) * scaleX) - nudge;
 		const float y1 = place(top + static_cast<float>(q.y + q.h) * scaleY) - nudge;
-		const int cellX = q.cell % (SpriteAtlasSize / SpriteCell);
-		const int cellY = q.cell / (SpriteAtlasSize / SpriteCell);
-		const float u0 = static_cast<float>(cellX * SpriteCell + 1) / SpriteAtlasSize;
-		const float v0 = static_cast<float>(cellY * SpriteCell + 1) / SpriteAtlasSize;
+		int originX, originY;
+		QuarterOrigin(q.cell, originX, originY);
+		const float u0 = static_cast<float>(originX + 1) / SpriteAtlasSize;
+		const float v0 = static_cast<float>(originY + 1) / SpriteAtlasSize;
 		const float u1 = u0 + static_cast<float>(q.texW) / SpriteAtlasSize;
 		const float v1 = v0 + static_cast<float>(q.texH) / SpriteAtlasSize;
 		vertex.flags = PVR_CMD_VERTEX;
@@ -1369,9 +1469,10 @@ bool SpriteBox(const uint8_t *src, size_t size, unsigned width, unsigned height,
 	return true;
 }
 
-void DecodeSprite(const uint8_t *src, size_t size, unsigned width, unsigned height, const uint8_t *trn, unsigned boxX, unsigned boxY)
+void DecodeSprite(const uint8_t *src, size_t size, unsigned width, unsigned height, const uint8_t *trn, unsigned boxX, unsigned boxY, int span)
 {
-	std::memset(SpriteScratch, ChipKeyColour, sizeof(SpriteScratch));
+	// (a quarter or a half is the start of the cell's run: only that much is copied)
+	std::memset(SpriteScratch, ChipKeyColour, static_cast<size_t>(span) * SpriteQuarter * SpriteQuarter);
 	const uint8_t *const end = src + size;
 	unsigned x = 0;
 	unsigned row = 0;
@@ -2090,8 +2191,7 @@ void ChipFloorReset()
 	NumBlendedSprites = 0;
 	std::memset(FloorCache, 0, sizeof(FloorCache));
 	// (a new level makes new light tables at the same addresses)
-	for (SpriteCellEntry &entry : SpriteCache)
-		entry.pixels = nullptr;
+	SpriteCacheClear();
 	std::memset(TooLarge, 0, sizeof(TooLarge));
 	// (the palette entry of the key colour depends on whether there is a floor)
 	PaletteChanged = true;
@@ -2276,6 +2376,7 @@ bool ChipWallAdd(int slot, int x, int y, bool seeThrough, int light)
 }
 
 bool ChipSpritesNow = false;
+bool ChipSpriteStampKey = false;
 const uint8_t *ChipSpriteFirstTable = nullptr;
 const uint8_t *ChipSpriteSecondTable = nullptr;
 
@@ -2311,15 +2412,12 @@ bool ChipSprite(int outX, int outY, int outW, int outH, int x, int y, const uint
 	}
 	const uint8_t *const keyTrn = ChipSpriteFirstTable != nullptr ? ChipSpriteFirstTable : trn;
 	int cell = -1;
-	int oldest = -1;
-	for (int i = 0; i < SpriteCells; i++) {
-		SpriteCellEntry &entry = SpriteCache[i];
+	for (int k = SpriteBucket[SpriteBucketOf(pixelData, keyTrn)]; k >= 0; k = SpriteNext[k]) {
+		const SpriteCellEntry &entry = SpriteCache[k];
 		if (entry.pixels == pixelData && entry.trn == keyTrn && entry.second == second && entry.width == width && entry.height == height) {
-			cell = i;
+			cell = k;
 			break;
 		}
-		if (entry.usedInFrame + FramesKept < FloorFrame && (oldest < 0 || entry.usedInFrame < SpriteCache[oldest].usedInFrame))
-			oldest = i;
 	}
 	unsigned boxX, boxY, boxW, boxH;
 	if (cell >= 0) {
@@ -2346,9 +2444,14 @@ bool ChipSprite(int outX, int outY, int outW, int outH, int x, int y, const uint
 	const int left = outX + x + static_cast<int>(boxX);
 	const int topRow = outY + y - static_cast<int>(height) + 1 + static_cast<int>(boxY);
 	// The frame lies in front of all the chip draws: where the processor painted into it already
-	// (a wall the chip had no room for, a sprite left to it), a sprite in front of that must be
-	// painted too, in its turn.
-	if (ChipIsTouched(left, topRow, left + static_cast<int>(boxW) - 1, topRow + static_cast<int>(boxH) - 1)) {
+	// (an outline, a wall piece in full darkness, a sprite left to it), what it painted would show
+	// in front of this sprite. The caller then fills the sprite's shape in the frame with the key
+	// colour (ChipSpriteStampKey), as a wall piece does: the chip's sprite shows there. Turned
+	// away instead, as before, a fight left 6-8 sprites a frame to the processor, each one turning
+	// away more (the marks are 32x32 squares). A half see-through sprite shows what lies behind
+	// it: that is still turned away.
+	const bool stamp = ChipIsTouched(left, topRow, left + static_cast<int>(boxW) - 1, topRow + static_cast<int>(boxH) - 1);
+	if (stamp && blended) {
 		SpritesRefused++;
 		SpritesRefusedWhy[1]++;
 		return false;
@@ -2380,24 +2483,32 @@ bool ChipSprite(int outX, int outY, int outW, int outH, int x, int y, const uint
 			}
 		}
 	}
-	// a picture not kept: made in a cell no frame still waiting shows
+	// a picture not kept: made where no frame still waiting shows anything
 	if (cell < 0) {
-		if (oldest < 0) {
+		const int span = boxW <= SpriteMaxSmall && boxH <= SpriteMaxSmall ? 1 : (boxW <= SpriteMaxSmall ? 2 : 4);
+		cell = SpriteRoom(span);
+		if (cell < 0) {
 			SpritesRefused++;
 			SpritesRefusedWhy[3]++;
 			return false;
 		}
-		cell = oldest;
-		DecodeSprite(pixelData, pixelDataSize, width, height, trn, boxX, boxY);
-		const int cellX = cell % (SpriteAtlasSize / SpriteCell);
-		const int cellY = cell / (SpriteAtlasSize / SpriteCell);
-		const uint32_t base = (SpreadBits[cellY] | (SpreadBits[cellX] << 1)) << 14;
-		sq_cpy(static_cast<uint8_t *>(SpriteAtlas) + base, SpriteScratch, sizeof(SpriteScratch));
+		DecodeSprite(pixelData, pixelDataSize, width, height, trn, boxX, boxY, span);
+		const int cellX = (cell >> 2) % (SpriteAtlasSize / SpriteCell);
+		const int cellY = (cell >> 2) / (SpriteAtlasSize / SpriteCell);
+		const uint32_t base = ((SpreadBits[cellY] | (SpreadBits[cellX] << 1)) << 14) + static_cast<uint32_t>(cell & 3) * SpriteQuarter * SpriteQuarter;
+		sq_cpy(static_cast<uint8_t *>(SpriteAtlas) + base, SpriteScratch, static_cast<size_t>(span) * SpriteQuarter * SpriteQuarter);
 		SpriteCache[cell] = { pixelData, keyTrn, second, static_cast<uint16_t>(width), static_cast<uint16_t>(height), FloorFrame,
-			static_cast<uint16_t>(boxX), static_cast<uint16_t>(boxY), static_cast<uint16_t>(boxW), static_cast<uint16_t>(boxH) };
+			static_cast<uint16_t>(boxX), static_cast<uint16_t>(boxY), static_cast<uint16_t>(boxW), static_cast<uint16_t>(boxH), static_cast<uint8_t>(span) };
+		for (int q = cell; q < cell + span; q++)
+			QuarterOwner[q] = static_cast<int16_t>(cell);
+		const unsigned bucket = SpriteBucketOf(pixelData, keyTrn);
+		SpriteNext[cell] = SpriteBucket[bucket];
+		SpriteBucket[bucket] = static_cast<int16_t>(cell);
 		SpritesMade++;
 	}
 	SpriteCache[cell].usedInFrame = FloorFrame;
+	ChipSpriteStampKey = stamp;
+	SpritesStamped += stamp ? 1 : 0;
 	for (int row = row0; row <= row1; row++) {
 		for (int col = col0; col <= col1; col++)
 			count[row][col]++;
@@ -2419,7 +2530,7 @@ bool ChipSpritesWanted()
 	return SpritesWanted && SpriteAtlas != nullptr;
 }
 
-void ChipSpriteStats(unsigned *shown, unsigned *made, unsigned *refused, unsigned why[4])
+void ChipSpriteStats(unsigned *shown, unsigned *made, unsigned *refused, unsigned why[5])
 {
 	*shown = static_cast<unsigned>(NumSpriteQuads);
 	*made = SpritesMade;
@@ -2428,6 +2539,8 @@ void ChipSpriteStats(unsigned *shown, unsigned *made, unsigned *refused, unsigne
 		why[i] = SpritesRefusedWhy[i];
 		SpritesRefusedWhy[i] = 0;
 	}
+	why[4] = SpritesStamped;
+	SpritesStamped = 0;
 	SpritesMade = 0;
 	SpritesRefused = 0;
 }
@@ -2598,6 +2711,7 @@ bool StartVideoChip()
 		}
 		// The sprites' pictures, if there is room for them too.
 		SpriteAtlas = pvr_mem_malloc(SpriteAtlasSize * SpriteAtlasSize);
+		SpriteCacheClear();
 		if (SpriteAtlas != nullptr) {
 			sq_set(SpriteAtlas, ChipKeyColour, SpriteAtlasSize * SpriteAtlasSize);
 			pvr_poly_cxt_t spriteContext;

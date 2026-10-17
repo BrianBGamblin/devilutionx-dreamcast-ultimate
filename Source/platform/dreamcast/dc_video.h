@@ -242,6 +242,8 @@ bool PresentVideoFrame(const uint8_t *pixels, int width, int height, int scale);
  * 1024x1024 texture of 128x128 cells; it lies before or behind the walls in the order drawn.
  */
 extern bool ChipSpritesNow;
+/** Set by ChipSprite when it took a sprite over something already painted: the caller fills the sprite's shape in the frame with ChipKeyColour, then clears it. */
+extern bool ChipSpriteStampKey;
 /**
  * A sprite drawn through two colour tables at once (ClxDrawWithTypeTrn) comes with the two made
  * into one, at an address that names nothing; these name its picture instead (null otherwise).
@@ -259,7 +261,7 @@ bool ChipSprite(int outX, int outY, int outW, int outH, int x, int y, const uint
 void SetChipSpritesWanted(bool wanted);
 bool ChipSpritesWanted();
 /** Sprites on the chip in the frame being made, pictures made since the last call, sprites refused since the last call. */
-void ChipSpriteStats(unsigned *shown, unsigned *made, unsigned *refused, unsigned why[4]);
+void ChipSpriteStats(unsigned *shown, unsigned *made, unsigned *refused, unsigned why[5]);
 /** For test output, since the start: pieces whose slot held another tile, textures found changed, frames that found dithering on. */
 void ChipCheckStats(unsigned *slotChanged, unsigned *textureChanged, unsigned *ditherFound);
 /** @param seeThrough at half strength over what lies behind it (and then nothing is keyed out of the frame) */

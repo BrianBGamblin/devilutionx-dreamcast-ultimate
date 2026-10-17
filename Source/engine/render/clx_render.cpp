@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 
 #include "engine/point.hpp"
 #include "engine/render/blit_impl.hpp"
@@ -595,11 +596,39 @@ std::string ClxDescribe(ClxSprite clx)
 }
 #endif // DEBUG_CLX
 
+#ifdef __DREAMCAST__
+namespace {
+/** Every colour to the key colour: a sprite's shape filled with it (dc::ChipSpriteStampKey). */
+const uint8_t *KeyTable()
+{
+	static uint8_t table[256];
+	static bool made = false;
+	if (!made) {
+		std::memset(table, dc::ChipKeyColour, sizeof(table));
+		made = true;
+	}
+	return table;
+}
+
+/** The sprite handed to the chip (dc_video.h); its shape keyed out of the frame where that asks for it. */
+bool ChipTook(const Surface &out, Point position, ClxSprite clx, const uint8_t *trn, bool blended)
+{
+	if (!dc::ChipSpritesNow || !dc::ChipSprite(out.region.x, out.region.y, out.w(), out.h(), position.x, position.y, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), trn, blended))
+		return false;
+	if (dc::ChipSpriteStampKey) {
+		dc::ChipSpriteStampKey = false;
+		DoRenderBackwards(out, position, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), BlitWithMap { KeyTable() });
+	}
+	return true;
+}
+} // namespace
+#endif
+
 void ClxDraw(const Surface &out, Point position, ClxSprite clx)
 {
 #ifdef __DREAMCAST__
 	// while the dungeon is drawn, a sprite can be the chip's (dc_video.h)
-	if (dc::ChipSpritesNow && dc::ChipSprite(out.region.x, out.region.y, out.w(), out.h(), position.x, position.y, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), nullptr))
+	if (ChipTook(out, position, clx, nullptr, false))
 		return;
 #endif
 	DoRenderBackwards(out, position, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), BlitDirect {});
@@ -608,7 +637,7 @@ void ClxDraw(const Surface &out, Point position, ClxSprite clx)
 void ClxDrawTRN(const Surface &out, Point position, ClxSprite clx, const uint8_t *trn)
 {
 #ifdef __DREAMCAST__
-	if (dc::ChipSpritesNow && dc::ChipSprite(out.region.x, out.region.y, out.w(), out.h(), position.x, position.y, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), trn))
+	if (ChipTook(out, position, clx, trn, false))
 		return;
 #endif
 	DoRenderBackwards(out, position, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), BlitWithMap { trn });
@@ -623,7 +652,7 @@ void ClxDrawBlended(const Surface &out, Point position, ClxSprite clx)
 {
 #ifdef __DREAMCAST__
 	// (blended by the processor, it would mix with the key colour where the chip draws what is behind)
-	if (dc::ChipSpritesNow && dc::ChipSprite(out.region.x, out.region.y, out.w(), out.h(), position.x, position.y, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), nullptr, true))
+	if (ChipTook(out, position, clx, nullptr, true))
 		return;
 #endif
 	DoRenderBackwards(out, position, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), BlitBlended {});
@@ -632,7 +661,7 @@ void ClxDrawBlended(const Surface &out, Point position, ClxSprite clx)
 void ClxDrawBlendedTRN(const Surface &out, Point position, ClxSprite clx, const uint8_t *trn)
 {
 #ifdef __DREAMCAST__
-	if (dc::ChipSpritesNow && dc::ChipSprite(out.region.x, out.region.y, out.w(), out.h(), position.x, position.y, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), trn, true))
+	if (ChipTook(out, position, clx, trn, true))
 		return;
 #endif
 	DoRenderBackwards(out, position, clx.pixelData(), clx.pixelDataSize(), clx.width(), clx.height(), BlitBlendedWithMap { trn });
