@@ -233,6 +233,7 @@ void RunSpeedReport()
 	}
 	if (!SpeedReportRunning() && gbRunGame && MyPlayer != nullptr && MyPlayer->plractive)
 		SpeedReportStart(SpeedReportFromScript ? 6000 : 20000);
+	SpeedReportFrame();
 }
 } // namespace
 

@@ -793,6 +793,11 @@ constexpr uint16_t SeeThroughFlag = 0x8000;
  */
 constexpr uint16_t SolidFlag = 0x4000;
 constexpr uint16_t SlotMask = 0x03FF;
+/**
+ * In FloorQuad::slot, with SolidFlag on a floor piece (order 0): a floor triangle on the chip's
+ * solid list, drawn as its own shape (SubmitFloorSolid); this one: the right half of its tile.
+ */
+constexpr uint16_t RightTriangleFlag = 0x2000;
 enum class PieceList : uint8_t {
 	Solid,
 	PunchThrough,
@@ -1355,6 +1360,8 @@ struct FitLut {
 	/** The chip's coordinates (SubmitFloor), placed and nudged. */
 	float placeX[LutCols];
 	float placeY[LutRows];
+	/** The same half a row lower (the corners of the floor's triangles, SubmitFloorSolid). */
+	float placeYHalf[LutRows];
 };
 FitLut Lut;
 
@@ -1388,8 +1395,10 @@ void UpdateFitLut()
 	const auto place = [fitted](float at) { return fitted ? std::floor(at + 0.5f) : at; };
 	for (int i = 0; i < LutCols; i++)
 		Lut.placeX[i] = place(left + static_cast<float>(i - LutFrom) * scaleX) - nudge;
-	for (int i = 0; i < LutRows; i++)
+	for (int i = 0; i < LutRows; i++) {
 		Lut.placeY[i] = place(top + static_cast<float>(i - LutFrom) * scaleY) - nudge;
+		Lut.placeYHalf[i] = place(top + (static_cast<float>(i - LutFrom) + 0.5f) * scaleY) - nudge;
+	}
 }
 
 /** @param list the pieces that go on that list of the chip's */
@@ -1450,6 +1459,9 @@ void SubmitFloor(PieceList list)
 	for (int n = 0; n < (lit ? count : NumFloorQuads); n++) {
 		FloorQuad q = FloorQuads[lit ? byLight[n] : n];
 		if (!lit && ListOf(q.slot) != list)
+			continue;
+		// (a floor triangle as its own shape: SubmitFloorSolid)
+		if (q.order == 0 && (q.slot & SolidFlag) != 0)
 			continue;
 		// (smoothly lit pieces go as polygons of their own: SubmitSmoothFloor)
 		if (q.corners[0] != NoCorners && !RedNow)
@@ -1525,15 +1537,17 @@ void SubmitSmoothFloor()
 		const int brightest = std::min(std::min(q.corners[0], q.corners[1]), std::min(q.corners[2], q.corners[3])) / 4;
 		return BankOf(brightest, false);
 	};
+	// (a floor triangle as its own shape is SubmitFloorSolid's)
+	const auto mine = [](const FloorQuad &q) { return q.corners[0] != NoCorners && (q.order != 0 || (q.slot & SolidFlag) == 0); };
 	for (int i = 0; i < NumFloorQuads; i++) {
-		if (FloorQuads[i].corners[0] != NoCorners)
+		if (mine(FloorQuads[i]))
 			start[bankOf(FloorQuads[i]) + 1]++;
 	}
 	for (int bank = 0; bank < 4; bank++)
 		start[bank + 1] += start[bank];
 	const int count = start[4];
 	for (int i = 0; i < NumFloorQuads; i++) {
-		if (FloorQuads[i].corners[0] != NoCorners)
+		if (mine(FloorQuads[i]))
 			byBank[start[bankOf(FloorQuads[i])]++] = static_cast<uint16_t>(i);
 	}
 	int headerBank = -1;
@@ -1571,6 +1585,107 @@ void SubmitSmoothFloor()
 			vertex->u = us[k];
 			vertex->v = vs[k];
 			vertex->argb = colours[std::min<int>(q.corners[k], 60)];
+			vertex->oargb = 0;
+			pvr_dr_commit(vertex);
+		}
+	}
+}
+
+/**
+ * The floor on the chip's solid list: each triangle of a tile as its own shape, so that the chip
+ * colours each floor pixel once, after working out what lies in front of it, instead of colouring
+ * the whole 32x32 square of every piece to learn where it is see-through (the punch-through list).
+ * The shape (in the piece's square, as RenderTileFrame paints a left triangle: rows 1-31, two
+ * pixels wider a row to the middle) runs from the top corner (32, 0.5) to the side corner
+ * (0, 16.5) and down to (32, 32.5); its texture is the square as before (the same texel for the
+ * same pixel, wherever the chip measures a pixel from), with the texels round the shape coloured
+ * like their neighbours (a squeezed picture's pixels next to an edge read them). The last half
+ * row of the bottom corner lies past the square's texture: cut off there, as the square cut it
+ * off before (no pixel's middle lies in it at the picture's own size).
+ */
+pvr_poly_hdr_t FloorSolidHeader;
+bool FloorSolidWanted = true;
+int NumFloorSolid = 0;
+
+void SubmitFloorSolid()
+{
+	if (NumFloorSolid == 0)
+		return;
+	UpdateFitLut();
+	const bool lit = LightTablesNow != nullptr;
+	const bool smooth = lit && !RedNow;
+	// a palette (header) each: the light level's (flat or reddened) or the brightest corner's
+	const auto bankOf = [smooth, lit](const FloorQuad &q) {
+		if (!lit)
+			return 0;
+		if (smooth && q.corners[0] != NoCorners) {
+			const int brightest = std::min(std::min(q.corners[0], q.corners[1]), std::min(q.corners[2], q.corners[3])) / 4;
+			return BankOf(brightest, false);
+		}
+		return BankOf(q.light, RedNow);
+	};
+	static uint16_t byBank[MaxFloorQuads];
+	int start[5] = {};
+	const auto mine = [](const FloorQuad &q) { return q.order == 0 && (q.slot & SolidFlag) != 0; };
+	for (int i = 0; i < NumFloorQuads; i++) {
+		if (mine(FloorQuads[i]))
+			start[bankOf(FloorQuads[i]) + 1]++;
+	}
+	for (int bank = 0; bank < 4; bank++)
+		start[bank + 1] += start[bank];
+	const int count = start[4];
+	for (int i = 0; i < NumFloorQuads; i++) {
+		if (mine(FloorQuads[i]))
+			byBank[start[bankOf(FloorQuads[i])]++] = static_cast<uint16_t>(i);
+	}
+	int headerBank = -1;
+	for (int n = 0; n < count; n++) {
+		const FloorQuad &q = FloorQuads[byBank[n]];
+		const int bank = bankOf(q);
+		if (bank != headerBank) {
+			headerBank = bank;
+			pvr_poly_hdr_t header = FloorSolidHeader;
+			header.mode3 = (header.mode3 & ~PVR_TXRFMT_8BPP_PAL(3)) | PVR_TXRFMT_8BPP_PAL(bank);
+			pvr_prim(&header, sizeof(header));
+		}
+		const int slot = q.slot & SlotMask;
+		const bool right = (q.slot & RightTriangleFlag) != 0;
+		// corners in the square, as a strip: top, side, then the two ends of the cut-off bottom
+		// (the far one first, so that the two triangles are top-side-far and side-far-near)
+		const int topX = right ? 0 : 32;
+		const int sideX = right ? 32 : 0;
+		const int endX = right ? 1 : 31;
+		const int xs[4] = { topX, sideX, topX, endX };
+		const float xsFrame[4] = { Lut.placeX[q.x + topX + LutFrom], Lut.placeX[q.x + sideX + LutFrom], Lut.placeX[q.x + topX + LutFrom], Lut.placeX[q.x + endX + LutFrom] };
+		const float ysFrame[4] = { Lut.placeYHalf[q.y + LutFrom], Lut.placeYHalf[q.y + 16 + LutFrom], Lut.placeY[q.y + 32 + LutFrom], Lut.placeY[q.y + 32 + LutFrom] };
+		const float vs[4] = { 0.5f, 16.5f, 32.0f, 32.0f };
+		// the light at each: the tile's corners (FloorQuad::corners: top left, top right, bottom
+		// left, bottom right of the square, see DrawFloorTile)
+		uint32_t argb[4];
+		if (!lit) {
+			argb[0] = argb[1] = argb[2] = argb[3] = 0xFFFFFFFF;
+		} else if (smooth && q.corners[0] != NoCorners) {
+			const uint32_t *colours = SmoothArgb[bank];
+			const int top = right ? q.corners[0] : q.corners[1];
+			const int side = right ? q.corners[1] : q.corners[0];
+			const int bottom = right ? q.corners[2] : q.corners[3];
+			argb[0] = colours[std::min(top, 60)];
+			argb[1] = colours[std::min(side, 60)];
+			argb[2] = argb[3] = colours[std::min(bottom, 60)];
+		} else {
+			argb[0] = argb[1] = argb[2] = argb[3] = 0xFF000000 | (RedNow ? LightRgbRed : LightRgb)[q.light];
+		}
+		const float u0 = static_cast<float>((slot & 31) * 32);
+		const float v0 = static_cast<float>((slot >> 5) * 32);
+		for (int k = 0; k < 4; k++) {
+			pvr_vertex_t *vertex = pvr_dr_target(Dr);
+			vertex->flags = k == 3 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
+			vertex->x = xsFrame[k];
+			vertex->y = ysFrame[k];
+			vertex->z = 1.0f;
+			vertex->u = (u0 + static_cast<float>(xs[k])) / FloorAtlasWidth;
+			vertex->v = (v0 + vs[k]) / FloorAtlasHeight;
+			vertex->argb = argb[k];
 			vertex->oargb = 0;
 			pvr_dr_commit(vertex);
 		}
@@ -1930,8 +2045,9 @@ bool ChipPresent(const uint8_t *pixels)
 	}
 	pvr_scene_begin();
 	pvr_dr_init(&Dr);
-	if (NumSolidQuads != 0) {
+	if (NumSolidQuads != 0 || NumFloorSolid != 0) {
 		pvr_list_begin(PVR_LIST_OP_POLY);
+		SubmitFloorSolid();
 		SubmitFloor(PieceList::Solid);
 		pvr_list_finish();
 	}
@@ -2394,6 +2510,7 @@ void ChipFloorBegin(int scale, int offsetX, const void *frameSurface)
 	NumBlendedSprites = 0;
 	NumGlows = 0;
 	NumSmoothQuads = 0;
+	NumFloorSolid = 0;
 	WallOrder = 0;
 	std::memset(BinCount, 0, sizeof(BinCount));
 	std::memset(ChipTouched, 0, sizeof(ChipTouched));
@@ -2653,6 +2770,56 @@ int ChipLightLevel(const uint8_t *table)
 bool ChipFloorAdd(int slot, int x, int y, int light, const uint8_t *corners)
 {
 	return AddTileQuad(slot, x, y, 0, false, light, SmoothWanted && LightTablesNow != nullptr ? corners : nullptr);
+}
+
+bool ChipFloorSolidWanted()
+{
+	return FloorSolidWanted;
+}
+
+void SetChipFloorSolidWanted(bool wanted)
+{
+	FloorSolidWanted = wanted;
+}
+
+bool ChipFloorSolidAdd(int slot, int x, int y, bool right, int light, const uint8_t *corners)
+{
+	if (NumFloorQuads >= MaxFloorQuads)
+		return false;
+	if (TileSize != 32) {
+		x = TileOffsetX + x * (TileSize / 32);
+		y *= TileSize / 32;
+	}
+	if (x <= -TileSize || y <= -TileSize || x >= ScreenCols || y >= ScreenRows)
+		return true;
+	const int x0 = Lut.binX0[x + LutFrom];
+	const int x1 = Lut.binX1[x + TileSize + LutFrom];
+	const int y0 = Lut.binY0[y + LutFrom];
+	const int y1 = Lut.binY1[y + TileSize + LutFrom];
+	if (x1 <= 0 || y1 <= 0 || x0 >= ScreenCols || y0 >= ScreenRows)
+		return true;
+	int col0, row0, col1, row1;
+	BinSpan(x0, y0, x1, y1, col0, row0, col1, row1);
+	for (int row = row0; row <= row1; row++) {
+		for (int col = col0; col <= col1; col++) {
+			if (BinCount[2][row][col] >= BinLimitSolid)
+				return false;
+		}
+	}
+	for (int row = row0; row <= row1; row++) {
+		for (int col = col0; col <= col1; col++)
+			BinCount[2][row][col]++;
+	}
+	if (ChipTestRun) {
+		QuadHeldSrc[NumFloorQuads] = FloorCache[slot].src;
+		QuadHeldTbl[NumFloorQuads] = FloorCache[slot].tbl;
+	}
+	FloorQuad &added = FloorQuads[NumFloorQuads++];
+	added = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot | SolidFlag | (right ? RightTriangleFlag : 0)), 0, static_cast<uint8_t>(light), { NoCorners, NoCorners, NoCorners, NoCorners } };
+	if (corners != nullptr && SmoothWanted && LightTablesNow != nullptr)
+		std::memcpy(added.corners, corners, 4);
+	NumFloorSolid++;
+	return true;
 }
 
 bool ChipSmoothLight()
@@ -3039,6 +3206,12 @@ bool StartVideoChip()
 			polyContext.gen.culling = PVR_CULLING_NONE;
 			polyContext.gen.shading = PVR_SHADE_GOURAUD;
 			pvr_poly_compile(&FloorPolyHeader, &polyContext);
+			// (and the floor's triangles on the solid list, SubmitFloorSolid)
+			pvr_poly_cxt_txr(&polyContext, PVR_LIST_OP_POLY, PVR_TXRFMT_PAL8BPP | PVR_TXRFMT_8BPP_PAL(0),
+			    FloorAtlasWidth, FloorAtlasHeight, FloorAtlas, PVR_FILTER_NEAREST);
+			polyContext.gen.culling = PVR_CULLING_NONE;
+			polyContext.gen.shading = PVR_SHADE_GOURAUD;
+			pvr_poly_compile(&FloorSolidHeader, &polyContext);
 		}
 		// the same tiles at half strength over what the chip has drawn so far
 		pvr_sprite_cxt_txr(&floorContext, PVR_LIST_TR_POLY, PVR_TXRFMT_PAL8BPP | PVR_TXRFMT_8BPP_PAL(0),
@@ -3167,6 +3340,15 @@ unsigned ChipRenderMs()
 	pvr_get_stats(&stats);
 	// (the chip's time comes in millionths of a millisecond)
 	return static_cast<unsigned>(stats.rnd_last_time / 1000000);
+}
+
+unsigned ChipRenderUs()
+{
+	if (!ChipOn)
+		return 0;
+	pvr_stats_t stats;
+	pvr_get_stats(&stats);
+	return static_cast<unsigned>(stats.rnd_last_time / 1000);
 }
 
 void SetTextCare(bool on)

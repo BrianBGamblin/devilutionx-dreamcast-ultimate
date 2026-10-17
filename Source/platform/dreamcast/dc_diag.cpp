@@ -25,6 +25,8 @@
 #include <kos/thread.h>
 
 #include "dc_init.hpp"
+#include "dc_perf.hpp"
+#include "dc_video.h"
 
 extern "C" void *SDL_DC_AudioThread(void);
 
@@ -396,7 +398,36 @@ unsigned Share(uint64_t part, uint64_t whole)
 	return whole != 0 ? static_cast<unsigned>(part * 100 / whole) : 0;
 }
 
+/**
+ * While the report measures, the floor goes to the chip one way, then the other, two seconds each
+ * (as its own shapes on the solid list, or as squares on the punch-through list), and the chip's
+ * time and the game's work per frame are added up for each: what the change does on a console,
+ * which an emulator cannot tell.
+ */
+constexpr uint32_t AbFramesEach = 120;
+constexpr uint32_t AbFramesSettle = 10;
+uint64_t AbChipUs[2];
+uint64_t AbWorkUs[2];
+uint32_t AbFrames[2];
+uint32_t AbFrame = 0;
+
 } // namespace
+
+void SpeedReportFrame()
+{
+	if (SpeedState != 1 || !VideoChipRunning())
+		return;
+	const int way = static_cast<int>((AbFrame / AbFramesEach) & 1);
+	if (AbFrame % AbFramesEach == 0)
+		SetChipFloorSolidWanted(way == 0);
+	// (the chip's time is a frame or two behind, and the work an average: let both settle first)
+	if (AbFrame % AbFramesEach >= AbFramesSettle) {
+		AbChipUs[way] += ChipRenderUs();
+		AbWorkUs[way] += PerfWorkUs();
+		AbFrames[way]++;
+	}
+	AbFrame++;
+}
 
 void SpeedReportStart(uint32_t ms)
 {
@@ -415,6 +446,10 @@ void SpeedReportStart(uint32_t ms)
 	if (Sampled[0].buckets == nullptr)
 		return; // no memory to spare for it right now
 	SpeedDurationMs = ms;
+	std::memset(AbChipUs, 0, sizeof(AbChipUs));
+	std::memset(AbWorkUs, 0, sizeof(AbWorkUs));
+	std::memset(AbFrames, 0, sizeof(AbFrames));
+	AbFrame = 0;
 	SpeedState = 1;
 	kthread_attr_t attr {};
 	attr.stack_size = 16 * 1024;
@@ -462,8 +497,24 @@ void SpeedReportShow(bool wait)
 		}
 	}
 
+	SetChipFloorSolidWanted(true);
+	const auto tenthsMs = [](uint64_t us, uint32_t frames) { return frames != 0 ? static_cast<unsigned>(us / frames / 100) : 0U; };
+	unsigned chipTenths[2];
+	unsigned workTenths[2];
+	for (int way = 0; way < 2; way++) {
+		chipTenths[way] = tenthsMs(AbChipUs[way], AbFrames[way]);
+		workTenths[way] = tenthsMs(AbWorkUs[way], AbFrames[way]);
+	}
+	printf("SPEEDREPORT chip floor solid %u.%u ms, squares %u.%u ms; work %u.%u / %u.%u ms; frames %u / %u\n", chipTenths[0] / 10, chipTenths[0] % 10,
+	    chipTenths[1] / 10, chipTenths[1] % 10, workTenths[0] / 10, workTenths[0] % 10, workTenths[1] / 10, workTenths[1] % 10,
+	    static_cast<unsigned>(AbFrames[0]), static_cast<unsigned>(AbFrames[1]));
+
 	ScreenReportBegin();
 	ScreenReportLine("Speed report  game %u%% sound %u%% rest %u%%", gameShare, soundShare, 100 - (gameShare + soundShare > 100 ? 100 : gameShare + soundShare));
+	if (AbFrames[0] != 0 && AbFrames[1] != 0) {
+		ScreenReportLine("chip: floor solid %u.%u ms, as squares %u.%u ms", chipTenths[0] / 10, chipTenths[0] % 10, chipTenths[1] / 10, chipTenths[1] % 10);
+		ScreenReportLine("work: floor solid %u.%u ms, as squares %u.%u ms", workTenths[0] / 10, workTenths[0] % 10, workTenths[1] / 10, workTenths[1] % 10);
+	}
 	ScreenReportLine("game: waiting %u%%  console code %u%%", Share(Sampled[0].waiting, gameSamples), Share(Sampled[0].elsewhere, gameSamples));
 	const auto twoColumns = [](const HotRange *list, int count, int rows, uint32_t total, char mark) {
 		for (int row = 0; row < rows; row++) {

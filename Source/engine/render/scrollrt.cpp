@@ -136,6 +136,15 @@ constexpr auto RightFrameDisplacement = Displacement { DunFrameWidth, 0 };
  */
 ankerl::unordered_dense::map<WorldTilePosition, std::vector<Missile *>> MissilesAtRenderingTile;
 
+#ifdef __DREAMCAST__
+/**
+ * A bit per tile: some missile is drawn there (MissilesAtRenderingTile has it). Every tile in view
+ * asks twice a frame; the map's own look-up hashes with 64-bit multiplies, which this processor
+ * does in software (about 800 look-ups a frame, nearly all finding nothing).
+ */
+uint8_t MissileTileBits[MAXDUNX][(MAXDUNY + 7) / 8];
+#endif
+
 /**
  * @brief Could the missile (at the next game tick) collide? This method is a simplified version of CheckMissileCol (for example without random).
  */
@@ -211,10 +220,18 @@ void UpdateMissileRendererData(Missile &m)
 void UpdateMissilesRendererData()
 {
 	MissilesAtRenderingTile.clear();
+#ifdef __DREAMCAST__
+	std::memset(MissileTileBits, 0, sizeof(MissileTileBits));
+#endif
 
 	for (auto &m : Missiles) {
 		UpdateMissileRendererData(m);
 		MissilesAtRenderingTile[m.position.tileForRendering].push_back(&m);
+#ifdef __DREAMCAST__
+		const Point tile = m.position.tileForRendering;
+		if (InDungeonBounds(tile))
+			MissileTileBits[tile.x][tile.y >> 3] |= static_cast<uint8_t>(1U << (tile.y & 7));
+#endif
 	}
 }
 
@@ -484,6 +501,11 @@ void DrawMissilePrivate(const Surface &out, const Missile &missile, Point target
  */
 void DrawMissile(const Surface &out, WorldTilePosition tilePosition, Point targetBufferPosition, bool pre, int lightTableIndex)
 {
+#ifdef __DREAMCAST__
+	// (out of bounds: the map would find nothing there either)
+	if (!InDungeonBounds(tilePosition) || ((MissileTileBits[tilePosition.x][tilePosition.y >> 3] >> (tilePosition.y & 7)) & 1) == 0)
+		return;
+#endif
 	DC_DRAW_PART(Missiles);
 	const auto it = MissilesAtRenderingTile.find(tilePosition);
 	if (it == MissilesAtRenderingTile.end()) return;
@@ -693,15 +715,51 @@ enum ChipTilePart : uint8_t {
 };
 
 /**
+ * A floor triangle's texture for the chip's solid list (dc::ChipFloorSolidAdd): every key-colour
+ * texel round the shape takes the colour of the nearest one of the shape in its row (rows with
+ * none, the nearest row's), so that a pixel at the shape's edge never reads the key colour.
+ */
+void PadTileShape(OwnedSurface &tile)
+{
+	int firstFull = -1;
+	for (int y = 0; y < 32; y++) {
+		uint8_t *row = tile.at(0, y);
+		int first = 0;
+		while (first < 32 && row[first] == dc::ChipKeyColour)
+			first++;
+		if (first == 32)
+			continue;
+		int last = 31;
+		while (row[last] == dc::ChipKeyColour)
+			last--;
+		std::memset(row, row[first], first);
+		std::memset(row + last + 1, row[last], 31 - last);
+		if (firstFull < 0)
+			firstFull = y;
+		// (empty rows above this one: copies of it)
+		for (int above = y - 1; above >= 0 && *tile.at(0, above) == dc::ChipKeyColour && *tile.at(31, above) == dc::ChipKeyColour; above--)
+			std::memcpy(tile.at(0, above), row, 32);
+	}
+	if (firstFull < 0)
+		return;
+	// (empty rows below the last one with pixels: copies of it)
+	for (int y = 1; y < 32; y++) {
+		if (*tile.at(0, y) == dc::ChipKeyColour && *tile.at(31, y) == dc::ChipKeyColour)
+			std::memcpy(tile.at(0, y), tile.at(0, y - 1), 32);
+	}
+}
+
+/**
  * The texture slot of a tile in a light, its pixels made if the chip does not have them. -1: no room.
  * @param maskType Left or Right with a part other than ChipWhole: which half is the see-through one
+ * @param padded for the chip's solid list: the texels round the shape coloured too (PadTileShape)
  */
 int ChipTileSlot(const Lightmap &lightmap, TileType type, const uint8_t *src, int_fast16_t height, int bottomRow, const uint8_t *tbl,
-    ChipTilePart part = ChipWhole, MaskType maskType = MaskType::Solid)
+    ChipTilePart part = ChipWhole, MaskType maskType = MaskType::Solid, bool padded = false)
 {
 	bool needsPixels = false;
-	// (light tables are 256 bytes each: a table's address plus 1 to 4 names nothing else)
-	const int slot = dc::ChipFloorSlot(src, tbl + (part == ChipWhole ? 0 : (maskType == MaskType::Left ? 0 : 2) + part), &needsPixels);
+	// (light tables are 256 bytes each: a table's address plus 1 to 5 names nothing else)
+	const int slot = dc::ChipFloorSlot(src, tbl + (padded ? 5 : (part == ChipWhole ? 0 : (maskType == MaskType::Left ? 0 : 2) + part)), &needsPixels);
 	if (slot >= 0 && needsPixels) {
 		DC_DRAW_PART(TileMake);
 		static OwnedSurface tile { 32, 32 };
@@ -730,6 +788,8 @@ int ChipTileSlot(const Lightmap &lightmap, TileType type, const uint8_t *src, in
 					std::memset(row + from, dc::ChipKeyColour, to - from);
 			}
 		}
+		if (padded)
+			PadTileShape(tile);
 		dc::ChipFloorStore(slot, tile.at(0, 0), tile.pitch());
 	}
 	return slot;
@@ -746,7 +806,14 @@ bool ChipFloorTriangle(const Surface &out, const Lightmap &lightmap, Point posit
 		return true;
 	// (lit by the chip: the tile at full light, darkened by the chip)
 	const int light = dc::ChipLightLevel(tbl);
-	const int slot = ChipTileSlot(lightmap, type, src, DunFrameTriangleHeight, 31, light >= 0 ? LightTables[0].data() : tbl);
+	const uint8_t *const table = light >= 0 ? LightTables[0].data() : tbl;
+	// as its own shape on the chip's solid list where there is room (dc::ChipFloorSolidAdd)
+	if (dc::ChipFloorSolidWanted()) {
+		const int slot = ChipTileSlot(lightmap, type, src, DunFrameTriangleHeight, 31, table, ChipWhole, MaskType::Solid, /*padded=*/true);
+		if (slot >= 0 && dc::ChipFloorSolidAdd(slot, out.region.x + position.x, out.region.y + position.y - 31, type == TileType::RightTriangle, std::max(light, 0), light >= 0 ? corners : nullptr))
+			return true;
+	}
+	const int slot = ChipTileSlot(lightmap, type, src, DunFrameTriangleHeight, 31, table);
 	if (slot < 0)
 		return false;
 	return dc::ChipFloorAdd(slot, out.region.x + position.x, out.region.y + position.y - 31, std::max(light, 0), light >= 0 ? corners : nullptr);

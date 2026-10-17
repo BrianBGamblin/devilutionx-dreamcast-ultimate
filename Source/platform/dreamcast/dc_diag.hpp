@@ -48,6 +48,8 @@ void ShowStartupReport(const VideoMemoryTest &test, bool wait);
  * Start it from the game thread.
  */
 void SpeedReportStart(uint32_t ms);
+/** Called once a frame: while the report measures, it compares the chip's two ways of drawing the floor. */
+void SpeedReportFrame();
 bool SpeedReportRunning();
 bool SpeedReportReady();
 /** Shows the result on screen and prints it. @param wait keep it up until A is pressed (else 3 s) */

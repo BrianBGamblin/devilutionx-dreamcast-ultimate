@@ -112,6 +112,8 @@ void SetPictureFit(int rows, int shift, int cols, int shiftX);
 void SetFlickerFilter(int mode, bool alsoOnVga = false);
 /** How long the video chip took to draw its last picture, in milliseconds (0 without the chip). */
 unsigned ChipRenderMs();
+/** The same in microseconds. */
+unsigned ChipRenderUs();
 /**
  * The most spare list room (64-byte blocks) the chip took in one frame for screen squares whose
  * list ran past its own, and in *lost the times it ran out of room altogether, since the last call.
@@ -187,6 +189,17 @@ bool ChipFloorAdd(int slot, int x, int y, int light = 0, const uint8_t *corners 
  * tiles meeting there) is shaded between them instead of one level for the whole piece.
  */
 bool ChipSmoothLight();
+/**
+ * The floor's triangles on the chip's solid list as their own shapes (SubmitFloorSolid) rather
+ * than as squares on the punch-through list. The texture (ChipFloorSlot) must be the one made for
+ * it: the texels round the shape coloured like their neighbours.
+ * @param right the right half of its tile (otherwise the left)
+ * @return false: no room in the chip's lists there, hand it over the usual way (ChipFloorAdd)
+ */
+bool ChipFloorSolidAdd(int slot, int x, int y, bool right, int light = 0, const uint8_t *corners = nullptr);
+bool ChipFloorSolidWanted();
+/** Test switch (script `X 8192` turns it off). */
+void SetChipFloorSolidWanted(bool wanted);
 void SetChipSmoothLight(bool wanted);
 /**
  * Lighting by the chip, set for each frame of the dungeon: tiles and sprites are kept at full
