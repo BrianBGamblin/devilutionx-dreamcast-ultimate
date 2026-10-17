@@ -1594,6 +1594,18 @@ bool ChipPresent(const uint8_t *pixels)
 		}
 	}
 	if (RedNow) {
+		if (lit) {
+			// (each level's colour fitted to the reddened palettes themselves: fitted before the
+			// reddening, the paused dungeon came out lighter and flatter than the game's)
+			uint8_t reddened[16][256];
+			for (int level = 0; level < 16; level++) {
+				const uint8_t *table = LightTablesNow + level * 256;
+				for (int i = 0; i < 256; i++)
+					reddened[level][i] = RedKeepCycling && table[i] < 32 ? table[i] : RedTable[table[i]];
+			}
+			for (int level = 0; level < 16; level++)
+				LightRgbRed[level] = FitLight(reddened[BankLevel(BankOf(level, true), true)], reddened[level]);
+		}
 		for (int bank = 1; bank < (lit ? 4 : 2); bank++) {
 			const uint8_t *table = lit ? LightTablesNow + BankLevel(bank, true) * 256 : nullptr;
 			for (int i = 0; i < 256; i++) {
