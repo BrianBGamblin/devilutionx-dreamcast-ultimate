@@ -377,6 +377,66 @@ void DrawCursor(const Surface &out)
  * @param targetBufferPosition Output buffer coordinate
  * @param pre Is the sprite in the background
  */
+#ifdef __DREAMCAST__
+/** The colour of the light a missile's picture gives off (spell light), or 0: none (arrows, blood, bone). */
+uint32_t SpellLightColour(MissileGraphicID graphic)
+{
+	switch (graphic) {
+	case MissileGraphicID::Fireball:
+	case MissileGraphicID::Guardian:
+	case MissileGraphicID::FireWall:
+	case MissileGraphicID::MagmaBall:
+	case MissileGraphicID::MagmaBallExplosion:
+	case MissileGraphicID::FireArrow:
+	case MissileGraphicID::FireArrowExplosion:
+	case MissileGraphicID::BigExplosion:
+	case MissileGraphicID::Inferno:
+	case MissileGraphicID::Elemental:
+	case MissileGraphicID::ApocalypseBoom:
+	case MissileGraphicID::DiabloApocalypseBoom:
+	case MissileGraphicID::OrangeFlare:
+	case MissileGraphicID::OrangeFlareExplosion:
+		return 0xFF8C30;
+	case MissileGraphicID::Lightning:
+	case MissileGraphicID::ThinLightning:
+	case MissileGraphicID::ChargedBolt:
+	case MissileGraphicID::LightningArrow:
+	case MissileGraphicID::ManaShield:
+	case MissileGraphicID::TownPortal:
+	case MissileGraphicID::BlueFlare:
+	case MissileGraphicID::BlueFlare2:
+	case MissileGraphicID::BlueFlareExplosion:
+	case MissileGraphicID::BlueFlareExplosion2:
+	case MissileGraphicID::BloodStarBlue:
+	case MissileGraphicID::BloodStarBlueExplosion:
+		return 0x70A8FF;
+	case MissileGraphicID::FlashBottom:
+	case MissileGraphicID::FlashTop:
+	case MissileGraphicID::HolyBolt:
+	case MissileGraphicID::HolyBoltExplosion:
+	case MissileGraphicID::YellowFlare:
+	case MissileGraphicID::YellowFlareExplosion:
+	case MissileGraphicID::BloodStarYellow:
+	case MissileGraphicID::BloodStarYellowExplosion:
+		return 0xFFE8A0;
+	case MissileGraphicID::BloodStar:
+	case MissileGraphicID::BloodStarExplosion:
+	case MissileGraphicID::BloodStarRed:
+	case MissileGraphicID::BloodStarRedExplosion:
+	case MissileGraphicID::RedFlare:
+	case MissileGraphicID::RedFlareExplosion:
+	case MissileGraphicID::RedPortal:
+		return 0xFF3020;
+	case MissileGraphicID::BoneSpirit:
+	case MissileGraphicID::Etherealize:
+	case MissileGraphicID::Resurrect:
+		return 0xC0FFC8;
+	default:
+		return 0;
+	}
+}
+#endif
+
 void DrawMissilePrivate(const Surface &out, const Missile &missile, Point targetBufferPosition, bool pre, int lightTableIndex)
 {
 	if (missile._miPreFlag != pre || !missile._miDrawFlag)
@@ -400,6 +460,18 @@ void DrawMissilePrivate(const Surface &out, const Missile &missile, Point target
 		ClxDrawLight(out, missileRenderPosition, sprite, lightTableIndex);
 	} else {
 		ClxDraw(out, missileRenderPosition, sprite);
+#ifdef __DREAMCAST__
+		// Spell light: what burns or crackles lights the floor and walls round it in its own colour.
+		if (dc::ChipSpritesNow && *GetOptions().Dreamcast.spellLight) {
+			const uint32_t rgb = SpellLightColour(missile._miAnimType);
+			if (rgb != 0) {
+				const int lightRadius = missile._mlid >= 0 ? Lights[missile._mlid].radius : 3;
+				const int radius = std::min(16 * (lightRadius + 2), 140);
+				const Point ground = targetBufferPosition + missile.position.offsetForRendering + Displacement { TILE_WIDTH / 2, -TILE_HEIGHT / 2 };
+				dc::ChipGlow(out.region.x + ground.x, out.region.y + ground.y, radius, rgb, 0x78);
+			}
+		}
+#endif
 	}
 }
 

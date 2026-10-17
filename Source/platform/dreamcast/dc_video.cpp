@@ -1146,6 +1146,69 @@ int NumDarkBoxes = 0;
 pvr_poly_hdr_t DarkBoxHeader;
 const void *BoxSurface = nullptr;
 
+/**
+ * Spell light: a soft pool of coloured light the chip adds under a burning or crackling missile,
+ * lighting the floor and the walls behind it (a wall in front of the missile hides it, by depth).
+ * One quad each, a 64x64 texture of light fading from the middle (ARGB4444), coloured per spell.
+ */
+/**
+ * Each pool is a large blended area the chip has to colour; a fire wall or a storm of fireballs
+ * makes dozens of missiles, so pools of one colour close together become one, and a frame has
+ * at most this many.
+ */
+constexpr int MaxGlows = 8;
+struct Glow {
+	int16_t x;
+	int16_t y;
+	int16_t w;
+	int16_t h;
+	uint32_t argb;
+	uint16_t order;
+};
+Glow Glows[MaxGlows];
+int NumGlows = 0;
+pvr_ptr_t GlowTexture = nullptr;
+pvr_poly_hdr_t GlowHeader;
+
+void SubmitGlows()
+{
+	if (NumGlows == 0)
+		return;
+	pvr_prim(&GlowHeader, sizeof(GlowHeader));
+	const float scaleX = static_cast<float>(PictureCols) / ScreenCols;
+	const float scaleY = static_cast<float>(FitRows) / ScreenRows;
+	const float left = static_cast<float>(PictureLeft);
+	const float top = static_cast<float>((ScreenRows - FitRows) / 2 + FitShift);
+	pvr_vertex_t vertex {};
+	for (int i = 0; i < NumGlows; i++) {
+		const Glow &glow = Glows[i];
+		const float x0 = left + static_cast<float>(glow.x) * scaleX;
+		const float y0 = top + static_cast<float>(glow.y) * scaleY;
+		const float x1 = left + static_cast<float>(glow.x + glow.w) * scaleX;
+		const float y1 = top + static_cast<float>(glow.y + glow.h) * scaleY;
+		vertex.z = 1.0f + static_cast<float>(glow.order) * (1.0f / 4096);
+		vertex.argb = glow.argb;
+		vertex.flags = PVR_CMD_VERTEX;
+		vertex.x = x0;
+		vertex.y = y0;
+		vertex.u = 0.0f;
+		vertex.v = 0.0f;
+		pvr_prim(&vertex, sizeof(vertex));
+		vertex.x = x1;
+		vertex.u = 1.0f;
+		pvr_prim(&vertex, sizeof(vertex));
+		vertex.x = x0;
+		vertex.y = y1;
+		vertex.u = 0.0f;
+		vertex.v = 1.0f;
+		pvr_prim(&vertex, sizeof(vertex));
+		vertex.x = x1;
+		vertex.u = 1.0f;
+		vertex.flags = PVR_CMD_VERTEX_EOL;
+		pvr_prim(&vertex, sizeof(vertex));
+	}
+}
+
 void SubmitDarkBoxes()
 {
 	if (NumDarkBoxes == 0)
@@ -1856,11 +1919,12 @@ bool ChipPresent(const uint8_t *pixels)
 	// (before the last list is finished: then the chip starts drawing and its counts start again)
 	NoteSpareRoom();
 	pvr_list_finish();
-	if (NumSeeThroughQuads != 0 || NumDarkBoxes != 0 || NumBlendedSprites != 0) {
+	if (NumSeeThroughQuads != 0 || NumDarkBoxes != 0 || NumBlendedSprites != 0 || NumGlows != 0) {
 		pvr_list_begin(PVR_LIST_TR_POLY);
 		if (NumSeeThroughQuads != 0)
 			SubmitFloor(PieceList::SeeThrough);
 		SubmitSprites(true);
+		SubmitGlows();
 		SubmitDarkBoxes();
 		NoteSpareRoom();
 		pvr_list_finish();
@@ -2161,6 +2225,7 @@ void ChipFloorBegin(int scale, int offsetX, const void *frameSurface)
 	NumSolidQuads = 0;
 	NumSpriteQuads = 0;
 	NumBlendedSprites = 0;
+	NumGlows = 0;
 	WallOrder = 0;
 	std::memset(BinCount, 0, sizeof(BinCount));
 	std::memset(ChipTouched, 0, sizeof(ChipTouched));
@@ -2568,6 +2633,50 @@ bool ChipSprite(int outX, int outY, int outW, int outH, int x, int y, const uint
 	return true;
 }
 
+bool ChipGlow(int x, int y, int radius, uint32_t rgb, int strength)
+{
+	if (!ChipOn || GlowTexture == nullptr || NumFloorQuads == 0 || radius <= 0)
+		return false;
+	// one of the same colour close by already: that one stands for both
+	for (int i = 0; i < NumGlows; i++) {
+		const Glow &other = Glows[i];
+		const int dx = (other.x + other.w / 2) - (TileOffsetX + x * (TileSize / 32));
+		const int dy = (other.y + other.h / 2) - y * (TileSize / 32);
+		if ((other.argb & 0x00FFFFFF) == (rgb & 0x00FFFFFF) && std::abs(dx) < other.w / 3 && std::abs(dy) < other.h / 3)
+			return true;
+	}
+	if (NumGlows >= MaxGlows)
+		return false;
+	// an ellipse on the floor, twice as wide as it is tall (Zoom: twice the size, as the tiles)
+	const int scale = TileSize / 32;
+	const int w = radius * 2 * scale;
+	const int h = radius * scale;
+	const int frameX = TileOffsetX + x * scale - w / 2;
+	const int frameY = y * scale - h / 2;
+	const int top = (ScreenRows - FitRows) / 2 + FitShift;
+	const int x0 = PictureLeft + frameX * PictureCols / ScreenCols;
+	const int x1 = PictureLeft + ((frameX + w) * PictureCols + ScreenCols - 1) / ScreenCols;
+	const int y0 = top + frameY * FitRows / ScreenRows;
+	const int y1 = top + ((frameY + h) * FitRows + ScreenRows - 1) / ScreenRows;
+	if (x1 <= 0 || y1 <= 0 || x0 >= ScreenCols || y0 >= ScreenRows)
+		return true;
+	int col0, row0, col1, row1;
+	BinSpan(x0, y0, x1, y1, col0, row0, col1, row1);
+	for (int row = row0; row <= row1; row++) {
+		for (int col = col0; col <= col1; col++) {
+			if (BinCount[1][row][col] >= BinLimitSeeThrough)
+				return false;
+		}
+	}
+	for (int row = row0; row <= row1; row++) {
+		for (int col = col0; col <= col1; col++)
+			BinCount[1][row][col]++;
+	}
+	Glows[NumGlows++] = { static_cast<int16_t>(frameX), static_cast<int16_t>(frameY), static_cast<int16_t>(w), static_cast<int16_t>(h),
+		(static_cast<uint32_t>(std::clamp(strength, 0, 255)) << 24) | (rgb & 0x00FFFFFF), static_cast<uint16_t>(WallOrder) };
+	return true;
+}
+
 void SetChipSpritesWanted(bool wanted)
 {
 	SpritesWanted = wanted;
@@ -2786,6 +2895,30 @@ bool StartVideoChip()
 			SpriteHeaderBlendRed = SpriteHeaderBlend;
 			SpriteHeaderBlendRed.mode3 |= PVR_TXRFMT_8BPP_PAL(1);
 		}
+	}
+	// The spell light's pool: white, fading from the middle to nothing at the edge (8 KB).
+	GlowTexture = FloorAtlas != nullptr ? pvr_mem_malloc(64 * 64 * 2) : nullptr;
+	if (GlowTexture != nullptr) {
+		static uint16_t glow[64 * 64];
+		for (int y = 0; y < 64; y++) {
+			for (int x = 0; x < 64; x++) {
+				const float dx = (static_cast<float>(x) + 0.5f - 32.0f) / 32.0f;
+				const float dy = (static_cast<float>(y) + 0.5f - 32.0f) / 32.0f;
+				const float fade = std::max(0.0f, 1.0f - std::sqrt(dx * dx + dy * dy));
+				const auto alpha = static_cast<uint16_t>(fade * fade * 15.0f + 0.5f);
+				// (in the chip's own pixel order, as every other texture here)
+				glow[SpreadBits[y] | (SpreadBits[x] << 1)] = static_cast<uint16_t>((alpha << 12) | 0x0FFF);
+			}
+		}
+		pvr_txr_load(glow, GlowTexture, sizeof(glow));
+		pvr_poly_cxt_t glowContext;
+		pvr_poly_cxt_txr(&glowContext, PVR_LIST_TR_POLY, PVR_TXRFMT_ARGB4444 | PVR_TXRFMT_TWIDDLED, 64, 64, GlowTexture, PVR_FILTER_BILINEAR);
+		glowContext.gen.culling = PVR_CULLING_NONE;
+		glowContext.blend.src = PVR_BLEND_SRCALPHA;
+		glowContext.blend.dst = PVR_BLEND_ONE;
+		glowContext.txr.env = PVR_TXRENV_MODULATEALPHA;
+		glowContext.depth.write = PVR_DEPTHWRITE_DISABLE;
+		pvr_poly_compile(&GlowHeader, &glowContext);
 	}
 	PaletteChanged = true;
 	MarkEverything();

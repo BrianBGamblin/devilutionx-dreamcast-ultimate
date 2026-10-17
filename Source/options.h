@@ -911,6 +911,8 @@ struct DreamcastOptions : OptionCategoryBase {
 	OptionEntryBoolean videoChip;
 	/** With the video chip: tiles and sprites darkened by the chip instead of through the light tables (dc_video.h, ChipSetLighting). */
 	OptionEntryBoolean chipLighting;
+	/** With the video chip: fire, lightning and magic light the floor and walls round them in their colour (dc_video.h, ChipGlow). */
+	OptionEntryBoolean spellLight;
 	/** Show the hardware report (dc_diag.hpp) at every start. */
 	OptionEntryBoolean hardwareReport;
 	/** Each frame stays up for two display refreshes: an even 30 instead of a varying 45-60. */

@@ -257,6 +257,14 @@ extern const uint8_t *ChipSpriteSecondTable;
  * @return false: draw it the usual way (too large, no room in the texture or in the chip's lists)
  */
 bool ChipSprite(int outX, int outY, int outW, int outH, int x, int y, const uint8_t *pixelData, size_t pixelDataSize, unsigned width, unsigned height, const uint8_t *trn, bool blended = false);
+/**
+ * Spell light: a soft pool of coloured light the chip adds over the floor and the walls behind,
+ * centred on (x, y) of the frame (the view's own coordinates plus its place, as for ChipSprite).
+ * @param radius half its width in pixels (it is half as tall: lying on the floor)
+ * @param rgb its colour; @param strength 0-255
+ * @return false: not now (no chip tiles in this frame, no room)
+ */
+bool ChipGlow(int x, int y, int radius, uint32_t rgb, int strength);
 /** Test switch (script `X 512`): sprites painted by the processor, as before. */
 void SetChipSpritesWanted(bool wanted);
 bool ChipSpritesWanted();
