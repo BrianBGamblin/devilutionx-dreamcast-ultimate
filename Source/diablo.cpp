@@ -2729,6 +2729,7 @@ void FreeGameMem()
 {
 #ifdef __DREAMCAST__
 	dc::ChipFloorReset(); // its tiles are named by their place in pDungeonCels
+	dc::PerfRestartWork();
 #endif
 	pDungeonCels = nullptr;
 #ifdef DEVILUTIONX_LIT_TILE_CACHE

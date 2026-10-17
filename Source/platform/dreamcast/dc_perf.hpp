@@ -45,6 +45,14 @@ void PerfCycleMode();
 /** What a frame costs to make (logic, drawing, converting; not the wait for the display), in
  *  microseconds, averaged over the last few frames. */
 uint32_t PerfWorkUs();
+/**
+ * The work is measured afresh: for the next half second PerfWorkUs gives 0 (not known yet).
+ * At a level's start (its first frames make its tiles and cost several times a usual one) and
+ * when the meter is switched (it costs a few milliseconds itself). Frame pacing starts again at
+ * 60 then: without this, one dear frame held it at 30 until frames cost under 14 ms, which a
+ * town at 15 never does (Brian, disc 13: 60 in town the first time, 30 the second).
+ */
+void PerfRestartWork();
 /** Frames of the game itself drawn so far (menus, loading screens and videos do not count). */
 uint32_t PerfGameFrames();
 

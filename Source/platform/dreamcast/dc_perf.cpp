@@ -65,6 +65,8 @@ uint64_t PeriodStart = 0;
 uint32_t WorkThisFrame = 0;
 uint32_t GameFrames = 0;
 uint32_t WorkAverage = 0;
+/** Frames still to go before the work is counted again (PerfRestartWork). */
+uint32_t WorkSettle = 0;
 uint64_t SoundCpuAtStart = 0;
 unsigned SoundShare = 0; // percent of the processor the sound thread used in the last period
 
@@ -192,7 +194,12 @@ void PerfFrameDone()
 	GameFrames++;
 	PartFrames++;
 	// the work of a frame (everything but waiting for the display), averaged over a few frames
-	WorkAverage = WorkAverage == 0 ? WorkThisFrame : (WorkAverage * 7 + WorkThisFrame) / 8;
+	if (WorkSettle != 0) {
+		WorkSettle--;
+		WorkAverage = 0;
+	} else {
+		WorkAverage = WorkAverage == 0 ? WorkThisFrame : (WorkAverage * 7 + WorkThisFrame) / 8;
+	}
 	WorkThisFrame = 0;
 	if (++Frames < FramesPerUpdate)
 		return;
@@ -227,8 +234,15 @@ uint32_t PerfShownUs(int section)
 	return section >= 0 && section <= static_cast<int>(NumSections) ? Shown[section] : 0;
 }
 
+void PerfRestartWork()
+{
+	WorkSettle = 30;
+	WorkAverage = 0;
+}
+
 void PerfCycleMode()
 {
+	PerfRestartWork();
 	Enabled = !Enabled;
 	PartsTimed = Enabled || PartsForScript;
 	MeterStale = true;
@@ -236,6 +250,8 @@ void PerfCycleMode()
 
 void PerfSetShown(bool shown)
 {
+	if (shown != Enabled)
+		PerfRestartWork();
 	Enabled = shown;
 	PartsTimed = Enabled || PartsForScript;
 	MeterStale = true;

@@ -274,8 +274,11 @@ int FramePacing(DcFramePacing setting)
 		break;
 	case DcFramePacing::Auto: {
 		const uint32_t work = PerfWorkUs();
-		if (work == 0)
+		// (not measured yet, or afresh: PerfRestartWork)
+		if (work == 0) {
+			refreshes = 1;
 			break;
+		}
 		const int before = refreshes;
 		// A frame has to be ready a little before its turn; the sound thread takes its share too.
 		if (refreshes == 1 && work > 16000)
