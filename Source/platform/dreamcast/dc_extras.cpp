@@ -276,6 +276,7 @@ int FramePacing(DcFramePacing setting)
 		const uint32_t work = PerfWorkUs();
 		if (work == 0)
 			break;
+		const int before = refreshes;
 		// A frame has to be ready a little before its turn; the sound thread takes its share too.
 		if (refreshes == 1 && work > 16000)
 			refreshes = 2;
@@ -285,6 +286,8 @@ int FramePacing(DcFramePacing setting)
 			refreshes = 2;
 		else if (refreshes == 2 && work < 14000)
 			refreshes = 1;
+		if (refreshes != before)
+			printf("PACING %d -> %d refreshes a frame, work %u us\n", before, refreshes, static_cast<unsigned>(work));
 		break;
 	}
 	}

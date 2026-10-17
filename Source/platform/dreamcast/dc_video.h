@@ -249,6 +249,8 @@ bool PresentVideoFrame(const uint8_t *pixels, int width, int height, int scale);
  * 1024x1024 texture of 128x128 cells; it lies before or behind the walls in the order drawn.
  */
 extern bool ChipSpritesNow;
+/** Test switch (script `X 4096`): every object, item and monster in view drawn with its outline, as the one under the pointer is. */
+extern bool TestOutlineAll;
 /** Set by ChipSprite when it took a sprite over something already painted: the caller fills the sprite's shape in the frame with ChipKeyColour, then clears it. */
 extern bool ChipSpriteStampKey;
 /**

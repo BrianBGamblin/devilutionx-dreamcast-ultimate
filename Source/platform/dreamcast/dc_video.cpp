@@ -2674,6 +2674,7 @@ bool ChipWallAdd(int slot, int x, int y, bool seeThrough, int light)
 }
 
 bool ChipSpritesNow = false;
+bool TestOutlineAll = false;
 bool ChipSpriteStampKey = false;
 const uint8_t *ChipSpriteFirstTable = nullptr;
 const uint8_t *ChipSpriteSecondTable = nullptr;
@@ -3117,6 +3118,11 @@ bool StartVideoChip()
 	PaletteChanged = true;
 	MarkEverything();
 	ChipOn = ChipTexture[0] != nullptr && ChipTexture[1] != nullptr;
+	// Which texels of a punch-through texture are drawn: alpha at least this. Left at its power-on
+	// 255, a fitted picture (drawn mixing neighbours) lost every texel next to a key colour one:
+	// thin lines such as the outline round the object under the pointer went, but for a dot
+	// (Brian, disc 13). Half: such a texel is drawn when it is at least half the line.
+	PVR_SET(0x011c, 0x80);
 	ApplyChipBlur();
 	printf("VIDEO CHIP %s: heap in video memory %s, floor by the chip %s, sprites by the chip %s, %u KB of texture memory left\n", ChipOn ? "on" : "has no room for its textures",
 	    heapMoved ? "moved" : "off", FloorAtlas != nullptr ? "yes" : "no (no room)", SpriteAtlas != nullptr ? "yes" : "no (no room)", static_cast<unsigned>(pvr_mem_available() / 1024));

@@ -663,7 +663,11 @@ void DrawObject(const Surface &out, const Object &objectToDraw, Point tilePositi
 
 	const Point screenPosition = targetBufferPosition + objectToDraw.getRenderingOffset(sprite, tilePosition);
 
+#ifdef __DREAMCAST__
+	if (&objectToDraw == ObjectUnderCursor || dc::TestOutlineAll) {
+#else
 	if (&objectToDraw == ObjectUnderCursor) {
+#endif
 		ClxDrawOutlineSkipColorZero(out, OutlineColorsObject, screenPosition, sprite);
 	}
 	if (objectToDraw.applyLighting) {
