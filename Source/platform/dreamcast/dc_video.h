@@ -180,7 +180,14 @@ void ChipFloorStore(int slot, const uint8_t *pixels, int pitch);
  * @param light its light level, with lighting by the chip (the slot then holds the tile at full light)
  * @return false: the chip has no room for it at that place on the screen, paint it as usual
  */
-bool ChipFloorAdd(int slot, int x, int y, int light = 0);
+bool ChipFloorAdd(int slot, int x, int y, int light = 0, const uint8_t *corners = nullptr);
+/**
+ * Smooth lighting this frame (lit by the chip, and wanted): a floor piece's light given at its
+ * corners (top left, top right, bottom left, bottom right; each the sum of the levels of the four
+ * tiles meeting there) is shaded between them instead of one level for the whole piece.
+ */
+bool ChipSmoothLight();
+void SetChipSmoothLight(bool wanted);
 /**
  * Lighting by the chip, set for each frame of the dungeon: tiles and sprites are kept at full
  * light and the chip darkens each piece by a colour for its light level, worked out from the

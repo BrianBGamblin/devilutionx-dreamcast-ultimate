@@ -682,7 +682,7 @@ void PumpInputScript()
 			SetChipWholeFrame((entry.code & 256) != 0);
 			SetChipSpritesWanted((entry.code & 512) == 0);
 			// 1024: lit through the light tables, not by the chip (the Lighting by Video Chip setting off)
-			TestSetChipLighting((entry.code & 1024) == 0);
+			TestSetChipLighting((entry.code & 1024) == 0, (entry.code & 2048) == 0);
 			std::printf("CHIPPARTS t=%u %d\n", static_cast<unsigned>(now), entry.code);
 			entry.done = true;
 		} else if (entry.type == 'E') {

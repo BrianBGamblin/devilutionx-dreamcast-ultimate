@@ -191,9 +191,10 @@ void TestSetPicture(int rows, int shift)
 	options.Dreamcast.performanceMeter.SetValue(true);
 }
 
-void TestSetChipLighting(bool on)
+void TestSetChipLighting(bool on, bool smooth)
 {
 	GetOptions().Dreamcast.chipLighting.SetValue(on);
+	GetOptions().Dreamcast.smoothLighting.SetValue(smooth);
 }
 
 void TestSetPictureSide(int cols, int shift)

@@ -735,7 +735,7 @@ int ChipTileSlot(const Lightmap &lightmap, TileType type, const uint8_t *src, in
  * One floor triangle to the video chip instead of into the frame (dc_video.h).
  * @return false: the chip has no room for it this frame, paint it as usual
  */
-bool ChipFloorTriangle(const Surface &out, const Lightmap &lightmap, Point position, TileType type, const uint8_t *src, const uint8_t *tbl)
+bool ChipFloorTriangle(const Surface &out, const Lightmap &lightmap, Point position, TileType type, const uint8_t *src, const uint8_t *tbl, const uint8_t *corners = nullptr)
 {
 	// a tile in full darkness is black: nothing to draw, the background shows
 	if (lightmap.isFullyDarkLightTable(tbl))
@@ -745,7 +745,7 @@ bool ChipFloorTriangle(const Surface &out, const Lightmap &lightmap, Point posit
 	const int slot = ChipTileSlot(lightmap, type, src, DunFrameTriangleHeight, 31, light >= 0 ? LightTables[0].data() : tbl);
 	if (slot < 0)
 		return false;
-	return dc::ChipFloorAdd(slot, out.region.x + position.x, out.region.y + position.y - 31, std::max(light, 0));
+	return dc::ChipFloorAdd(slot, out.region.x + position.x, out.region.y + position.y - 31, std::max(light, 0), light >= 0 ? corners : nullptr);
 }
 
 /**
@@ -1014,11 +1014,44 @@ void DrawFloorTile(const Surface &out, const Lightmap &lightmap, Point tilePosit
 #endif
 
 	const uint16_t levelPieceId = dPiece[tilePosition.x][tilePosition.y];
+#ifdef __DREAMCAST__
+	// Smooth lighting: the light at the tile's four points, each where four tiles meet (the sum of
+	// their levels). The left piece runs from the west point to the top and bottom ones, the right
+	// piece from those to the east point (its outer corners take the side point's light).
+	uint8_t leftCorners[4];
+	uint8_t rightCorners[4];
+	const bool smooth = ChipFloorNow && dc::ChipSmoothLight();
+	if (smooth) {
+		// the 3x3 tiles round it, read once (n[dx + 1][dy + 1])
+		int n[3][3];
+		const bool inside = tilePosition.x > 0 && tilePosition.y > 0 && tilePosition.x < MAXDUNX - 1 && tilePosition.y < MAXDUNY - 1;
+		for (int dx = -1; dx <= 1; dx++) {
+			for (int dy = -1; dy <= 1; dy++) {
+				const int x = inside ? tilePosition.x + dx : std::clamp(tilePosition.x + dx, 0, MAXDUNX - 1);
+				const int y = inside ? tilePosition.y + dy : std::clamp(tilePosition.y + dy, 0, MAXDUNY - 1);
+				n[dx + 1][dy + 1] = dLight[x][y];
+			}
+		}
+		const int here = n[1][1];
+		const auto top = static_cast<uint8_t>(here + n[0][1] + n[1][0] + n[0][0]);
+		const auto west = static_cast<uint8_t>(here + n[0][1] + n[1][2] + n[0][2]);
+		const auto bottom = static_cast<uint8_t>(here + n[2][1] + n[1][2] + n[2][2]);
+		const auto east = static_cast<uint8_t>(here + n[2][1] + n[1][0] + n[2][0]);
+		leftCorners[0] = west;
+		leftCorners[1] = top;
+		leftCorners[2] = west;
+		leftCorners[3] = bottom;
+		rightCorners[0] = top;
+		rightCorners[1] = east;
+		rightCorners[2] = bottom;
+		rightCorners[3] = east;
+	}
+#endif
 	{
 		const LevelCelBlock levelCelBlock { DPieceMicros[levelPieceId].mt[0] };
 		if (levelCelBlock.hasValue()) {
 #ifdef __DREAMCAST__
-			if (!ChipFloorNow || !ChipFloorTriangle(out, lightmap, targetBufferPosition, TileType::LeftTriangle, GetDunFrame(pDungeonCels.get(), levelCelBlock.frame()), tbl))
+			if (!ChipFloorNow || !ChipFloorTriangle(out, lightmap, targetBufferPosition, TileType::LeftTriangle, GetDunFrame(pDungeonCels.get(), levelCelBlock.frame()), tbl, smooth ? leftCorners : nullptr))
 #endif
 			RenderTileFrame(out, lightmap, targetBufferPosition, TileType::LeftTriangle,
 			    GetDunFrame(pDungeonCels.get(), levelCelBlock.frame()), DunFrameTriangleHeight, MaskType::Solid, tbl);
@@ -1028,7 +1061,7 @@ void DrawFloorTile(const Surface &out, const Lightmap &lightmap, Point tilePosit
 		const LevelCelBlock levelCelBlock { DPieceMicros[levelPieceId].mt[1] };
 		if (levelCelBlock.hasValue()) {
 #ifdef __DREAMCAST__
-			if (!ChipFloorNow || !ChipFloorTriangle(out, lightmap, targetBufferPosition + RightFrameDisplacement, TileType::RightTriangle, GetDunFrame(pDungeonCels.get(), levelCelBlock.frame()), tbl))
+			if (!ChipFloorNow || !ChipFloorTriangle(out, lightmap, targetBufferPosition + RightFrameDisplacement, TileType::RightTriangle, GetDunFrame(pDungeonCels.get(), levelCelBlock.frame()), tbl, smooth ? rightCorners : nullptr))
 #endif
 			RenderTileFrame(out, lightmap, targetBufferPosition + RightFrameDisplacement, TileType::RightTriangle,
 			    GetDunFrame(pDungeonCels.get(), levelCelBlock.frame()), DunFrameTriangleHeight, MaskType::Solid, tbl);
@@ -1687,6 +1720,7 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 	dc::ChipSetLighting(ChipFloorNow && *GetOptions().Dreamcast.chipLighting && IsAnyOf(leveltype, DTYPE_CATHEDRAL, DTYPE_CATACOMBS, DTYPE_CAVES)
 	        ? LightTables[0].data()
 	        : nullptr);
+	dc::SetChipSmoothLight(*GetOptions().Dreamcast.smoothLighting);
 	if (ChipFloorNow) {
 		DC_DRAW_PART(Clear);
 		if (out.region.x == 0 && out.region.y == 0 && out.surface == fullOut.surface) {
