@@ -127,9 +127,70 @@ void abort(void)
 	}
 }
 
+/*
+ * Serial output (the emulator's log) without KallistiOS's flush. scif_flush clears the
+ * "transmission ended" flag and waits for it to come back; a thread switched out between its last
+ * character and the flush finds the line already idle, the flag never returns, the wait times out
+ * and KallistiOS turns serial output off for good (test runs went silent at one point, the game
+ * playing on). Here the hardware queue's count is waited on instead, and a timeout drops a
+ * character, never the port.
+ */
+#define DC_SCFTDR2 (*reinterpret_cast<volatile uint8_t *>(0xffe8000c))
+#define DC_SCFSR2 (*reinterpret_cast<volatile uint16_t *>(0xffe80010))
+#define DC_SCFDR2 (*reinterpret_cast<volatile uint16_t *>(0xffe8001c))
+
+unsigned DcSerialResets = 0;
+uint16_t DcSerialBefore[6];
+
+static int SerialWrite(int c)
+{
+	for (int timeout = 800000; ((DC_SCFDR2 >> 8) & 0x1f) >= 16; timeout--) {
+		if (timeout == 0) {
+			DcSerialBefore[0] = *reinterpret_cast<volatile uint16_t *>(0xffe80000);
+			DcSerialBefore[1] = *reinterpret_cast<volatile uint8_t *>(0xffe80004);
+			DcSerialBefore[2] = *reinterpret_cast<volatile uint16_t *>(0xffe80008);
+			DcSerialBefore[3] = DC_SCFSR2;
+			DcSerialBefore[4] = *reinterpret_cast<volatile uint16_t *>(0xffe80018);
+			DcSerialBefore[5] = DC_SCFDR2;
+			DcSerialResets++;
+			scif_init();
+			break;
+		}
+	}
+	DC_SCFTDR2 = static_cast<uint8_t>(c);
+	DC_SCFSR2 &= 0xff9f;
+	return 1;
+}
+
+static int SerialFlush()
+{
+	for (int timeout = 800000; ((DC_SCFDR2 >> 8) & 0x1f) != 0; timeout--) {
+		if (timeout == 0)
+			return -1;
+	}
+	return 0;
+}
+
+static int SerialWriteBuffer(const uint8_t *data, int len, int xlat)
+{
+	int written = 0;
+	while (len-- > 0) {
+		const int c = *data++;
+		if (xlat && c == '\n' && SerialWrite('\r') > 0)
+			written++;
+		if (SerialWrite(c) > 0)
+			written++;
+	}
+	SerialFlush();
+	return written;
+}
+
 static void DcEarlyInit()
 {
 	assert_set_handler(DcAssertHandler);
+	dbgio_scif.write = SerialWrite;
+	dbgio_scif.flush = SerialFlush;
+	dbgio_scif.write_buffer = SerialWriteBuffer;
 }
 }
 

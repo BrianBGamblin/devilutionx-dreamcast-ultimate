@@ -1,6 +1,9 @@
 #ifdef __DREAMCAST__
 
 #include "dc_input_script.hpp"
+// the serial port's own recovery (dc_init.cpp), reported at m
+extern "C" unsigned DcSerialResets;
+extern "C" uint16_t DcSerialBefore[6];
 
 #include "dc_aica_voices.hpp"
 #include "dc_diag.hpp"
@@ -542,6 +545,9 @@ void PumpInputScript()
 			const VramHeapStats vram = GetVramHeapStats();
 			std::printf("MEM t=%u arena=%d used=%d free=%d game_stack_peak=%u vram_used=%u vram_free=%u vram_largest=%u\n", static_cast<unsigned>(now), mi.arena, mi.uordblks, mi.fordblks,
 			    static_cast<unsigned>(GameStackPeak()), static_cast<unsigned>(vram.used), static_cast<unsigned>(vram.free), static_cast<unsigned>(vram.largestFree));
+			if (DcSerialResets != 0)
+				std::printf("SERIAL port set up again after it stopped taking characters: %u times; the last time smr %x brr %x scr %x fsr %x fcr %x fdr %x\n", DcSerialResets,
+				    DcSerialBefore[0], DcSerialBefore[1], DcSerialBefore[2], DcSerialBefore[3], DcSerialBefore[4], DcSerialBefore[5]);
 			std::printf("LITTILES hits=%u misses=%u\n", static_cast<unsigned>(LitTileStats.hits), static_cast<unsigned>(LitTileStats.misses));
 			LitTileStats = {};
 			std::printf("RUMBLES %u\n", RumblesSent);
