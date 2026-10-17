@@ -1225,6 +1225,31 @@ void DecodeSprite(const uint8_t *src, size_t size, unsigned width, unsigned heig
 	}
 }
 
+/** Times the chip ran out of room for its lists (squares' or pieces'), and the most spare list room a frame took (64-byte blocks), since the meter last looked. */
+volatile unsigned ChipRoomLost = 0;
+unsigned ChipSpareBlocks = 0;
+/** The same since start-up (test runs). */
+volatile unsigned ChipRoomLostAll = 0;
+unsigned ChipSpareBlocksMost = 0;
+
+void ChipOutOfRoom(uint32_t, void *)
+{
+	ChipRoomLost++;
+	ChipRoomLostAll++;
+}
+
+/** How much of the squares' spare list room this frame took so far (the chip counts where it has got to). */
+void NoteSpareRoom()
+{
+	const uint32_t at = PVR_GET(PVR_TA_OPB_POS) << 2;
+	const uint32_t from = PVR_GET(PVR_TA_OPB_INIT);
+	// (only a place inside the spare room counts: the emulator gives this register no meaning)
+	if (at > from && at <= PVR_GET(PVR_TA_OPB_END) && (at - from) / 64 > ChipSpareBlocks)
+		ChipSpareBlocks = (at - from) / 64;
+	if (ChipSpareBlocks > ChipSpareBlocksMost)
+		ChipSpareBlocksMost = ChipSpareBlocks;
+}
+
 bool ChipPresent(const uint8_t *pixels)
 {
 	const uint64_t start = timer_us_gettime64();
@@ -1484,6 +1509,8 @@ bool ChipPresent(const uint8_t *pixels)
 			pvr_prim(&mark, sizeof(mark));
 		}
 	}
+	// (before the last list is finished: then the chip starts drawing and its counts start again)
+	NoteSpareRoom();
 	pvr_list_finish();
 	if (NumSeeThroughQuads != 0 || NumDarkBoxes != 0 || NumBlendedSprites != 0) {
 		pvr_list_begin(PVR_LIST_TR_POLY);
@@ -1491,6 +1518,7 @@ bool ChipPresent(const uint8_t *pixels)
 			SubmitFloor(PieceList::SeeThrough);
 		SubmitSprites(true);
 		SubmitDarkBoxes();
+		NoteSpareRoom();
 		pvr_list_finish();
 	}
 	pvr_scene_finish();
@@ -2191,6 +2219,21 @@ unsigned CountKeyPixels(const SDL_Surface *src)
 	return count;
 }
 
+unsigned ChipListRoomSinceStart(unsigned *lost)
+{
+	*lost = ChipRoomLostAll;
+	return ChipSpareBlocksMost;
+}
+
+unsigned ChipListRoom(unsigned *lost)
+{
+	*lost = ChipRoomLost;
+	ChipRoomLost = 0;
+	const unsigned blocks = ChipSpareBlocks;
+	ChipSpareBlocks = 0;
+	return blocks;
+}
+
 bool StartVideoChip()
 {
 	if (ChipOn)
@@ -2207,13 +2250,21 @@ bool StartVideoChip()
 	// see-through wall pieces, blended in the order they are handed over
 	params.opb_sizes[PVR_LIST_TR_POLY] = PVR_BINSIZE_16;
 	params.autosort_disabled = 1;
-	params.opb_overflow_count = 0;
+	// Room for a square's list to go on past its own (the counts in AddTileQuad keep to it, but
+	// the console dropped whole squares of a dungeon's walls for a few frames at a time: Brian's
+	// video, disc 12; the emulator has no such limit). 150 KB, out of the heap below.
+	params.opb_overflow_count = 1;
 	// (64 bytes a tile, MaxFloorQuads of them; every KB here is 2 KB less texture memory)
 	params.vertex_buf_size = 128 * 1024;
 	if (pvr_init(&params) < 0) {
 		printf("VIDEO CHIP not started: pvr_init failed\n");
 		InitStreamBuffers();
 		return false;
+	}
+	// (KOS leaves these unwatched: counted for the meter)
+	for (const uint16_t event : { ASIC_EVT_PVR_OPB_OUTOFMEM, ASIC_EVT_PVR_ISP_OUTOFMEM, ASIC_EVT_PVR_PARAM_OUTOFMEM }) {
+		asic_evt_set_handler(event, ChipOutOfRoom, nullptr);
+		asic_evt_enable(event, ASIC_IRQ_DEFAULT);
 	}
 	// (on a television cable KOS turns on a blur over the whole picture: not wanted)
 	pvr_set_vertical_scale(1.0f);
@@ -2231,7 +2282,8 @@ bool StartVideoChip()
 	// cache of lit tiles in main memory is that much and more smaller in return, lighting.cpp)
 	// (and a megabyte less again for the sprites' texture: the sound effects that kept it full
 	// went to the sound chip's own memory, dc_aica_voices.cpp)
-	constexpr size_t HeapBytes = 0x780000 - 0x260000 - 0x80000 - SpriteAtlasSize * SpriteAtlasSize;
+	// (and 192 KB less for the squares' spare list room, opb_overflow_count above)
+	constexpr size_t HeapBytes = 0x780000 - 0x260000 - 0x80000 - SpriteAtlasSize * SpriteAtlasSize - 0x30000;
 	bool heapMoved = false;
 	if (!DisableVramHeap) {
 		if (void *heap = pvr_mem_malloc(HeapBytes); heap != nullptr)

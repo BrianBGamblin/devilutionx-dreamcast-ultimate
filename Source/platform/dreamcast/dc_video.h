@@ -112,6 +112,13 @@ void SetPictureFit(int rows, int shift, int cols, int shiftX);
 void SetFlickerFilter(int mode, bool alsoOnVga = false);
 /** How long the video chip took to draw its last picture, in milliseconds (0 without the chip). */
 unsigned ChipRenderMs();
+/**
+ * The most spare list room (64-byte blocks) the chip took in one frame for screen squares whose
+ * list ran past its own, and in *lost the times it ran out of room altogether, since the last call.
+ */
+unsigned ChipListRoom(unsigned *lost);
+/** The same since start-up, for test runs (not reset). */
+unsigned ChipListRoomSinceStart(unsigned *lost);
 /** First row that mode 1 filters during play: the top of the main panel. */
 extern int FilterFromRowInGame;
 /**

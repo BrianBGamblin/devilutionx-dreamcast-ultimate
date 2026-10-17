@@ -574,6 +574,11 @@ void PumpInputScript()
 				    static_cast<unsigned>(VideoDecodeUs / 1000), static_cast<unsigned>(VideoShowUs / 1000), static_cast<unsigned>(VideoSoundUs / 1000),
 				    static_cast<unsigned>(VideoLateUs / 1000), static_cast<unsigned>(VideoChecksum));
 				std::printf("PATHS known %u, looked up on the disc %u; disc index %u entries, wrong %u\n", dc_path_hits, dc_path_misses, dc_index_entries(), dc_index_wrong);
+				if (VideoChipRunning()) {
+					unsigned lost;
+					const unsigned most = ChipListRoomSinceStart(&lost);
+					std::printf("LISTROOM since start: most spare list blocks in a frame %u, out of room %u\n", most, lost);
+				}
 			}
 			dc_aligncheck_dump();
 			if (entry.code != 0)
