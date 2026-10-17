@@ -320,6 +320,7 @@ void Load()
 	StartTicks = SDL_GetTicks();
 	std::printf("INPUT script: %u entries\n", static_cast<unsigned>(Script.size()));
 	PerfTimePartsForScript();
+	SetChipTestRun();
 }
 
 } // namespace

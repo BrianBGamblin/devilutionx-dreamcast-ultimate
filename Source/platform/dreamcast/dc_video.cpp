@@ -790,12 +790,16 @@ struct FloorQuad {
 	uint16_t slot;
 	/** 0: floor. Wall pieces count up from 1 in the order they were handed over. */
 	uint16_t order;
-	/** What the slot held when the piece was handed over (checked before the chip draws it). */
-	const uint8_t *src;
-	const uint8_t *tbl;
 	/** Its light level, with lighting by the chip (0, full light, otherwise). */
 	uint8_t light;
 };
+/**
+ * Test runs: what each piece's slot held when it was handed over, checked before the chip draws
+ * it (SLOTCHANGED). Not kept otherwise: the check walked every piece every frame.
+ */
+bool ChipTestRun = false;
+const uint8_t *QuadHeldSrc[MaxFloorQuads];
+const uint8_t *QuadHeldTbl[MaxFloorQuads];
 /**
  * Lighting by the chip: the tiles' and sprites' textures are kept at full light, and the chip
  * lights them. Diablo's light tables move each colour down its own ramp of the palette, off its
@@ -899,6 +903,11 @@ uint32_t HashTexels(const uint32_t *words)
 }
 pvr_ptr_t FloorAtlas = nullptr;
 FloorSlot FloorCache[FloorSlots];
+/**
+ * Each slot's tile, apart from the rest: looking a tile up reads a set's 16 of these (64 bytes,
+ * two of the processor's cache lines) instead of 16 whole slots (256 bytes, eight lines).
+ */
+const uint8_t *SlotSrc[FloorSlots];
 uint8_t FloorVictim[FloorSlots / FloorWays];
 /** Test switch (script `W 16`): only 4 ways of each set used, so that tiles are often refused. */
 int WaysUsed = FloorWays;
@@ -1675,13 +1684,13 @@ bool ChipPresent(const uint8_t *pixels)
 		DitherFound++;
 		vid_set_dithering(false);
 	}
-	for (int i = 0; i < NumFloorQuads; i++) {
+	for (int i = 0; i < (ChipTestRun ? NumFloorQuads : 0); i++) {
 		const FloorQuad &q = FloorQuads[i];
 		const FloorSlot &held = FloorCache[q.slot & SlotMask];
-		if (held.src != q.src || held.tbl != q.tbl) {
+		if (held.src != QuadHeldSrc[i] || held.tbl != QuadHeldTbl[i]) {
 			if (SlotChanged++ < 20)
 				std::printf("SLOTCHANGED frame %u piece %d of %d slot %u order %u at %d,%d: was %p/%p now %p/%p\n", static_cast<unsigned>(FloorFrame), i, NumFloorQuads,
-				    static_cast<unsigned>(q.slot & SlotMask), static_cast<unsigned>(q.order), q.x, q.y, static_cast<const void *>(q.src), static_cast<const void *>(q.tbl),
+				    static_cast<unsigned>(q.slot & SlotMask), static_cast<unsigned>(q.order), q.x, q.y, static_cast<const void *>(QuadHeldSrc[i]), static_cast<const void *>(QuadHeldTbl[i]),
 				    static_cast<const void *>(held.src), static_cast<const void *>(held.tbl));
 		}
 		if (ChipCheckTextures) {
@@ -2217,6 +2226,7 @@ void ChipFloorReset()
 	NumSpriteQuads = 0;
 	NumBlendedSprites = 0;
 	std::memset(FloorCache, 0, sizeof(FloorCache));
+	std::memset(SlotSrc, 0, sizeof(SlotSrc));
 	// (a new level makes new light tables at the same addresses)
 	SpriteCacheClear();
 	std::memset(TooLarge, 0, sizeof(TooLarge));
@@ -2234,9 +2244,9 @@ void ChipFloorForget()
 	// as long as ChipFloorSlot keeps any other: emptied at once, the next frames would replace
 	// textures the chip has yet to draw.
 	static const uint8_t forgotten = 0;
-	for (FloorSlot &slot : FloorCache) {
-		if (slot.src != nullptr)
-			slot.src = &forgotten;
+	for (int i = 0; i < FloorSlots; i++) {
+		if (SlotSrc[i] != nullptr)
+			SlotSrc[i] = FloorCache[i].src = &forgotten;
 	}
 }
 
@@ -2250,12 +2260,16 @@ int ChipFloorSlot(const uint8_t *src, const uint8_t *tbl, bool *needsPixels)
 	const int set = static_cast<int>((key >> 16) & (FloorSlots - FloorWays));
 	int free = -1;
 	for (int way = 0; way < WaysUsed; way++) {
+		if (SlotSrc[set + way] != src)
+			continue;
 		FloorSlot &slot = FloorCache[set + way];
-		if (slot.src == src && slot.tbl == tbl) {
+		if (slot.tbl == tbl) {
 			slot.usedInFrame = FloorFrame;
 			return set + way;
 		}
-		if (free < 0 && slot.src == nullptr)
+	}
+	for (int way = 0; way < WaysUsed && free < 0; way++) {
+		if (SlotSrc[set + way] == nullptr)
 			free = set + way;
 	}
 	if (free < 0) {
@@ -2276,6 +2290,7 @@ int ChipFloorSlot(const uint8_t *src, const uint8_t *tbl, bool *needsPixels)
 		}
 	}
 	FloorCache[free] = { src, tbl, FloorFrame };
+	SlotSrc[free] = src;
 	*needsPixels = true;
 	return free;
 }
@@ -2346,8 +2361,11 @@ bool AddTileQuad(int slot, int x, int y, unsigned order, bool seeThrough, int li
 				BinCount[2][row][col]++;
 		}
 		NumSolidQuads++;
-		const FloorSlot &held = FloorCache[slot];
-		FloorQuads[NumFloorQuads++] = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot | SolidFlag), static_cast<uint16_t>(order), held.src, held.tbl, static_cast<uint8_t>(light) };
+		if (ChipTestRun) {
+			QuadHeldSrc[NumFloorQuads] = FloorCache[slot].src;
+			QuadHeldTbl[NumFloorQuads] = FloorCache[slot].tbl;
+		}
+		FloorQuads[NumFloorQuads++] = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot | SolidFlag), static_cast<uint16_t>(order), static_cast<uint8_t>(light) };
 		return true;
 	}
 	uint8_t (*const count)[BinCols] = BinCount[seeThrough ? 1 : 0];
@@ -2368,8 +2386,11 @@ bool AddTileQuad(int slot, int x, int y, unsigned order, bool seeThrough, int li
 		slot |= SeeThroughFlag;
 		NumSeeThroughQuads++;
 	}
-	const FloorSlot &held = FloorCache[slot & SlotMask];
-	FloorQuads[NumFloorQuads++] = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot), static_cast<uint16_t>(order), held.src, held.tbl, static_cast<uint8_t>(light) };
+	if (ChipTestRun) {
+		QuadHeldSrc[NumFloorQuads] = FloorCache[slot & SlotMask].src;
+		QuadHeldTbl[NumFloorQuads] = FloorCache[slot & SlotMask].tbl;
+	}
+	FloorQuads[NumFloorQuads++] = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot), static_cast<uint16_t>(order), static_cast<uint8_t>(light) };
 	return true;
 }
 } // namespace
@@ -2577,6 +2598,11 @@ void ChipWallStats(unsigned *walls, unsigned *binRefused)
 	*walls = WallOrder;
 	*binRefused = BinRefused;
 	BinRefused = 0;
+}
+
+void SetChipTestRun()
+{
+	ChipTestRun = true;
 }
 
 bool ChipViewMarking()

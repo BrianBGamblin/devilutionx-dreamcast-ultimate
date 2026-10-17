@@ -286,6 +286,8 @@ extern bool ChipMarkOn;
  * or the copy to the chip leaves it out (a test run with `X 8` prints MARKMISS for each such place).
  */
 bool ChipViewMarking();
+/** A test script runs: the chip's own checks on (SLOTCHANGED, which costs a walk over every piece every frame). */
+void SetChipTestRun();
 extern uint32_t ChipTouched[15];
 /** This frame's wall pieces that the processor painted: in full darkness, half see-through; pieces keyed out of the frame; see-through pieces by the chip. */
 extern unsigned ChipWallCounts[4];
