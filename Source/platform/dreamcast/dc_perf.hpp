@@ -91,6 +91,10 @@ enum class DrawPart : uint8_t {
 };
 
 /** Times a part of drawing from here to the end of the scope (script `m` prints the sums). */
+/** Parts are timed only while the meter shows or a test script runs (PerfTimePartsForScript): each timer costs. */
+extern bool PartsTimed;
+void PerfTimePartsForScript();
+
 class DrawPartTimer {
 public:
 	explicit DrawPartTimer(DrawPart part);
@@ -102,6 +106,7 @@ private:
 	DrawPart part_;
 	DrawPart outer_;
 	bool hasOuter_;
+	bool active_;
 };
 
 /** Microseconds a frame each part took since the last call, and the frames counted; then starts again. */

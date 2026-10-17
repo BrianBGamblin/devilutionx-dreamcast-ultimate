@@ -19,6 +19,17 @@ namespace {
 #ifdef __DREAMCAST__
 /** The video chip darkens its tiles under this rectangle: the key colour in the frame stays. */
 bool KeepKeyColour = false;
+
+/** What is painted into the view marks its squares for the copy to the chip (dc::ChipViewMarking). */
+inline void Mark(const Surface &out, int x0, int y0, int x1, int y1)
+{
+	if (dc::ChipMarkOn)
+		dc::ChipMarkTouched(out.region.x + x0, out.region.y + y0, out.region.x + x1, out.region.y + y1);
+}
+#else
+inline void Mark(const Surface &, int, int, int, int)
+{
+}
 #endif
 
 void DrawHalfTransparentUnalignedBlendedRectTo(const Surface &out, unsigned sx, unsigned sy, unsigned width, unsigned height, uint8_t color)
@@ -122,6 +133,7 @@ void DrawHorizontalLine(const Surface &out, Point from, int width, std::uint8_t 
 
 void UnsafeDrawHorizontalLine(const Surface &out, Point from, int width, std::uint8_t colorIndex)
 {
+	Mark(out, from.x, from.y, from.x + width - 1, from.y);
 	std::memset(&out[from], colorIndex, width);
 }
 
@@ -140,6 +152,7 @@ void DrawVerticalLine(const Surface &out, Point from, int height, std::uint8_t c
 
 void UnsafeDrawVerticalLine(const Surface &out, Point from, int height, std::uint8_t colorIndex)
 {
+	Mark(out, from.x, from.y, from.x, from.y + height - 1);
 	auto *dst = &out[from];
 	const auto pitch = out.pitch();
 	while (height-- > 0) {
@@ -204,6 +217,9 @@ void DrawHalfTransparentRectTo(const Surface &out, int sx, int sy, int width, in
 
 #ifdef __DREAMCAST__
 	KeepKeyColour = dc::ChipDarkBox(out.surface, out.region.x + sx, out.region.y + sy, width, height, 0);
+	// (darkened by the chip, only what was painted already changes: marked when it was painted)
+	if (!KeepKeyColour)
+		Mark(out, sx, sy, sx + width - 1, sy + height - 1);
 #endif
 	DrawHalfTransparentBlendedRectTo(out, sx, sy, width, height);
 #ifdef __DREAMCAST__
@@ -238,6 +254,8 @@ void DrawHalfTransparentRectTo(const Surface &out, int sx, int sy, int width, in
 
 #ifdef __DREAMCAST__
 	KeepKeyColour = dc::ChipDarkBox(out.surface, out.region.x + sx, out.region.y + sy, width, height, color);
+	if (!KeepKeyColour)
+		Mark(out, sx, sy, sx + width - 1, sy + height - 1);
 #endif
 	DrawHalfTransparentUnalignedBlendedRectTo(out, sx, sy, width, height, color);
 #ifdef __DREAMCAST__
@@ -248,6 +266,7 @@ void DrawHalfTransparentRectTo(const Surface &out, int sx, int sy, int width, in
 void SetHalfTransparentPixel(const Surface &out, Point position, uint8_t color)
 {
 	if (out.InBounds(position)) {
+		Mark(out, position.x, position.y, position.x, position.y);
 		uint8_t *pix = out.at(position.x, position.y);
 		const auto &lookupTable = paletteTransparencyLookup[color];
 		*pix = lookupTable[*pix];
@@ -258,6 +277,7 @@ void UnsafeDrawBorder2px(const Surface &out, Rectangle rect, uint8_t color)
 {
 	const size_t width = rect.size.width;
 	const size_t height = rect.size.height;
+	Mark(out, rect.position.x, rect.position.y, rect.position.x + static_cast<int>(width) - 1, rect.position.y + static_cast<int>(height) - 1);
 	uint8_t *buf = &out[rect.position];
 	std::memset(buf, color, width);
 	buf += out.pitch();

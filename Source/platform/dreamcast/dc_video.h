@@ -275,9 +275,15 @@ void ChipWallStats(unsigned *walls, unsigned *binRefused);
  * the tiles are being drawn must mark its box: sprites, outlines, tiles the processor paints.
  */
 /** 16x8 pieces of the frame copied to the chip, and left out as unchanged key colour, since the last call. */
-void ChipUploadStats(unsigned *copied, unsigned *skipped);
+void ChipUploadStats(unsigned *copied, unsigned *skipped, unsigned *unlooked, unsigned *missed);
 
 extern bool ChipMarkOn;
+/**
+ * The view is being marked until the frame goes to the chip (ChipClearView started it): not only
+ * while the tiles are drawn, everything painted into the view afterwards must mark its box too,
+ * or the copy to the chip leaves it out (a test run with `X 8` prints MARKMISS for each such place).
+ */
+bool ChipViewMarking();
 extern uint32_t ChipTouched[15];
 /** This frame's wall pieces that the processor painted: in full darkness, half see-through; pieces keyed out of the frame; see-through pieces by the chip. */
 extern unsigned ChipWallCounts[4];

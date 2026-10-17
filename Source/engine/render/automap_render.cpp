@@ -13,6 +13,10 @@
 #include "utils/palette_blending.hpp"
 #include "engine/render/primitive_render.hpp"
 
+#ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_video.h"
+#endif
+
 namespace devilution {
 namespace {
 
@@ -235,11 +239,21 @@ void MapReplay(const Surface &out, Point origin)
 	const int baseX = origin.x - MapCoordBias - left;
 	const int baseY = origin.y - MapCoordBias - top;
 	const uint32_t *pixel = MapPixels;
+	// (the screen squares the map lands in, for the copy to the chip: dc::ChipViewMarking)
+	const int markX = out.region.x + left;
+	const int markY = out.region.y + top;
+	const bool marking = dc::ChipMarkOn;
 	for (const uint32_t *end = pixel + NumMapPixels; pixel != end; pixel++) {
 		const unsigned x = static_cast<unsigned>(baseX + static_cast<int>(*pixel & 0xFFF));
 		const unsigned y = static_cast<unsigned>(baseY + static_cast<int>((*pixel >> 12) & 0xFFF));
 		if (x >= width || y >= height)
 			continue;
+		if (marking) {
+			const unsigned sx = static_cast<unsigned>(markX + static_cast<int>(x));
+			const unsigned sy = static_cast<unsigned>(markY + static_cast<int>(y));
+			if (sx < 640 && sy < 480)
+				dc::ChipTouched[sy >> 5] |= 1U << (sx >> 5);
+		}
 		uint8_t *target = corner + static_cast<int>(y) * pitch + x;
 		const uint8_t color = static_cast<uint8_t>(*pixel >> 24);
 		*target = seeThrough ? paletteTransparencyLookup[color][*target] : color;
@@ -276,6 +290,8 @@ void SetMapPixel(const Surface &out, Point position, uint8_t color)
 				MapPixelsOverflowed = true;
 		}
 	}
+	if (dc::ChipMarkOn && out.InBounds(position))
+		dc::ChipMarkTouched(out.region.x + position.x, out.region.y + position.y, out.region.x + position.x, out.region.y + position.y);
 #endif
 	if (GetAutomapType() == AutomapType::Opaque) {
 		out.SetPixel(position, color);

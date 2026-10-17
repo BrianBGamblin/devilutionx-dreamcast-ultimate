@@ -8,11 +8,14 @@
 #include "dc_perf.hpp"
 #include "dc_video.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <malloc.h>
 #include <unistd.h>
 
 #include <arch/timer.h>
+#include <dc/perfctr.h>
 
 #include "dc_stream_buffer.hpp"
 #include "dc_vram_heap.hpp"
@@ -20,6 +23,7 @@
 #include "engine/point.hpp"
 #include "engine/render/primitive_render.hpp"
 #include "engine/render/text_render.hpp"
+#include "engine/surface.hpp"
 
 extern "C" unsigned int SDL_DC_AudioLateBuffers(unsigned int *worst_gap_ms);
 extern "C" unsigned long long SDL_DC_AudioCpuTime(void);
@@ -51,6 +55,9 @@ constexpr int RowHeight = 13;
 constexpr uintptr_t HeapLimit = 0x8d000000 - 64 * 1024;
 
 bool Enabled = false;
+/** The meter's numbers changed since it was last drawn into its cache (DrawPerfMeter). */
+bool MeterStale = true;
+constexpr int ScreenWidthForMeter = 640;
 uint64_t Sum[NumSections];
 uint32_t Shown[NumSections + 1]; // microseconds per frame; the last one is the whole frame
 int Frames = 0;
@@ -81,31 +88,76 @@ uint32_t PartFrames = 0;
 bool PartRunning = false;
 DrawPart PartNow = DrawPart::Clear;
 uint64_t PartSince = 0;
+/**
+ * Cycles the processor stood still waiting for memory (its second performance counter, which
+ * KOS leaves free: PIPELINE_FREEZE_BY_DCACHE_MISS), by part, for the meter's fourth line. On the
+ * console the parts that walk big tables (the cells) took three times what the emulator shows
+ * while everything else took under twice: memory waits, which the emulator does not have (it
+ * shows 0 here).
+ */
+uint64_t PartStallMeterSum[static_cast<size_t>(DrawPart::Count)];
+uint32_t PartStallShown[static_cast<size_t>(DrawPart::Count)];
+uint64_t StallSince = 0;
+uint64_t StallAtPeriodStart = 0;
+uint32_t FrameStallShown = 0;
+bool StallCounting = false;
+
+uint64_t StallNow()
+{
+	if (!StallCounting) {
+		StallCounting = true;
+		perf_cntr_clear(PRFC1);
+		perf_cntr_start(PRFC1, PMCR_PIPELINE_FREEZE_BY_DCACHE_MISS_MODE, PMCR_COUNT_CPU_CYCLES);
+	}
+	return perf_cntr_count(PRFC1);
+}
 } // namespace
+
+bool PartsTimed = false;
+namespace {
+bool PartsForScript = false;
+} // namespace
+
+void PerfTimePartsForScript()
+{
+	PartsForScript = true;
+	PartsTimed = true;
+}
 
 DrawPartTimer::DrawPartTimer(DrawPart part)
     : part_(part)
     , outer_(PartNow)
     , hasOuter_(PartRunning)
+    , active_(PartsTimed)
 {
+	if (!active_)
+		return;
 	const uint64_t now = timer_us_gettime64();
+	const uint64_t stall = StallNow();
 	if (PartRunning) {
 		PartSum[static_cast<size_t>(PartNow)] += now - PartSince;
 		PartMeterSum[static_cast<size_t>(PartNow)] += now - PartSince;
+		PartStallMeterSum[static_cast<size_t>(PartNow)] += stall - StallSince;
 	}
 	PartRunning = true;
 	PartNow = part;
 	PartSince = now;
+	StallSince = stall;
 }
 
 DrawPartTimer::~DrawPartTimer()
 {
+	if (!active_)
+		return;
 	const uint64_t now = timer_us_gettime64();
+	const uint64_t stall = StallNow();
 	PartSum[static_cast<size_t>(part_)] += now - PartSince;
 	PartMeterSum[static_cast<size_t>(part_)] += now - PartSince;
+	PartStallMeterSum[static_cast<size_t>(part_)] += stall - StallSince;
 	PartRunning = hasOuter_;
 	PartNow = outer_;
 	PartSince = now;
+	StallSince = stall;
 }
 
 void DrawPartsTaken(uint32_t usPerFrame[static_cast<size_t>(DrawPart::Count)], uint32_t *frames)
@@ -152,6 +204,13 @@ void PerfFrameDone()
 	for (size_t i = 0; i < static_cast<size_t>(DrawPart::Count); i++) {
 		PartShown[i] = static_cast<uint32_t>(PartMeterSum[i] / FramesPerUpdate);
 		PartMeterSum[i] = 0;
+		PartStallShown[i] = static_cast<uint32_t>(PartStallMeterSum[i] / FramesPerUpdate);
+		PartStallMeterSum[i] = 0;
+	}
+	{
+		const uint64_t stall = StallNow();
+		FrameStallShown = static_cast<uint32_t>((stall - StallAtPeriodStart) / FramesPerUpdate);
+		StallAtPeriodStart = stall;
 	}
 	Shown[NumSections] = PeriodStart != 0 ? static_cast<uint32_t>((now - PeriodStart) / FramesPerUpdate) : 0;
 	const uint64_t soundCpu = SDL_DC_AudioCpuTime();
@@ -160,6 +219,7 @@ void PerfFrameDone()
 	SoundCpuAtStart = soundCpu;
 	PeriodStart = now;
 	Frames = 0;
+	MeterStale = true;
 }
 
 uint32_t PerfShownUs(int section)
@@ -170,17 +230,21 @@ uint32_t PerfShownUs(int section)
 void PerfCycleMode()
 {
 	Enabled = !Enabled;
+	PartsTimed = Enabled || PartsForScript;
+	MeterStale = true;
 }
 
 void PerfSetShown(bool shown)
 {
 	Enabled = shown;
+	PartsTimed = Enabled || PartsForScript;
+	MeterStale = true;
 }
 
-void DrawPerfMeter(const Surface &out)
+namespace {
+/** Draws the meter (its text one glyph at a time: about 2 ms a frame in the emulator, so it is drawn into MeterCache only when its numbers change). */
+void RenderMeter(const Surface &out)
 {
-	if (!Enabled)
-		return;
 	char text[96];
 	for (size_t i = 0; i <= NumSections; i++) {
 		const int y = Top + static_cast<int>(i) * RowHeight;
@@ -249,11 +313,107 @@ void DrawPerfMeter(const Surface &out)
 	    ms10(DrawPart::Clear), ms10(DrawPart::Floor), ms10(DrawPart::Cells) + ms10(DrawPart::WallPaint) + ms10(DrawPart::WallKey) + ms10(DrawPart::TileMake),
 	    ms10(DrawPart::WallPaint), ms10(DrawPart::WallKey), sprites, ms10(DrawPart::ViewRest) + ms10(DrawPart::Panel) + ms10(DrawPart::Blit), ms10(DrawPart::Present), ms10(DrawPart::Upload), room);
 	DrawString(out, text, Point { Left, Top + rows + 2 + RowHeight * 2 }, { .flags = UiFlags::ColorWhite });
+	// Memory waits, tenths of a millisecond a frame (200,000 cycles a millisecond): the cells, the
+	// sprites, the frame copied to the chip, everything else drawn, and the whole frame.
+	const auto stall10 = [](DrawPart part) { return PartStallShown[static_cast<size_t>(part)] / 20000; };
+	const unsigned spriteStall = stall10(DrawPart::Monsters) + stall10(DrawPart::Players) + stall10(DrawPart::Items) + stall10(DrawPart::Missiles) + stall10(DrawPart::Objects);
+	unsigned otherStall = 0;
+	for (const DrawPart part : { DrawPart::Clear, DrawPart::Floor, DrawPart::ViewRest, DrawPart::Panel, DrawPart::Blit, DrawPart::Present })
+		otherStall += stall10(part);
+	std::snprintf(text, sizeof(text), "mem wait: wall %u spr %u up %u other %u frame %u",
+	    stall10(DrawPart::Cells) + stall10(DrawPart::WallPaint) + stall10(DrawPart::WallKey) + stall10(DrawPart::TileMake), spriteStall, stall10(DrawPart::Upload),
+	    otherStall, FrameStallShown / 20000);
+	DrawString(out, text, Point { Left, Top + rows + 2 + RowHeight * 3 }, { .flags = UiFlags::ColorWhite });
 	if (SDL_GetTicks() - lastGapLook > 5000) {
 		lastGapLook = SDL_GetTicks();
 		worstGapMs = 0;
 		worstRoom = 0;
 	}
+}
+
+/** The screen's top rows with the meter in them, the key colour where it draws nothing. */
+constexpr int MeterRows = Top + static_cast<int>(NumSections + 1) * RowHeight + 2 + 4 * RowHeight + 4;
+OwnedSurface *MeterCache = nullptr;
+/** Per row of the cache: the first and last column the meter draws in (first > last: none). */
+/**
+ * The meter's pixels as a list of the frame's words they lie in (a word: 4 pixels of a row), each
+ * with its value; whole words copied as they are, words with the key colour in them pixel by pixel.
+ * Checking the whole area every frame instead, mostly key colour, took 2 ms (emulator).
+ */
+constexpr int MaxMeterWords = 12000;
+uint16_t *MeterWordAt = nullptr;
+uint32_t *MeterWord = nullptr;
+/** Of the words with key colour in them: the pixels that are the meter's (0xFF each), and those pixels' colours. */
+uint32_t *MeterMask = nullptr;
+int MeterWholeWords = 0;
+int MeterWords = 0;
+int MeterLeft = 0;
+int MeterRight = -1;
+} // namespace
+
+void DrawPerfMeter(const Surface &out)
+{
+	if (!Enabled)
+		return;
+	if (out.w() < ScreenWidthForMeter || out.h() < MeterRows || out.pitch() != ScreenWidthForMeter) {
+		RenderMeter(out);
+		return;
+	}
+	if (MeterCache == nullptr) {
+		MeterCache = new OwnedSurface(ScreenWidthForMeter, MeterRows);
+		MeterWordAt = new uint16_t[MaxMeterWords];
+		MeterWord = new uint32_t[MaxMeterWords];
+		MeterMask = new uint32_t[MaxMeterWords];
+	}
+	if (MeterStale) {
+		MeterStale = false;
+		for (int y = 0; y < MeterRows; y++)
+			std::memset(MeterCache->at(0, y), ChipKeyColour, ScreenWidthForMeter);
+		// (drawn into its own buffer: nothing of the view to mark)
+		const bool marking = ChipMarkOn;
+		ChipMarkOn = false;
+		RenderMeter(*MeterCache);
+		ChipMarkOn = marking;
+		// whole words first, then the ones with some key colour in them
+		MeterWords = 0;
+		MeterLeft = ScreenWidthForMeter;
+		MeterRight = -1;
+		for (int pass = 0; pass < 2; pass++) {
+			for (int y = 0; y < MeterRows; y++) {
+				const auto *row = reinterpret_cast<const uint32_t *>(MeterCache->at(0, y));
+				for (int i = 0; i < ScreenWidthForMeter / 4 && MeterWords < MaxMeterWords; i++) {
+					const uint32_t w = row[i];
+					if (w == 0xFFFFFFFFU)
+						continue;
+					const uint32_t inverted = ~w;
+					const bool whole = ((inverted - 0x01010101U) & ~inverted & 0x80808080U) == 0;
+					if (whole != (pass == 0))
+						continue;
+					uint32_t mask = 0;
+					for (int k = 0; k < 4; k++) {
+						if (((w >> (8 * k)) & 0xFF) != ChipKeyColour)
+							mask |= 0xFFU << (8 * k);
+					}
+					MeterWordAt[MeterWords] = static_cast<uint16_t>(y * (ScreenWidthForMeter / 4) + i);
+					MeterMask[MeterWords] = mask;
+					MeterWord[MeterWords++] = w & mask;
+					MeterLeft = std::min(MeterLeft, i * 4);
+					MeterRight = std::max(MeterRight, i * 4 + 3);
+				}
+			}
+			if (pass == 0)
+				MeterWholeWords = MeterWords;
+		}
+	}
+	auto *to = reinterpret_cast<uint32_t *>(out.at(0, 0));
+	for (int n = 0; n < MeterWholeWords; n++)
+		to[MeterWordAt[n]] = MeterWord[n];
+	for (int n = MeterWholeWords; n < MeterWords; n++) {
+		uint32_t &word = to[MeterWordAt[n]];
+		word = (word & ~MeterMask[n]) | MeterWord[n];
+	}
+	if (ChipMarkOn && MeterRight >= MeterLeft)
+		ChipMarkTouched(out.region.x + MeterLeft, out.region.y, out.region.x + MeterRight, out.region.y + MeterRows - 1);
 }
 
 } // namespace dc

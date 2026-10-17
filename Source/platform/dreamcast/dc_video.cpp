@@ -632,7 +632,16 @@ bool DisableChipVideo = false;
 unsigned ChipPiecesCopied = 0;
 unsigned ChipPiecesSkipped = 0;
 
-void ChipUpload(const uint8_t *pixels, pvr_ptr_t texture, const uint8_t *rowFirst, const uint8_t *rowEnd, uint64_t *keyPieces, bool whole)
+/** Test switch (script `X 8`): each frame, every slot's texture read back and checked, and what is left out checked to be key colour. */
+bool ChipCheckTextures = false;
+/** The view's rows the marks of ChipTouched cover this frame (ChipClearView), 0: none. */
+int ChipMarkedRows = 0;
+/** Pieces left out unlooked at (ChipTouched) since the last call of ChipUploadStats; with ChipCheckTextures, ones found holding more than the key colour since the start. */
+unsigned ChipPiecesUnlooked = 0;
+unsigned MarkMissed = 0;
+
+/** @param markedRows the frame's rows (from the top) where a piece's mark says whether it was painted into */
+void ChipUpload(const uint8_t *pixels, pvr_ptr_t texture, const uint8_t *rowFirst, const uint8_t *rowEnd, uint64_t *keyPieces, bool whole, int markedRows)
 {
 	constexpr uint32_t KeyWord = ChipKeyColour * 0x01010101U;
 	uint32_t *const base = sq_lock(texture);
@@ -657,13 +666,41 @@ void ChipUpload(const uint8_t *pixels, pvr_ptr_t texture, const uint8_t *rowFirs
 					__builtin_prefetch(r + 16 + row * (ScreenCols / 4));
 			}
 			if ((block & 3) == 0) {
+				const uint64_t bit = uint64_t { 1 } << (block >> 2);
+				// Not painted into since the view was filled with the key colour (ChipTouched, which
+				// everything drawing into the view marks), and all key in the texture already: not
+				// even looked at. Most of the view, most frames.
+				if (group * 8 + 8 <= markedRows && (keyPieces[group] & bit) != 0 && !whole
+				    && ((ChipTouched[group >> 2] >> (block >> 3)) & 1) == 0) {
+					if (ChipCheckTextures) {
+						// (test: such a piece must be all key colour)
+						for (int row = 0; row < 8; row++) {
+							for (int k = 0; k < 4; k++) {
+								if (r[row * (ScreenCols / 4) + k] == KeyWord)
+									continue;
+								MarkMissed++;
+								// (one line a frame, its first place: enough to tell what drew there)
+								static uint32_t lastFrame = ~0U;
+								static int lines = 0;
+								if (lastFrame != FramesPresented && lines < 60) {
+									lastFrame = FramesPresented;
+									lines++;
+									std::printf("MARKMISS frame %u at %d,%d\n", static_cast<unsigned>(FramesPresented), (block + k) * 4, group * 8 + row);
+								}
+							}
+						}
+					}
+					ChipPiecesUnlooked++;
+					block += 3;
+					r += 3;
+					continue;
+				}
 				// a new piece of 16 columns: all key colour, in the frame and in the texture?
 				uint32_t same = KeyWord;
 				for (int row = 0; row < 8; row++) {
 					const uint32_t *w = r + row * (ScreenCols / 4);
 					same &= w[0] & w[1] & w[2] & w[3];
 				}
-				const uint64_t bit = uint64_t { 1 } << (block >> 2);
 				if (same == KeyWord) {
 					if ((keyPieces[group] & bit) != 0 && !whole) {
 						ChipPiecesSkipped++;
@@ -845,8 +882,6 @@ void UpdateLightRgb()
 }
 /** Pieces whose slot held another tile by the time the chip was handed them (each frame). */
 unsigned SlotChanged = 0;
-/** Test switch (script `W 8`): each frame, every slot's texture read back and checked. */
-bool ChipCheckTextures = false;
 uint32_t SlotHash[1024];
 unsigned TextureChanged = 0;
 /** Frames that found the chip's dithering turned on again (ChipPresent). */
@@ -1426,8 +1461,11 @@ bool ChipPresent(const uint8_t *pixels)
 		std::memset(ChipKeyPieces, 0, sizeof(ChipKeyPieces));
 	{
 		const DrawPartTimer timer(DrawPart::Upload);
-		ChipUpload(pixels, ChipTexture[target], RowFirst[target], RowEnd[target], ChipKeyPieces[target], false);
+		ChipUpload(pixels, ChipTexture[target], RowFirst[target], RowEnd[target], ChipKeyPieces[target], false, whole ? 0 : ChipMarkedRows);
 	}
+	// (the marks are this frame's: the next one starts again with its own view)
+	ChipMarkedRows = 0;
+	ChipMarkOn = false;
 	std::memset(RowFirst[target], RowBlocks, ScreenRows);
 	std::memset(RowEnd[target], 0, ScreenRows);
 	// The key colour is see-through only while there is a floor behind it.
@@ -1920,6 +1958,10 @@ void ChipClearView(uint8_t *pixels, int pitch, int width, int height)
 			std::memset(pixels + y * pitch, ChipKeyColour, width);
 		return;
 	}
+	// From here until the frame goes to the chip, everything painted into the view marks its
+	// squares (ChipMarkTouched): the copy to the chip then looks only at those.
+	ChipMarkedRows = height;
+	ChipMarkOn = true;
 	for (int group = 0; group * 8 < height; group++) {
 		const uint64_t allKey = ChipKeyPieces[last][group];
 		const int rowEnd = std::min(group * 8 + 8, height);
@@ -2397,12 +2439,20 @@ void ChipWallStats(unsigned *walls, unsigned *binRefused)
 	BinRefused = 0;
 }
 
-void ChipUploadStats(unsigned *copied, unsigned *skipped)
+bool ChipViewMarking()
+{
+	return ChipMarkedRows != 0;
+}
+
+void ChipUploadStats(unsigned *copied, unsigned *skipped, unsigned *unlooked, unsigned *missed)
 {
 	*copied = ChipPiecesCopied;
 	*skipped = ChipPiecesSkipped;
+	*unlooked = ChipPiecesUnlooked;
+	*missed = MarkMissed;
 	ChipPiecesCopied = 0;
 	ChipPiecesSkipped = 0;
+	ChipPiecesUnlooked = 0;
 }
 
 void ChipFloorStats(unsigned *quads, unsigned *uploads, unsigned *refused)

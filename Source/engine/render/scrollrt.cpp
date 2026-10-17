@@ -1640,7 +1640,7 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 	}
 #endif
 #ifdef __DREAMCAST__
-	dc::ChipMarkOn = ChipWallNow;
+	dc::ChipMarkOn = ChipWallNow || dc::ChipViewMarking();
 	dc::ChipSpritesNow = ChipWallNow && dc::ChipSpritesWanted();
 	LitTilesInUse = true;
 #endif
@@ -1654,13 +1654,18 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 		DrawOOB(out, lightmap, position, Point {} + offset, rows, columns);
 	}
 #ifdef __DREAMCAST__
-	dc::ChipMarkOn = false;
+	// (what is painted into the view from here on marks its squares too: see ChipViewMarking)
+	dc::ChipMarkOn = dc::ChipViewMarking();
 	dc::ChipSpritesNow = false;
 	LitTilesInUse = false;
 #endif
 
 	if (*GetOptions().Graphics.zoom) {
 		Zoom(fullOut.subregionY(0, gnViewportHeight));
+#ifdef __DREAMCAST__
+		// (the enlarging paints the whole view)
+		dc::ChipMarkTouched(0, 0, fullOut.w() - 1, gnViewportHeight - 1);
+#endif
 	}
 
 #ifdef DUN_RENDER_STATS
@@ -2344,7 +2349,10 @@ void DrawAndBlit()
 	DrawFPS(out);
 	LocalCoopDrawHud(out);
 #ifdef __DREAMCAST__
-	dc::DrawPerfMeter(out);
+	{
+		DC_DRAW_PART(Blit);
+		dc::DrawPerfMeter(out);
+	}
 #endif
 
 	LuaEvent("GameDrawComplete");

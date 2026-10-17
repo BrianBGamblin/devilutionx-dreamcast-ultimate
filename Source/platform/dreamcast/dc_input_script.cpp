@@ -215,7 +215,9 @@ void *ProfilerThread(void *)
 	while (timer_ms_gettime64() < end) {
 		thd_each(ProfVisit, nullptr);
 		ProfTicks++;
-		thd_sleep(10);
+		// (7 to 13 ms apart, not a fixed 10: a fixed step keeps landing on the same few places of
+		// a 16.7 ms frame, so the samples showed some parts of the frame and never others)
+		thd_sleep(7 + static_cast<int>((ProfTicks * 2654435761U) >> 29) % 7);
 	}
 	std::printf("PROF begin ticks=%u unique=%u dropped=%u\n", static_cast<unsigned>(ProfTicks),
 	    static_cast<unsigned>(ProfCount), static_cast<unsigned>(ProfDropped));
@@ -317,6 +319,7 @@ void Load()
 	std::fclose(f);
 	StartTicks = SDL_GetTicks();
 	std::printf("INPUT script: %u entries\n", static_cast<unsigned>(Script.size()));
+	PerfTimePartsForScript();
 }
 
 } // namespace
@@ -527,8 +530,10 @@ void PumpInputScript()
 				std::printf("CHIPCHECK pieces whose slot changed %u, textures found changed %u, frames that found dithering on %u\n", slotChanged, textureChanged, ditherFound);
 				unsigned copied = 0;
 				unsigned skipped = 0;
-				ChipUploadStats(&copied, &skipped);
-				std::printf("FRAME to the chip since the last line: %u pieces copied, %u left out (key colour as before)\n", copied, skipped);
+				unsigned unlooked = 0;
+				unsigned missed = 0;
+				ChipUploadStats(&copied, &skipped, &unlooked, &missed);
+				std::printf("FRAME to the chip since the last line: %u pieces copied, %u left out (key colour as before), %u not even looked at (not painted into); MARKMISS pieces so far %u\n", copied, skipped, unlooked, missed);
 				std::printf("WALLS by the chip: %u pieces in this frame, %u of them see-through, %u keyed out of the frame; %u half see-through (two pieces each); painted by the processor: %u dark; since the last line %u pieces refused where the screen square was full\n",
 				    walls, ChipWallCounts[3], ChipWallCounts[2], ChipWallCounts[1], ChipWallCounts[0], binRefused);
 			}
