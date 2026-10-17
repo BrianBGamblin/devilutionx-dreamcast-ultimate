@@ -1473,23 +1473,19 @@ void DecodeSprite(const uint8_t *src, size_t size, unsigned width, unsigned heig
 {
 	// (a quarter or a half is the start of the cell's run: only that much is copied)
 	std::memset(SpriteScratch, ChipKeyColour, static_cast<size_t>(span) * SpriteQuarter * SpriteQuarter);
+	// the colour table and the key colour's stand-in in one table
+	uint8_t colours[256];
+	for (unsigned i = 0; i < 256; i++) {
+		const uint8_t c = trn != nullptr ? trn[i] : static_cast<uint8_t>(i);
+		colours[i] = c == ChipKeyColour ? 240 : c;
+	}
+	// A run at a time, split where it goes on into the next row (the rows count from the bottom).
+	// (One pixel at a time through a general step it took about twice as long.)
 	const uint8_t *const end = src + size;
 	unsigned x = 0;
 	unsigned row = 0;
-	const auto put = [&](uint8_t colour) {
-		if (row < height) {
-			uint8_t c = trn != nullptr ? trn[colour] : colour;
-			if (c == ChipKeyColour)
-				c = 240;
-			const unsigned ty = height - row - boxY;
-			SpriteScratch[SpreadBits[ty] | (SpreadBits[x - boxX + 1] << 1)] = c;
-		}
-		if (++x == width) {
-			x = 0;
-			row++;
-		}
-	};
-	while (src < end) {
+	const auto rowBits = [&]() { return SpreadBits[height - row - boxY]; };
+	while (src < end && row < height) {
 		const uint8_t control = *src++;
 		if (control < 0x80) {
 			x += control;
@@ -1497,14 +1493,33 @@ void DecodeSprite(const uint8_t *src, size_t size, unsigned width, unsigned heig
 				x -= width;
 				row++;
 			}
-		} else if (control <= 0xBE) {
-			const uint8_t colour = *src++;
-			for (unsigned n = 0xBFU - control; n != 0; n--)
-				put(colour);
-		} else {
-			for (unsigned n = static_cast<uint8_t>(-static_cast<int8_t>(control)); n != 0; n--)
-				put(*src++);
+			continue;
 		}
+		const bool same = control <= 0xBE;
+		unsigned n = same ? 0xBFU - control : static_cast<uint8_t>(-static_cast<int8_t>(control));
+		const uint8_t colour = same ? colours[*src++] : 0;
+		while (n != 0 && row < height) {
+			const unsigned here = std::min(n, width - x);
+			const uint32_t ty = rowBits();
+			const unsigned from = x - boxX + 1;
+			if (same) {
+				for (unsigned i = 0; i < here; i++)
+					SpriteScratch[ty | (SpreadBits[from + i] << 1)] = colour;
+			} else {
+				for (unsigned i = 0; i < here; i++)
+					SpriteScratch[ty | (SpreadBits[from + i] << 1)] = colours[src[i]];
+				src += here;
+			}
+			n -= here;
+			x += here;
+			if (x == width) {
+				x = 0;
+				row++;
+			}
+		}
+		// (what is left of a run of colours past the last row)
+		if (!same)
+			src += n;
 	}
 }
 
