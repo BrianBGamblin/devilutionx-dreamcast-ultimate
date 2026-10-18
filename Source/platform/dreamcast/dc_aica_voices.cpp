@@ -95,6 +95,18 @@ void WaitBus()
 	}
 }
 
+/**
+ * One register write, with the bus's queue drained first. The queue holds 8 writes; KallistiOS
+ * asks for a drain at least every 8 (g2bus.h), and a voice's start was 11 writes and more in a
+ * row (plus one for each voice let go): on a console, past the queue's room, writes can be
+ * lost - a sound that never starts, or starts wrong. Emulators take them all.
+ */
+void Put(int channel, int offset, uint32_t value)
+{
+	WaitBus();
+	ChannelReg(channel, offset) = value;
+}
+
 /** The chip's pitch: 44100 * 2^octave * (1 + fraction / 1024). */
 uint32_t FrequencyRegister(uint32_t rate)
 {
@@ -136,7 +148,7 @@ void LetGoOfFinished(uint64_t now)
 	for (int v = 0; v < NumVoices; v++) {
 		Voice &voice = Voices[v];
 		if (voice.keyed && now >= voice.endMs) {
-			ChannelReg(FirstVoice + v, 0) = voice.control;
+			Put(FirstVoice + v, 0, voice.control);
 			voice.keyed = false;
 		}
 	}
@@ -145,7 +157,7 @@ void LetGoOfFinished(uint64_t now)
 void KeyOff(int v)
 {
 	Voice &voice = Voices[v];
-	ChannelReg(FirstVoice + v, 0) = voice.control | 0x8000;
+	Put(FirstVoice + v, 0, voice.control | 0x8000);
 	WaitBus();
 	voice.keyed = false;
 	voice.endMs = 0;
@@ -210,8 +222,8 @@ void ChipVoicesInit()
 	{
 		const BusLock bus;
 		for (int v = 0; v < NumVoices; v++) {
-			ChannelReg(FirstVoice + v, 0) = 0x8000; // key bit off, applied
-			ChannelReg(FirstVoice + v, 20) = 0x1f;  // let go at once
+			Put(FirstVoice + v, 0, 0x8000); // key bit off, applied
+			Put(FirstVoice + v, 20, 0x1f);  // let go at once
 			WaitBus();
 		}
 	}
@@ -383,17 +395,17 @@ void ChipSoundPlay(int handle, int attenuation, int pan, bool loop)
 	{
 		const BusLock bus;
 		LetGoOfFinished(now);
-		ChannelReg(channel, 0) = voice.control | 0x8000; // this voice off first
-		ChannelReg(channel, 8) = 0;                       // loop start
-		ChannelReg(channel, 12) = sound.frames & 0xffff;  // end
-		ChannelReg(channel, 24) = FrequencyRegister(sound.rate);
-		ChannelReg(channel, 36) = panBits | (0xfU << 8);              // pan, full direct level
-		ChannelReg(channel, 40) = 0x24 | (static_cast<uint32_t>(attenuation) << 8); // filter off, volume
-		ChannelReg(channel, 16) = 0x1f;                   // no envelope
-		ChannelReg(channel, 20) = 0x1f;                   // let go at once
-		ChannelReg(channel, 4) = sound.addr & 0xffff;
+		Put(channel, 0, voice.control | 0x8000); // this voice off first
+		Put(channel, 8, 0);                       // loop start
+		Put(channel, 12, sound.frames & 0xffff);  // end
+		Put(channel, 24, FrequencyRegister(sound.rate));
+		Put(channel, 36, panBits | (0xfU << 8));              // pan, full direct level
+		Put(channel, 40, 0x24 | (static_cast<uint32_t>(attenuation) << 8)); // filter off, volume
+		Put(channel, 16, 0x1f);                   // no envelope
+		Put(channel, 20, 0x1f);                   // let go at once
+		Put(channel, 4, sound.addr & 0xffff);
 		voice.control = (static_cast<uint32_t>(sound.format) << 7) | (sound.addr >> 16) | (loop ? 0x200U : 0U);
-		ChannelReg(channel, 0) = voice.control | 0xc000; // key on, applied
+		Put(channel, 0, voice.control | 0xc000); // key on, applied
 	}
 	WaitBus();
 	voice.sound = handle;
