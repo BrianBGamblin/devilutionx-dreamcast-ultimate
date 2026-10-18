@@ -870,6 +870,16 @@ void DcBackgroundSoundStats(unsigned *loads, unsigned *late, unsigned *stackPeak
 	*stackPeak = static_cast<unsigned>(SfxLoadStackPeak());
 }
 
+unsigned DcAlwaysLoadedMissing()
+{
+	unsigned missing = 0;
+	for (const SfxID id : AlwaysLoaded) {
+		const size_t index = static_cast<size_t>(id);
+		missing += index < sgSFX.size() && sgSFX[index].pSnd == nullptr ? 1 : 0;
+	}
+	return missing;
+}
+
 void DcWarmCheckpoint()
 {
 	static size_t savedSoundsLength = static_cast<size_t>(-1);

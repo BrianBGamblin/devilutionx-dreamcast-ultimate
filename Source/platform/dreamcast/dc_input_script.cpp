@@ -25,6 +25,7 @@ extern bool DcBusyMapWanted;
 namespace devilution {
 // effects.h (which this directory's include path cannot take in whole)
 void DcBackgroundSoundStats(unsigned *loads, unsigned *late, unsigned *stackPeak);
+unsigned DcAlwaysLoadedMissing();
 } // namespace devilution
 
 #include <assert.h>
@@ -566,7 +567,7 @@ void PumpInputScript()
 					unsigned lateLoads = 0;
 					unsigned stackPeak = 0;
 					DcBackgroundSoundStats(&loads, &lateLoads, &stackPeak);
-					std::printf("SFXBG sounds loaded in the background %u, of them too late to play %u, loader stack peak %u\n", loads, lateLoads, stackPeak);
+					std::printf("SFXBG sounds loaded in the background %u, of them too late to play %u, loader stack peak %u, always-loaded missing %u\n", loads, lateLoads, stackPeak, DcAlwaysLoadedMissing());
 					unsigned busy = 0;
 					unsigned plays = 0;
 					unsigned stolen = 0;

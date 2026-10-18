@@ -54,6 +54,8 @@ void DcPauseBackgroundSounds();
 void DcResumeBackgroundSounds();
 /** Sounds fetched in the background so far, and how many of them came too late to be played; the most its thread has used of its stack. */
 void DcBackgroundSoundStats(unsigned *loads, unsigned *late, unsigned *stackPeak);
+/** How many of the effects meant to be loaded all the time are not. */
+unsigned DcAlwaysLoadedMissing();
 #endif
 void ui_sound_init();
 void effects_play_sound(SfxID);

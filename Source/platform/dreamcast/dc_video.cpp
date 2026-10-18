@@ -1681,8 +1681,15 @@ void SubmitFloorSolid()
 		const int sideX = right ? 32 : 0;
 		const int endX = right ? 1 : 31;
 		const int xs[4] = { topX, sideX, topX, endX };
-		const float xsFrame[4] = { Lut.placeX[q.x + topX + LutFrom], Lut.placeX[q.x + sideX + LutFrom], Lut.placeX[q.x + topX + LutFrom], Lut.placeX[q.x + endX + LutFrom] };
-		const float ysFrame[4] = { Lut.placeYHalf[q.y + LutFrom], Lut.placeYHalf[q.y + 16 + LutFrom], Lut.placeY[q.y + 32 + LutFrom], Lut.placeY[q.y + 32 + LutFrom] };
+		// (in the frame a texel is TileSize / 32 pixels: two with Zoom; the corners were once
+		// placed a texel to a pixel there too, and the floor came out as a black grid)
+		const int scale = TileSize / 32;
+		const auto frameY = [&q, scale](int twiceV) {
+			const int twice = twiceV * scale;
+			return (twice & 1) != 0 ? Lut.placeYHalf[q.y + twice / 2 + LutFrom] : Lut.placeY[q.y + twice / 2 + LutFrom];
+		};
+		const float xsFrame[4] = { Lut.placeX[q.x + topX * scale + LutFrom], Lut.placeX[q.x + sideX * scale + LutFrom], Lut.placeX[q.x + topX * scale + LutFrom], Lut.placeX[q.x + endX * scale + LutFrom] };
+		const float ysFrame[4] = { frameY(1), frameY(33), frameY(64), frameY(64) };
 		const float vs[4] = { 0.5f, 16.5f, 32.0f, 32.0f };
 		// the light at each: the tile's corners (FloorQuad::corners: top left, top right, bottom
 		// left, bottom right of the square, see DrawFloorTile)
