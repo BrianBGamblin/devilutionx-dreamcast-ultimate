@@ -308,6 +308,8 @@ void ChipWallStats(unsigned *walls, unsigned *binRefused);
  */
 /** 16x8 pieces of the frame copied to the chip, and left out as unchanged key colour, since the last call. */
 void ChipUploadStats(unsigned *copied, unsigned *skipped, unsigned *unlooked, unsigned *missed);
+/** Pieces not copied since the last call because they held the same pixels as last time. */
+unsigned ChipUnchangedTaken();
 
 extern bool ChipMarkOn;
 /**

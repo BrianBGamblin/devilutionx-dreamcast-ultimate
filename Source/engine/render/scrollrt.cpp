@@ -1216,12 +1216,100 @@ void DrawMonsterHelper(const Surface &out, Point tilePosition, Point targetBuffe
  * @param tilePosition dPiece coordinates
  * @param targetBufferPosition Target buffer coordinates
  */
+#ifdef __DREAMCAST__
+/**
+ * This frame's tiles with anything on them besides their cell (DrawDungeon): a corpse, an item,
+ * an object, a hero, a monster, a missile, an arch. Each tile in view used to ask each of those
+ * tables in turn; the view walks them a tile across and up at a time, 112 bytes apart, so on the
+ * console nearly every one of those reads waited for memory (the cells' "mem wait"). Here each
+ * table is read once a frame, a row at a time, over the area the view walks (MarkBusyTiles).
+ */
+uint8_t TileBusyBits[MAXDUNX][(MAXDUNY + 7) / 8];
+bool TileBusyKnown = false;
+} // namespace
+/** Test switch (script `X 16384` turns it off): every tile asks every table, as before. */
+bool DcBusyMapWanted = true;
+namespace {
+
+/** The area DrawTileContent walks from `tilePosition`, `rows` rows (its own count) of `columns`. */
+void MarkBusyTiles(Point tilePosition, int rows, int columns)
+{
+	int x0 = MAXDUNX;
+	int x1 = -1;
+	int y0 = MAXDUNY;
+	int y1 = -1;
+	for (int i = 0; i < rows; i++) {
+		x0 = std::min(x0, tilePosition.x);
+		x1 = std::max(x1, tilePosition.x + columns - 1);
+		y0 = std::min(y0, tilePosition.y - (columns - 1));
+		y1 = std::max(y1, tilePosition.y);
+		if ((i & 1) != 0) {
+			tilePosition.x++;
+			columns--;
+		} else {
+			tilePosition.y++;
+			columns++;
+		}
+	}
+	// (and the tile east of each, drawn first behind a wall)
+	x1++;
+	y0--;
+	x0 = std::max(x0, 0);
+	y0 = std::max(y0, 0);
+	x1 = std::min(x1, MAXDUNX - 1);
+	y1 = std::min(y1, MAXDUNY - 1);
+	std::memset(TileBusyBits, 0, sizeof(TileBusyBits));
+	TileBusyKnown = DcBusyMapWanted;
+	if (x0 > x1 || y0 > y1)
+		return;
+	const auto mark = [&](int x, int y) { TileBusyBits[x][y >> 3] |= static_cast<uint8_t>(1U << (y & 7)); };
+	// one table at a time (read together, tables a multiple of the cache apart would take turns
+	// throwing each other out of it)
+	const auto scan = [&](const auto &table) {
+		for (int x = x0; x <= x1; x++) {
+			const auto *row = table[x];
+			for (int y = y0; y <= y1; y++) {
+				if (row[y] != 0)
+					mark(x, y);
+			}
+		}
+	};
+	scan(dCorpse);
+	scan(dItem);
+	scan(dObject);
+	scan(dPlayer);
+	scan(dMonster);
+	for (int x = x0; x <= x1; x++) {
+		for (int y = y0; y <= y1; y++) {
+			if (HasAnyOf(dFlags[x][y], DungeonFlag::DeadPlayer))
+				mark(x, y);
+		}
+	}
+	// arches: in town a tree's leaves are drawn at the tile one down and right of theirs
+	const int shift = leveltype == DTYPE_TOWN ? 1 : 0;
+	for (int x = x0; x <= x1; x++) {
+		for (int y = y0; y <= y1; y++) {
+			if (dSpecial[x][y] != 0 && x + shift < MAXDUNX && y + shift < MAXDUNY)
+				mark(x + shift, y + shift);
+		}
+	}
+	for (int x = x0; x <= x1; x++) {
+		for (int i = 0; i < (MAXDUNY + 7) / 8; i++)
+			TileBusyBits[x][i] |= MissileTileBits[x][i];
+	}
+}
+#endif
+
 void DrawDungeon(const Surface &out, const Lightmap &lightmap, Point tilePosition, Point targetBufferPosition)
 {
 	assert(InDungeonBounds(tilePosition));
 	const int lightTableIndex = dLight[tilePosition.x][tilePosition.y];
 
 	DrawCell(out, lightmap, tilePosition, targetBufferPosition, lightTableIndex);
+#ifdef __DREAMCAST__
+	if (TileBusyKnown && ((TileBusyBits[tilePosition.x][tilePosition.y >> 3] >> (tilePosition.y & 7)) & 1) == 0)
+		return;
+#endif
 
 	const int8_t bDead = dCorpse[tilePosition.x][tilePosition.y];
 	const int8_t bMap = dTransVal[tilePosition.x][tilePosition.y];
@@ -1442,6 +1530,9 @@ void DrawTileContent(const Surface &out, const Lightmap &lightmap, Point tilePos
 #ifdef _DEBUG
 	DebugCoordsMap.reserve(rows * columns);
 #endif
+#ifdef __DREAMCAST__
+	MarkBusyTiles(tilePosition, rows, columns);
+#endif
 
 	for (int i = 0; i < rows; i++) {
 		bool skip = false;
@@ -1487,6 +1578,9 @@ void DrawTileContent(const Surface &out, const Lightmap &lightmap, Point tilePos
 			targetBufferPosition.x -= TILE_WIDTH / 2;
 		}
 	}
+#ifdef __DREAMCAST__
+	TileBusyKnown = false;
+#endif
 }
 
 void DrawDirtTile(const Surface &out, const Lightmap &lightmap, Point tilePosition, Point targetBufferPosition)

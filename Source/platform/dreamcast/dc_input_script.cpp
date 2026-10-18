@@ -4,6 +4,10 @@
 // the serial port's own recovery (dc_init.cpp), reported at m
 extern "C" unsigned DcSerialResets;
 extern "C" uint16_t DcSerialBefore[6];
+namespace devilution {
+// (scrollrt.cpp: the tiles with anything on them found once a frame)
+extern bool DcBusyMapWanted;
+} // namespace devilution
 
 #include "dc_aica_voices.hpp"
 #include "dc_diag.hpp"
@@ -538,6 +542,7 @@ void PumpInputScript()
 				unsigned missed = 0;
 				ChipUploadStats(&copied, &skipped, &unlooked, &missed);
 				std::printf("FRAME to the chip since the last line: %u pieces copied, %u left out (key colour as before), %u not even looked at (not painted into); MARKMISS pieces so far %u\n", copied, skipped, unlooked, missed);
+				std::printf("FRAME pieces not copied because nothing in them changed: %u\n", ChipUnchangedTaken());
 				std::printf("WALLS by the chip: %u pieces in this frame, %u of them see-through, %u keyed out of the frame; %u half see-through (two pieces each); painted by the processor: %u dark; since the last line %u pieces refused where the screen square was full\n",
 				    walls, ChipWallCounts[3], ChipWallCounts[2], ChipWallCounts[1], ChipWallCounts[0], binRefused);
 			}
@@ -691,6 +696,7 @@ void PumpInputScript()
 			TestSetChipLighting((entry.code & 1024) == 0, (entry.code & 2048) == 0);
 			TestOutlineAll = (entry.code & 4096) != 0;
 			SetChipFloorSolidWanted((entry.code & 8192) == 0);
+			DcBusyMapWanted = (entry.code & 16384) == 0;
 			std::printf("CHIPPARTS t=%u %d\n", static_cast<unsigned>(now), entry.code);
 			entry.done = true;
 		} else if (entry.type == 'E') {

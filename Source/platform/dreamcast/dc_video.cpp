@@ -648,6 +648,16 @@ inline uint32_t PackTexels(uint32_t upper, uint32_t lower)
  * piece that is all key in the frame and already all key in the texture is not copied again.
  */
 uint64_t ChipKeyPieces[NumChipTextures][ScreenRows / 8];
+/**
+ * Per texture, per 16x8 piece: a hash of what was last copied there. A piece painted into again
+ * with the same pixels (the meter's text, labels, anything standing still) is not copied again:
+ * on a console the copy into video memory took several times what the emulator shows (the meter
+ * alone some 4-6 ms a frame: Brian's disc 13 videos). Not trusted after the textures were written
+ * some other way (videos) or on a frame copied whole.
+ */
+uint32_t ChipPieceHash[NumChipTextures][ScreenRows / 8][ScreenCols / 16];
+bool ChipPieceHashValid[NumChipTextures] = {};
+unsigned ChipPiecesUnchanged = 0;
 /** Test switch (script `W 4`): every frame copied whole, nothing left out. */
 bool ChipWholeEveryFrame = false;
 /** Test switch (script `X 32`): videos doubled by the processor and copied whole, as before. */
@@ -664,7 +674,8 @@ unsigned ChipPiecesUnlooked = 0;
 unsigned MarkMissed = 0;
 
 /** @param markedRows the frame's rows (from the top) where a piece's mark says whether it was painted into */
-void ChipUpload(const uint8_t *pixels, pvr_ptr_t texture, const uint8_t *rowFirst, const uint8_t *rowEnd, uint64_t *keyPieces, bool whole, int markedRows)
+void ChipUpload(const uint8_t *pixels, pvr_ptr_t texture, const uint8_t *rowFirst, const uint8_t *rowEnd, uint64_t *keyPieces, bool whole, int markedRows,
+    uint32_t (*hashes)[ScreenCols / 16], bool hashesValid)
 {
 	constexpr uint32_t KeyWord = ChipKeyColour * 0x01010101U;
 	uint32_t *const base = sq_lock(texture);
@@ -720,9 +731,14 @@ void ChipUpload(const uint8_t *pixels, pvr_ptr_t texture, const uint8_t *rowFirs
 				}
 				// a new piece of 16 columns: all key colour, in the frame and in the texture?
 				uint32_t same = KeyWord;
+				uint32_t hash = 2166136261U;
 				for (int row = 0; row < 8; row++) {
 					const uint32_t *w = r + row * (ScreenCols / 4);
 					same &= w[0] & w[1] & w[2] & w[3];
+					hash = (hash ^ w[0]) * 16777619U;
+					hash = (hash ^ w[1]) * 16777619U;
+					hash = (hash ^ w[2]) * 16777619U;
+					hash = (hash ^ w[3]) * 16777619U;
 				}
 				if (same == KeyWord) {
 					if ((keyPieces[group] & bit) != 0 && !whole) {
@@ -735,6 +751,15 @@ void ChipUpload(const uint8_t *pixels, pvr_ptr_t texture, const uint8_t *rowFirs
 				} else {
 					keyPieces[group] &= ~bit;
 				}
+				// the same pixels as were copied there last time: nothing to do
+				uint32_t &held = hashes[group][block >> 2];
+				if (hashesValid && !whole && held == hash) {
+					ChipPiecesUnchanged++;
+					block += 3;
+					r += 3;
+					continue;
+				}
+				held = hash;
 				ChipPiecesCopied++;
 			}
 			const uint32_t offset = static_cast<uint32_t>(block >> 7) * (512 * 512) + (rowBits | (SpreadBits[block & 127] << 5));
@@ -1928,7 +1953,9 @@ bool ChipPresent(const uint8_t *pixels)
 		std::memset(ChipKeyPieces, 0, sizeof(ChipKeyPieces));
 	{
 		const DrawPartTimer timer(DrawPart::Upload);
-		ChipUpload(pixels, ChipTexture[target], RowFirst[target], RowEnd[target], ChipKeyPieces[target], false, whole ? 0 : ChipMarkedRows);
+		ChipUpload(pixels, ChipTexture[target], RowFirst[target], RowEnd[target], ChipKeyPieces[target], whole, whole ? 0 : ChipMarkedRows,
+		    ChipPieceHash[target], ChipPieceHashValid[target]);
+		ChipPieceHashValid[target] = true;
 	}
 	// (the marks are this frame's: the next one starts again with its own view)
 	ChipMarkedRows = 0;
@@ -2253,6 +2280,7 @@ bool ChipPresentVideo(const uint8_t *pixels, int width, int height, int scale)
 	// (the game's next frame finds both textures overwritten: it is copied whole)
 	MarkEverything();
 	std::memset(ChipKeyPieces, 0, sizeof(ChipKeyPieces));
+	std::memset(ChipPieceHashValid, 0, sizeof(ChipPieceHashValid));
 	const int stride = width / 4;
 	uint32_t *const base = sq_lock(ChipTexture[target]);
 	for (int group = 0; group < groups; group++) {
@@ -3081,6 +3109,13 @@ void ChipUploadStats(unsigned *copied, unsigned *skipped, unsigned *unlooked, un
 	ChipPiecesCopied = 0;
 	ChipPiecesSkipped = 0;
 	ChipPiecesUnlooked = 0;
+}
+
+unsigned ChipUnchangedTaken()
+{
+	const unsigned unchanged = ChipPiecesUnchanged;
+	ChipPiecesUnchanged = 0;
+	return unchanged;
 }
 
 void ChipFloorStats(unsigned *quads, unsigned *uploads, unsigned *refused)
