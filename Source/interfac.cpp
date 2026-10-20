@@ -829,6 +829,11 @@ void TestToughHero(int spellSet)
 	// Enough life to stand in a crowd for the length of a benchmark.
 	if (MyPlayer == nullptr)
 		return;
+	// (-1: the hero dies, as to a monster)
+	if (spellSet == -1) {
+		StartPlayerKill(*MyPlayer, DeathReason::MonsterOrTrap);
+		return;
+	}
 	if (spellSet <= 0) {
 		Player &myPlayer = *MyPlayer;
 		myPlayer._pMaxHPBase = myPlayer._pHPBase = 30000 << 6;

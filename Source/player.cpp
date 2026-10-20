@@ -2212,12 +2212,18 @@ void LoadPlrGFX(Player &player, player_graphic graphic)
 	// stash is not used then; one filled before the second hero joined goes here.
 	if (graphic == player_graphic::Death && IsLocalCoopActive())
 		DreamcastDeathStash.sprites = std::nullopt;
-	if (graphic == player_graphic::Death && DreamcastDeathStash.sprites && std::strcmp(DreamcastDeathStash.name, pszName) == 0) {
+	const Uint32 deathStart = SDL_GetTicks();
+	const bool stashed = graphic == player_graphic::Death && DreamcastDeathStash.sprites && std::strcmp(DreamcastDeathStash.name, pszName) == 0;
+	if (stashed) {
 		animationData.sprites = std::move(DreamcastDeathStash.sprites);
 		DreamcastDeathStash.sprites = std::nullopt;
 	} else
 #endif
 		animationData.sprites = LoadCl2Sheet(pszName, animationWidth);
+#ifdef __DREAMCAST__
+	if (graphic == player_graphic::Death)
+		std::printf("DEATHGFX %s %s, %u ms\n", pszName, stashed ? "from the stash" : "from the disc", static_cast<unsigned>(SDL_GetTicks() - deathStart));
+#endif
 	std::optional<std::array<uint8_t, 256>> graphicTRN = GetPlayerGraphicTRN(pszName);
 	if (graphicTRN) {
 		ClxApplyTrans(*animationData.sprites, graphicTRN->data());
@@ -2348,9 +2354,13 @@ void DcPreloadAssetsOfHero(Player &player)
 		const char prefixBuf[3] = { spriteData.classChar, ArmourChar[0], WepChar[static_cast<std::size_t>(PlayerWeaponGraphic::Unarmed)] };
 		char name[256];
 		GetPlayerGraphicsPath(spriteData.classPath.c_str(), std::string_view(prefixBuf, 3), "dt", name);
-		if (!IsLocalCoopActive() && !DreamcastDeathStash.sprites && dc::MainMemorySpare() >= RoomForAnimation) {
-			std::memcpy(DreamcastDeathStash.name, name, sizeof(name));
-			DreamcastDeathStash.sprites = LoadCl2Sheet(name, GetPlayerSpriteWidth(cls, player_graphic::Death, PlayerWeaponGraphic::Unarmed));
+		if (!IsLocalCoopActive() && !DreamcastDeathStash.sprites) {
+			const size_t spare = dc::MainMemorySpare();
+			if (spare >= RoomForAnimation) {
+				std::memcpy(DreamcastDeathStash.name, name, sizeof(name));
+				DreamcastDeathStash.sprites = LoadCl2Sheet(name, GetPlayerSpriteWidth(cls, player_graphic::Death, PlayerWeaponGraphic::Unarmed));
+			}
+			std::printf("DEATHSTASH %s, %u KB spare\n", DreamcastDeathStash.sprites ? "loaded" : "left out", static_cast<unsigned>(spare / 1024));
 		}
 	}
 }
