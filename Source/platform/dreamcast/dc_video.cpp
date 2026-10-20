@@ -1082,6 +1082,8 @@ struct SpriteCellEntry {
 	uint16_t boxH;
 	/** Quarters it takes: 1, 2 (a half) or 4 (the cell). */
 	uint8_t span;
+	/** 0: the whole picture; 1 its top, 2 its bottom (a picture taller than a cell, ChipSprite). */
+	uint8_t part;
 };
 /** Sprites found too large for a cell even trimmed to their drawn pixels (by the picture's address), so they are not looked at again every frame. */
 constexpr int TooLargeKept = 64;
@@ -1852,7 +1854,7 @@ bool SpriteBox(const uint8_t *src, size_t size, unsigned width, unsigned height,
 	return true;
 }
 
-void DecodeSprite(const uint8_t *src, size_t size, unsigned width, unsigned height, const uint8_t *trn, unsigned boxX, unsigned boxY, int span)
+void DecodeSprite(const uint8_t *src, size_t size, unsigned width, unsigned height, const uint8_t *trn, unsigned boxX, unsigned boxY, unsigned boxH, int span)
 {
 	// (a quarter or a half is the start of the cell's run: only that much is copied)
 	std::memset(SpriteScratch, ChipKeyColour, static_cast<size_t>(span) * SpriteQuarter * SpriteQuarter);
@@ -1868,6 +1870,8 @@ void DecodeSprite(const uint8_t *src, size_t size, unsigned width, unsigned heig
 	unsigned x = 0;
 	unsigned row = 0;
 	const auto rowBits = [&]() { return SpreadBits[height - row - boxY]; };
+	// (a part of a tall picture: the rows above and below it are left out)
+	const auto inBox = [&]() { return height - row - boxY - 1 < boxH; };
 	while (src < end && row < height) {
 		const uint8_t control = *src++;
 		if (control < 0x80) {
@@ -1883,9 +1887,13 @@ void DecodeSprite(const uint8_t *src, size_t size, unsigned width, unsigned heig
 		const uint8_t colour = same ? colours[*src++] : 0;
 		while (n != 0 && row < height) {
 			const unsigned here = std::min(n, width - x);
-			const uint32_t ty = rowBits();
+			const bool in = inBox();
+			const uint32_t ty = in ? rowBits() : 0;
 			const unsigned from = x - boxX + 1;
-			if (same) {
+			if (!in) {
+				if (!same)
+					src += here;
+			} else if (same) {
 				for (unsigned i = 0; i < here; i++)
 					SpriteScratch[ty | (SpreadBits[from + i] << 1)] = colour;
 			} else {
@@ -2912,20 +2920,46 @@ bool ChipSprite(int outX, int outY, int outW, int outH, int x, int y, const uint
 		}
 	}
 	const uint8_t *const keyTrn = ChipSpriteFirstTable != nullptr ? ChipSpriteFirstTable : trn;
-	int cell = -1;
-	for (int k = SpriteBucket[SpriteBucketOf(pixelData, keyTrn)]; k >= 0; k = SpriteNext[k]) {
-		const SpriteCellEntry &entry = SpriteCache[k];
-		if (entry.pixels == pixelData && entry.trn == keyTrn && entry.second == second && entry.width == width && entry.height == height) {
-			cell = k;
-			break;
+	const auto findCell = [&](uint8_t part) {
+		for (int k = SpriteBucket[SpriteBucketOf(pixelData, keyTrn)]; k >= 0; k = SpriteNext[k]) {
+			const SpriteCellEntry &entry = SpriteCache[k];
+			if (entry.pixels == pixelData && entry.trn == keyTrn && entry.second == second && entry.width == width && entry.height == height && entry.part == part)
+				return k;
+		}
+		return -1;
+	};
+	// A picture taller than a cell (Hellfire's crypt arches draw 138 rows) goes as two pieces, its
+	// top and its bottom half: left to the processor, a see-through arch was drawn solid (it has
+	// only the key colour to blend with where the chip draws the floor).
+	struct Part {
+		unsigned boxY;
+		unsigned boxH;
+		int cell;
+		int frameY;
+		int frameH;
+		int row0;
+		int row1;
+	};
+	Part parts[2];
+	int numParts = 1;
+	unsigned boxX, boxY, boxW, boxH;
+	parts[0].cell = findCell(0);
+	parts[1].cell = -1;
+	if (parts[0].cell < 0) {
+		const int topCell = findCell(1);
+		const int bottomCell = topCell >= 0 ? findCell(2) : -1;
+		if (bottomCell >= 0) {
+			parts[0].cell = topCell;
+			parts[1].cell = bottomCell;
+			numParts = 2;
 		}
 	}
-	unsigned boxX, boxY, boxW, boxH;
-	if (cell >= 0) {
-		boxX = SpriteCache[cell].boxX;
-		boxY = SpriteCache[cell].boxY;
-		boxW = SpriteCache[cell].boxW;
-		boxH = SpriteCache[cell].boxH;
+	if (parts[0].cell >= 0) {
+		const SpriteCellEntry &first = SpriteCache[parts[0].cell];
+		boxX = first.boxX;
+		boxY = first.boxY;
+		boxW = first.boxW;
+		boxH = numParts == 2 ? first.boxH + SpriteCache[parts[1].cell].boxH : first.boxH;
 	} else {
 		const unsigned seen = (static_cast<uint32_t>(reinterpret_cast<uintptr_t>(pixelData)) * 2654435761U) >> 26;
 		if (TooLarge[seen] == pixelData) {
@@ -2935,12 +2969,32 @@ bool ChipSprite(int outX, int outY, int outW, int outH, int x, int y, const uint
 		}
 		if (!SpriteBox(pixelData, pixelDataSize, width, height, boxX, boxY, boxW, boxH))
 			return true; // draws no pixels
-		if (boxW > SpriteMax || boxH > SpriteMax) {
+		if (boxW > SpriteMax || boxH > SpriteMax * 2) {
 			TooLarge[seen] = pixelData;
 			SpritesRefused++;
 			SpritesRefusedWhy[0]++;
 			return false;
 		}
+		numParts = boxH > SpriteMax ? 2 : 1;
+		// (one part may be kept still)
+		if (numParts == 2) {
+			parts[0].cell = findCell(1);
+			parts[1].cell = findCell(2);
+		}
+	}
+	if (numParts == 2) {
+		parts[0].boxY = boxY;
+		parts[0].boxH = boxH / 2;
+		parts[1].boxY = boxY + boxH / 2;
+		parts[1].boxH = boxH - boxH / 2;
+	} else {
+		parts[0].boxY = boxY;
+		parts[0].boxH = boxH;
+	}
+	if (NumSpriteQuads + numParts > MaxSpriteQuads) {
+		SpritesRefused++;
+		SpritesRefusedWhy[0]++;
+		return false;
 	}
 	const int left = outX + x + static_cast<int>(boxX);
 	const int topRow = outY + y - static_cast<int>(height) + 1 + static_cast<int>(boxY);
@@ -2960,64 +3014,81 @@ bool ChipSprite(int outX, int outY, int outW, int outH, int x, int y, const uint
 	// where it goes on the frame (Zoom: the view drawn at half size is enlarged, as the tiles are)
 	const int scale = TileSize / 32;
 	const int frameX = TileOffsetX + left * scale;
-	const int frameY = topRow * scale;
 	const int frameW = static_cast<int>(boxW) * scale;
-	const int frameH = static_cast<int>(boxH) * scale;
 	// the chip's screen squares it touches, as SubmitSprites will place it
 	const int top = (ScreenRows - FitRows) / 2 + FitShift;
 	const int x0 = PictureLeft + frameX * PictureCols / ScreenCols;
 	const int x1 = PictureLeft + ((frameX + frameW) * PictureCols + ScreenCols - 1) / ScreenCols;
-	const int y0 = top + frameY * FitRows / ScreenRows;
-	const int y1 = top + ((frameY + frameH) * FitRows + ScreenRows - 1) / ScreenRows;
-	if (x1 <= 0 || y1 <= 0 || x0 >= ScreenCols || y0 >= ScreenRows)
+	const int wholeY0 = top + topRow * scale * FitRows / ScreenRows;
+	const int wholeY1 = top + ((topRow + static_cast<int>(boxH)) * scale * FitRows + ScreenRows - 1) / ScreenRows;
+	if (x1 <= 0 || wholeY1 <= 0 || x0 >= ScreenCols || wholeY0 >= ScreenRows)
 		return true;
-	int col0, row0, col1, row1;
-	BinSpan(x0, y0, x1, y1, col0, row0, col1, row1);
 	uint8_t (*const count)[BinCols] = BinCount[blended ? 1 : 0];
 	const int limit = blended ? BinLimitSeeThrough : BinLimit;
-	for (int row = row0; row <= row1; row++) {
-		for (int col = col0; col <= col1; col++) {
-			if (count[row][col] >= limit) {
-				SpritesRefused++;
-				SpritesRefusedWhy[2]++;
-				return false;
+	int col0 = 0;
+	int col1 = 0;
+	for (int i = 0; i < numParts; i++) {
+		Part &part = parts[i];
+		part.frameY = (topRow + static_cast<int>(part.boxY - boxY)) * scale;
+		part.frameH = static_cast<int>(part.boxH) * scale;
+		const int y0 = top + part.frameY * FitRows / ScreenRows;
+		const int y1 = top + ((part.frameY + part.frameH) * FitRows + ScreenRows - 1) / ScreenRows;
+		BinSpan(x0, y0, x1, y1, col0, part.row0, col1, part.row1);
+		// (the two parts can share a row of squares: each must have room for both)
+		for (int row = part.row0; row <= part.row1; row++) {
+			for (int col = col0; col <= col1; col++) {
+				if (count[row][col] + numParts > limit) {
+					SpritesRefused++;
+					SpritesRefusedWhy[2]++;
+					return false;
+				}
 			}
 		}
 	}
 	// a picture not kept: made where no frame still waiting shows anything
-	if (cell < 0) {
-		const int span = boxW <= SpriteMaxSmall && boxH <= SpriteMaxSmall ? 1 : (boxW <= SpriteMaxSmall ? 2 : 4);
-		cell = SpriteRoom(span);
-		if (cell < 0) {
+	for (int i = 0; i < numParts; i++) {
+		Part &part = parts[i];
+		if (part.cell >= 0)
+			continue;
+		const int span = boxW <= SpriteMaxSmall && part.boxH <= SpriteMaxSmall ? 1 : (boxW <= SpriteMaxSmall ? 2 : 4);
+		part.cell = SpriteRoom(span);
+		if (part.cell < 0) {
 			SpritesRefused++;
 			SpritesRefusedWhy[3]++;
 			return false;
 		}
-		DecodeSprite(pixelData, pixelDataSize, width, height, trn, boxX, boxY, span);
+		const int cell = part.cell;
+		DecodeSprite(pixelData, pixelDataSize, width, height, trn, boxX, part.boxY, part.boxH, span);
 		const int cellX = (cell >> 2) % (SpriteAtlasSize / SpriteCell);
 		const int cellY = (cell >> 2) / (SpriteAtlasSize / SpriteCell);
 		const uint32_t base = ((SpreadBits[cellY] | (SpreadBits[cellX] << 1)) << 14) + static_cast<uint32_t>(cell & 3) * SpriteQuarter * SpriteQuarter;
 		sq_cpy(static_cast<uint8_t *>(SpriteAtlas) + base, SpriteScratch, static_cast<size_t>(span) * SpriteQuarter * SpriteQuarter);
 		SpriteCache[cell] = { pixelData, keyTrn, second, static_cast<uint16_t>(width), static_cast<uint16_t>(height), FloorFrame,
-			static_cast<uint16_t>(boxX), static_cast<uint16_t>(boxY), static_cast<uint16_t>(boxW), static_cast<uint16_t>(boxH), static_cast<uint8_t>(span) };
+			static_cast<uint16_t>(boxX), static_cast<uint16_t>(part.boxY), static_cast<uint16_t>(boxW), static_cast<uint16_t>(part.boxH), static_cast<uint8_t>(span),
+			static_cast<uint8_t>(numParts == 2 ? i + 1 : 0) };
 		for (int q = cell; q < cell + span; q++)
 			QuarterOwner[q] = static_cast<int16_t>(cell);
 		const unsigned bucket = SpriteBucketOf(pixelData, keyTrn);
 		SpriteNext[cell] = SpriteBucket[bucket];
 		SpriteBucket[bucket] = static_cast<int16_t>(cell);
 		SpritesMade++;
+		if (numParts == 2 && ChipTestRun)
+			std::printf("SPRITE in two: %ux%u, %s part %u rows%s\n", boxW, boxH, i == 0 ? "top" : "bottom", part.boxH, blended ? ", see-through" : "");
 	}
-	SpriteCache[cell].usedInFrame = FloorFrame;
 	ChipSpriteStampKey = stamp;
 	SpritesStamped += stamp ? 1 : 0;
-	for (int row = row0; row <= row1; row++) {
-		for (int col = col0; col <= col1; col++)
-			count[row][col]++;
-	}
 	WallOrder++;
-	NumBlendedSprites += blended ? 1 : 0;
-	SpriteQuads[NumSpriteQuads++] = { static_cast<int16_t>(frameX), static_cast<int16_t>(frameY), static_cast<int16_t>(frameW), static_cast<int16_t>(frameH),
-		static_cast<uint8_t>(boxW), static_cast<uint8_t>(boxH), static_cast<uint8_t>(cell), blended, static_cast<uint16_t>(WallOrder), static_cast<uint8_t>(light) };
+	for (int i = 0; i < numParts; i++) {
+		const Part &part = parts[i];
+		SpriteCache[part.cell].usedInFrame = FloorFrame;
+		for (int row = part.row0; row <= part.row1; row++) {
+			for (int col = col0; col <= col1; col++)
+				count[row][col]++;
+		}
+		NumBlendedSprites += blended ? 1 : 0;
+		SpriteQuads[NumSpriteQuads++] = { static_cast<int16_t>(frameX), static_cast<int16_t>(part.frameY), static_cast<int16_t>(frameW), static_cast<int16_t>(part.frameH),
+			static_cast<uint8_t>(boxW), static_cast<uint8_t>(part.boxH), static_cast<uint8_t>(part.cell), blended, static_cast<uint16_t>(WallOrder), static_cast<uint8_t>(light) };
+	}
 	return true;
 }
 

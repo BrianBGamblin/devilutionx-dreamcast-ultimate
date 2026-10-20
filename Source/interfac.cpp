@@ -39,6 +39,7 @@
 #include "engine/load_cel.hpp"
 #include "engine/load_clx.hpp"
 #include "engine/palette.h"
+#include "engine/path.h"
 #include "engine/render/clx_render.hpp"
 #include "engine/render/primitive_render.hpp"
 #ifdef __DREAMCAST__
@@ -832,6 +833,33 @@ void TestToughHero(int spellSet)
 	// (-1: the hero dies, as to a monster)
 	if (spellSet == -1) {
 		StartPlayerKill(*MyPlayer, DeathReason::MonsterOrTrap);
+		return;
+	}
+	// (-2, -3, ...: the hero stands at the first, second, ... arch of the level, see-through as he passes)
+	if (spellSet <= -2) {
+		int left = -spellSet - 2;
+		std::optional<Point> arch;
+		for (int y = 0; y < MAXDUNY && !arch; y++) {
+			for (int x = 0; x < MAXDUNX && !arch; x++) {
+				if (dSpecial[x][y] != 0 && left-- == 0)
+					arch = Point { x, y };
+			}
+		}
+		Player &player = *MyPlayer;
+		const std::optional<Point> to = arch ? FindClosestValidPosition([&player](Point target) { return PosOkPlayer(player, target); }, *arch, 0, 5) : std::nullopt;
+		std::printf("ARCH %d: %s %d,%d\n", -spellSet - 1, to ? "hero at" : "none", to ? to->x : 0, to ? to->y : 0);
+		if (!to)
+			return;
+		dPlayer[player.position.tile.x][player.position.tile.y] = 0;
+		PlrClrTrans(player.position.tile);
+		player.position.tile = *to;
+		player.position.future = *to;
+		player.position.old = *to;
+		PlrDoTrans(*to);
+		player.occupyTile(*to, false);
+		ChangeLightXY(player.lightId, *to);
+		ChangeVisionXY(player.getId(), *to);
+		ViewPosition = *to;
 		return;
 	}
 	if (spellSet <= 0) {
