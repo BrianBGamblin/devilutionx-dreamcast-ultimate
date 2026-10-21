@@ -1217,38 +1217,70 @@ alignas(32) uint8_t SpriteScratch[SpriteCell * SpriteCell];
  * colours (as LightRgb is to the level's tiles, see FitLight). The tables darken some ramps much
  * faster than the tiles' greys: a barrel's oranges three levels past their palette came out two
  * thirds too bright with the tiles' colour (emulator, cathedral; the hero behind a see-through
- * wall in the crypt the same). Worked out when the picture is made, for the tables of that time
- * (another level's: the tiles' colour again).
+ * wall in the crypt the same). The picture's most used colours are noted when it is made; a
+ * level's colour is fitted when first drawn, and again after LightRgb was (the palette moved: a
+ * door first made while the level faded in had kept the faded palette's black).
  */
-uint32_t SpriteLight[SpriteQuarters][16];
-const uint8_t *SpriteLightTables[SpriteQuarters];
+constexpr int SpriteFitColours = 24;
+struct SpriteFit {
+	uint8_t colour[SpriteFitColours];
+	uint16_t count[SpriteFitColours];
+	uint8_t numColours;
+	/** Of the levels, those fitted since LightRgb was worked out the time `computed` counts. */
+	uint16_t levelsDone;
+	uint32_t computed;
+	uint32_t rgb[16];
+};
+SpriteFit SpriteFits[SpriteQuarters];
 
-/** SpriteLight for the picture just made in SpriteScratch, `span` quarters of it. */
-void FitSpriteLight(int cell, int span)
+/** Notes the most used colours of the picture just made in SpriteScratch, `span` quarters of it. */
+void NoteSpriteColours(int cell, int span)
 {
-	SpriteLightTables[cell] = nullptr;
-	if (LightTablesNow == nullptr)
-		return;
+	SpriteFit &fit = SpriteFits[cell];
 	uint16_t count[256] = {};
 	const size_t texels = static_cast<size_t>(span) * SpriteQuarter * SpriteQuarter;
 	for (size_t i = 0; i < texels; i++)
 		count[SpriteScratch[i]]++;
-	uint8_t used[256];
-	int numUsed = 0;
+	// (black and the key colour left out: black stays black, the key is not drawn)
+	int n = 0;
 	for (int c = 1; c < 255; c++) {
-		if (count[c] != 0)
-			used[numUsed++] = static_cast<uint8_t>(c);
+		if (count[c] == 0)
+			continue;
+		int at = n < SpriteFitColours ? n : SpriteFitColours - 1;
+		if (n == SpriteFitColours && fit.count[at] >= count[c])
+			continue;
+		while (at > 0 && fit.count[at - 1] < count[c]) {
+			fit.colour[at] = fit.colour[at - 1];
+			fit.count[at] = fit.count[at - 1];
+			at--;
+		}
+		fit.colour[at] = static_cast<uint8_t>(c);
+		fit.count[at] = count[c];
+		if (n < SpriteFitColours)
+			n++;
 	}
-	if (numUsed == 0)
-		return;
-	for (int level = 0; level < 16; level++) {
+	fit.numColours = static_cast<uint8_t>(n);
+	fit.levelsDone = 0;
+}
+
+/** The colour a kept picture is drawn with at that light level (see SpriteFit). */
+uint32_t SpriteLightRgb(int cell, int level)
+{
+	SpriteFit &fit = SpriteFits[cell];
+	if (fit.numColours == 0 || LightTablesNow == nullptr)
+		return LightRgb[level];
+	if (fit.computed != LightComputed) {
+		fit.computed = LightComputed;
+		fit.levelsDone = 0;
+	}
+	if ((fit.levelsDone >> level & 1) == 0) {
 		const uint8_t *from = LightTablesNow + BankLevel(BankOf(level, false), false) * 256;
 		const uint8_t *to = LightTablesNow + level * 256;
 		float fromFrom[3] = {};
 		float fromTo[3] = {};
-		for (int i = 0; i < numUsed; i++) {
-			const uint8_t c = used[i];
-			const float weight = static_cast<float>(count[c]);
+		for (int i = 0; i < fit.numColours; i++) {
+			const uint8_t c = fit.colour[i];
+			const float weight = static_cast<float>(fit.count[i]);
 			const uint32_t a = paletteArgb[from[c]];
 			const uint32_t b = paletteArgb[to[c]];
 			for (int ch = 0; ch < 3; ch++) {
@@ -1257,14 +1289,19 @@ void FitSpriteLight(int cell, int span)
 				fromTo[ch] += weight * f * static_cast<float>((b >> (16 - 8 * ch)) & 0xFF);
 			}
 		}
-		uint32_t rgb = 0;
-		for (int ch = 0; ch < 3; ch++) {
-			const float gain = fromFrom[ch] > 0.0f ? std::clamp(fromTo[ch] / fromFrom[ch], 0.0f, 1.0f) : 0.0f;
-			rgb |= static_cast<uint32_t>(gain * 255.0f + 0.5f) << (16 - 8 * ch);
+		// (a palette with nothing lit in these colours, as while fading in: the tiles' colour)
+		uint32_t rgb = LightRgb[level];
+		if (fromFrom[0] > 0.0f || fromFrom[1] > 0.0f || fromFrom[2] > 0.0f) {
+			rgb = 0;
+			for (int ch = 0; ch < 3; ch++) {
+				const float gain = fromFrom[ch] > 0.0f ? std::clamp(fromTo[ch] / fromFrom[ch], 0.0f, 1.0f) : 0.0f;
+				rgb |= static_cast<uint32_t>(gain * 255.0f + 0.5f) << (16 - 8 * ch);
+			}
 		}
-		SpriteLight[cell][level] = rgb;
+		fit.rgb[level] = rgb;
+		fit.levelsDone |= static_cast<uint16_t>(1U << level);
 	}
-	SpriteLightTables[cell] = LightTablesNow;
+	return fit.rgb[level];
 }
 /** Test switch (script `X 256`): the game's frame drawn over the whole picture, as before. */
 bool ChipWholeFrame = false;
@@ -1817,7 +1854,7 @@ void SubmitSprites(bool blended)
 		}
 		uint32_t rgb = 0x00FFFFFF;
 		if (lit)
-			rgb = RedNow ? LightRgbRed[q.light] : (SpriteLightTables[q.cell] == LightTablesNow ? SpriteLight[q.cell][q.light] : LightRgb[q.light]);
+			rgb = RedNow ? LightRgbRed[q.light] : SpriteLightRgb(q.cell, q.light);
 		vertex.argb = alpha | rgb;
 		vertex.z = 1.0f + static_cast<float>(q.order) * (1.0f / 4096);
 		const float x0 = place(left + static_cast<float>(q.x) * scaleX) - nudge;
@@ -3117,7 +3154,7 @@ bool ChipSprite(int outX, int outY, int outW, int outH, int x, int y, const uint
 		}
 		const int cell = part.cell;
 		DecodeSprite(pixelData, pixelDataSize, width, height, trn, boxX, part.boxY, part.boxH, span);
-		FitSpriteLight(cell, span);
+		NoteSpriteColours(cell, span);
 		const int cellX = (cell >> 2) % (SpriteAtlasSize / SpriteCell);
 		const int cellY = (cell >> 2) / (SpriteAtlasSize / SpriteCell);
 		const uint32_t base = ((SpreadBits[cellY] | (SpreadBits[cellX] << 1)) << 14) + static_cast<uint32_t>(cell & 3) * SpriteQuarter * SpriteQuarter;
