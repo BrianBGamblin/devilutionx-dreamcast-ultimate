@@ -953,6 +953,8 @@ void DcPreloadHeroAssets();
  * room the next level's largest file needs.
  */
 void DcFreeHeroGraphics();
+/** Test runs: the death animation kept ready is let go, as when main memory runs short. */
+void DcDropDeathStash();
 #endif
 void ResetPlayerGFX(Player &player);
 

@@ -45,6 +45,8 @@ unsigned DcAlwaysLoadedMissing();
 #include <dc/maple/controller.h>
 
 extern "C" {
+// the end of the program's code (linker)
+extern char _etext;
 // kos_fs_iso9660.c
 void dc_cdlog_start(void);
 void dc_cdlog_dump(void);
@@ -124,13 +126,57 @@ int ShowThreadLine(kthread_t *thread, void *)
 	return 0;
 }
 
+// Stalls in play, for the FPS line (a console has no log to show them): the game away from its
+// loop for over a second, and where its thread stood a second in: its place, where that was
+// called from, and the code addresses found further up its stack (tools/addr.py names them).
+constexpr uint64_t StallShownMs = 1000;
+constexpr int StallPlaces = 6;
+kthread_t *volatile StallGameThread = nullptr;
+volatile bool StallTaken = false;
+uint32_t StallAt[StallPlaces];
+uint32_t LastStallMs = 0;
+uint32_t LastStallTicks = 0;
+uint32_t LastStallAt[StallPlaces];
+/** When the game was last seen out of play (a menu, a level loading): a stall within 5 seconds of it is that load's end (a new level's music and first picture), not shown. */
+volatile uint64_t LastOutOfPlayMs = 0;
+constexpr uint64_t AfterLoadMs = 5000;
+
+/** Call with interrupts off. */
+void TakeStallPlace(const kthread_t *thread)
+{
+	StallAt[0] = thread->context.pc;
+	StallAt[1] = thread->context.pr;
+	int depth = 2;
+	const uintptr_t sp = static_cast<uintptr_t>(thread->context.r[15]) & ~3U;
+	uintptr_t top = sp + 2048;
+	if (thread->stack != nullptr && reinterpret_cast<uintptr_t>(thread->stack) + thread->stack_size < top)
+		top = reinterpret_cast<uintptr_t>(thread->stack) + thread->stack_size;
+	if (sp >= 0x8c000000U && top <= 0x8d000000U) {
+		for (uintptr_t p = sp; p < top && depth < StallPlaces; p += 4) {
+			const uint32_t v = *reinterpret_cast<const uint32_t *>(p);
+			if (v >= 0x8c010000U && v < reinterpret_cast<uintptr_t>(&_etext) && (v & 1) == 0 && v != StallAt[depth - 1])
+				StallAt[depth++] = v;
+		}
+	}
+	for (; depth < StallPlaces; depth++)
+		StallAt[depth] = 0;
+}
+
 void *ConsoleWatchdogThread(void *)
 {
 	constexpr uint64_t QuietMs = 90000;
 	for (;;) {
-		thd_sleep(3000);
+		thd_sleep(250);
 		const uint64_t last = LastPollMs;
 		const uint64_t now = timer_ms_gettime64();
+		if (!TestInPlay())
+			LastOutOfPlayMs = now;
+		if (last != 0 && now - last >= StallShownMs && !StallTaken && StallGameThread != nullptr && last >= LastOutOfPlayMs + AfterLoadMs) {
+			const int irq = irq_disable();
+			TakeStallPlace(StallGameThread);
+			irq_restore(irq);
+			StallTaken = true;
+		}
 		if (last == 0 || now - last < QuietMs)
 			continue;
 		const int irq = irq_disable();
@@ -333,6 +379,18 @@ void Load()
 
 } // namespace
 
+bool LastStall(uint32_t &ms, uint32_t &agoMs, const uint32_t *&at)
+{
+	if (LastStallMs == 0)
+		return false;
+	agoMs = SDL_GetTicks() - LastStallTicks;
+	if (agoMs > 60000)
+		return false;
+	ms = LastStallMs;
+	at = LastStallAt;
+	return true;
+}
+
 uint32_t TestGameSeed()
 {
 	return TestSeed;
@@ -454,6 +512,20 @@ void PumpInputScript()
 	{
 		// how long the game was away from its main loop (a load): the wait a player sits through
 		const uint64_t nowMs = timer_ms_gettime64();
+		StallGameThread = thd_get_current();
+		if (!TestInPlay())
+			LastOutOfPlayMs = nowMs;
+		if (StallTaken) {
+			if (TestInPlay() && LastPollMs >= LastOutOfPlayMs + AfterLoadMs) {
+				LastStallMs = static_cast<uint32_t>(nowMs - LastPollMs);
+				LastStallTicks = SDL_GetTicks();
+				std::memcpy(LastStallAt, StallAt, sizeof(LastStallAt));
+				std::printf("STALLAT %u ms: %08lx %08lx %08lx %08lx %08lx %08lx\n", static_cast<unsigned>(LastStallMs), static_cast<unsigned long>(StallAt[0]),
+				    static_cast<unsigned long>(StallAt[1]), static_cast<unsigned long>(StallAt[2]), static_cast<unsigned long>(StallAt[3]),
+				    static_cast<unsigned long>(StallAt[4]), static_cast<unsigned long>(StallAt[5]));
+			}
+			StallTaken = false;
+		}
 		if (!Script.empty() && LastPollMs != 0 && nowMs - LastPollMs > 1500)
 			std::printf("STALL %u ms, back at t=%u\n", static_cast<unsigned>(nowMs - LastPollMs), static_cast<unsigned>(SDL_GetTicks() - StartTicks));
 		// and the short ones in play: a frame that waited for the drive

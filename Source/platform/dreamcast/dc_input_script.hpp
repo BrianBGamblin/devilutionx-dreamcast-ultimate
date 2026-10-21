@@ -58,6 +58,14 @@ namespace devilution {
 namespace dc {
 
 void PumpInputScript();
+/**
+ * The last stall in play (the game away from its loop for over a second) in the last minute: its
+ * length, how long ago, and where the game's thread stood a second in (6 code addresses, 0 for
+ * none). Shown under the FPS figure; false: none.
+ */
+bool LastStall(uint32_t &ms, uint32_t &agoMs, const uint32_t *&at);
+/** Whether a game is being played and no level is loading (its progress screen); defined in interfac.cpp. */
+bool TestInPlay();
 
 /** Test hook for the `l` script command; defined in interfac.cpp, next to the loading code. */
 void TestGotoLevel(int level);

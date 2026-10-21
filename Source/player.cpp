@@ -2483,6 +2483,11 @@ void DcOutOfMemory()
 
 } // namespace
 
+void DcDropDeathStash()
+{
+	DreamcastDeathStash.sprites = std::nullopt;
+}
+
 void DcFreeHeroGraphics()
 {
 	DreamcastDeathStash.sprites = std::nullopt;

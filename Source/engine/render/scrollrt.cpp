@@ -35,6 +35,7 @@
 #include "engine/render/clx_render.hpp"
 #include "engine/render/dun_render.hpp"
 #ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_input_script.hpp"
 #include "platform/dreamcast/dc_perf.hpp"
 #include "platform/dreamcast/dc_video.h"
 #include "utils/palette_blending.hpp"
@@ -2132,6 +2133,19 @@ void DrawFPS(const Surface &out)
 		formatted = { buf, static_cast<std::string_view::size_type>(end - buf) };
 	};
 	DrawString(out, formatted, Point { 8, 8 }, { .flags = UiFlags::ColorRed });
+#ifdef __DREAMCAST__
+	// a stall in the last minute: how long, and where the game stood (to photograph)
+	uint32_t stallMs;
+	uint32_t agoMs;
+	const uint32_t *at;
+	if (dc::LastStall(stallMs, agoMs, at)) {
+		char line[80];
+		std::snprintf(line, sizeof(line), "stall %u ms  %06lx %06lx %06lx %06lx %06lx %06lx", static_cast<unsigned>(stallMs),
+		    static_cast<unsigned long>(at[0] & 0xFFFFFF), static_cast<unsigned long>(at[1] & 0xFFFFFF), static_cast<unsigned long>(at[2] & 0xFFFFFF),
+		    static_cast<unsigned long>(at[3] & 0xFFFFFF), static_cast<unsigned long>(at[4] & 0xFFFFFF), static_cast<unsigned long>(at[5] & 0xFFFFFF));
+		DrawString(out, line, Point { 8, 24 }, { .flags = UiFlags::ColorRed });
+	}
+#endif
 }
 
 /**

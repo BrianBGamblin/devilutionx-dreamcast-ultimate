@@ -40,6 +40,8 @@
 #include "engine/load_clx.hpp"
 #include "engine/palette.h"
 #include "engine/path.h"
+#include "inv.h"
+#include "items.h"
 #include "engine/render/clx_render.hpp"
 #include "engine/render/primitive_render.hpp"
 #ifdef __DREAMCAST__
@@ -825,6 +827,11 @@ bool TestPlaySfx(int id)
 	return false;
 }
 
+bool TestInPlay()
+{
+	return gbRunGame && !IsProgress;
+}
+
 void TestToughHero(int spellSet)
 {
 	// Enough life to stand in a crowd for the length of a benchmark.
@@ -833,6 +840,34 @@ void TestToughHero(int spellSet)
 	// (-1: the hero dies, as to a monster)
 	if (spellSet == -1) {
 		StartPlayerKill(*MyPlayer, DeathReason::MonsterOrTrap);
+		return;
+	}
+	// (-102: the game stops for 2.5 seconds, for the stall line under the FPS figure)
+	if (spellSet == -102) {
+		thd_sleep(2500);
+		return;
+	}
+	// (-100: the death animation kept ready is let go)
+	if (spellSet == -100) {
+		DcDropDeathStash();
+		return;
+	}
+	// (-101: something in every place he wears things, each kind of item its own sound when it drops)
+	if (spellSet == -101) {
+		Player &player = *MyPlayer;
+		const std::pair<inv_body_loc, _item_indexes> Gear[] = {
+			{ INVLOC_HEAD, IDI_SKCROWN }, { INVLOC_RING_LEFT, IDI_INFRARING }, { INVLOC_RING_RIGHT, IDI_TRING },
+			{ INVLOC_AMULET, IDI_OPTAMULET }, { INVLOC_HAND_LEFT, IDI_GRISWOLD }, { INVLOC_HAND_RIGHT, IDI_WARRSHLD },
+			{ INVLOC_CHEST, IDI_ARMOFVAL },
+		};
+		for (const auto &[place, index] : Gear) {
+			Item item;
+			InitializeItem(item, index);
+			item._iIdentified = true;
+			player.InvBody[place] = item;
+		}
+		CalcPlrInv(player, true);
+		std::printf("GEAR on, graphic %d\n", player._pgfxnum);
 		return;
 	}
 	// (-2, -3, ...: the hero stands at the first, second, ... arch of the level, see-through as he passes)
