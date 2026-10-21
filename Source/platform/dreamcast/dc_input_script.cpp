@@ -89,6 +89,10 @@ bool Loaded = false;
 Uint32 StartTicks = 0;
 volatile uint64_t LastPollMs = 0;
 bool TestHeapProbe = false;
+// what the frame shows, stamped on it for screenshots (TestMarks): the spot the hero was last
+// placed at (script `i -2..`), and the chip parts given by the last `X`
+int MarkSpot = 0;
+int MarkParts = 0;
 uint32_t TestSeed = 0;
 // `f` command in progress: frame count and time at its start, and when it ends (0 = none)
 uint32_t FpsStartFrames = 0;
@@ -378,6 +382,20 @@ void Load()
 }
 
 } // namespace
+
+void TestNextSpot()
+{
+	MarkSpot++;
+}
+
+bool TestMarks(int &spot, int &parts)
+{
+	if (Script.empty() || MarkSpot == 0)
+		return false;
+	spot = MarkSpot;
+	parts = MarkParts;
+	return true;
+}
 
 bool LastStall(uint32_t &ms, uint32_t &agoMs, const uint32_t *&at)
 {
@@ -754,6 +772,7 @@ void PumpInputScript()
 			TestRevealMap(entry.code);
 			entry.done = true;
 		} else if (entry.type == 'X') {
+			MarkParts = entry.code;
 			// chip parts while playing (not `W`: that is the third controller): 1 walls by the processor, 2 floor too, 4 the frame copied whole, 32 videos the old way, 64 fitted pictures placed as on disc 10, 128 no solid list (everything punch-through), 256 the frame over the whole picture, 512 sprites by the processor, 1024 lighting through the tables
 			SetChipWallsWanted((entry.code & 1) == 0);
 			SetChipFloorWanted((entry.code & 2) == 0);

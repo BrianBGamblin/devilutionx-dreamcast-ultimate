@@ -910,6 +910,7 @@ void TestToughHero(int spellSet)
 		ChangeLightXY(player.lightId, *to);
 		ChangeVisionXY(player.getId(), *to);
 		ViewPosition = *to;
+		TestNextSpot();
 		return;
 	}
 	if (spellSet <= 0) {

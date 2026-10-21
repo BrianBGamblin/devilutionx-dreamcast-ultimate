@@ -64,6 +64,10 @@ void PumpInputScript();
  * none). Shown under the FPS figure; false: none.
  */
 bool LastStall(uint32_t &ms, uint32_t &agoMs, const uint32_t *&at);
+/** Test runs: the hero was placed at another spot (script `i -2..`). */
+void TestNextSpot();
+/** Test runs, once a spot was set: the spot's number and the last `X` code, stamped in the frame's top right corner for screenshots (tools/spot_ab.py). */
+bool TestMarks(int &spot, int &parts);
 /** Whether a game is being played and no level is loading (its progress screen); defined in interfac.cpp. */
 bool TestInPlay();
 

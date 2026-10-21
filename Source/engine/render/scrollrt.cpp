@@ -35,6 +35,7 @@
 #include "engine/render/clx_render.hpp"
 #include "engine/render/dun_render.hpp"
 #ifdef __DREAMCAST__
+#include "engine/render/primitive_render.hpp"
 #include "platform/dreamcast/dc_input_script.hpp"
 #include "platform/dreamcast/dc_perf.hpp"
 #include "platform/dreamcast/dc_video.h"
@@ -2144,6 +2145,23 @@ void DrawFPS(const Surface &out)
 		    static_cast<unsigned long>(at[0] & 0xFFFFFF), static_cast<unsigned long>(at[1] & 0xFFFFFF), static_cast<unsigned long>(at[2] & 0xFFFFFF),
 		    static_cast<unsigned long>(at[3] & 0xFFFFFF), static_cast<unsigned long>(at[4] & 0xFFFFFF), static_cast<unsigned long>(at[5] & 0xFFFFFF));
 		DrawString(out, line, Point { 8, 24 }, { .flags = UiFlags::ColorRed });
+	}
+	// test runs: the spot's number in 8 squares (lowest bit right) and, right of them, the
+	// processor drawing (white: 240, the first of the greys) or the chip (black); not 255, the
+	// key colour, where the chip's picture shows through
+	int spot;
+	int parts;
+	if (dc::TestMarks(spot, parts)) {
+		const int right = out.w() - 12;
+		static int told = 0;
+		if (told != spot) {
+			told = spot;
+			std::printf("MARKS spot %d parts %d at x %d, frame %dx%d\n", spot, parts, right, out.w(), out.h());
+		}
+		FillRect(out, right - 9 * 10, 2, 10 * 10, 12, 0);
+		for (int bit = 0; bit < 8; bit++)
+			FillRect(out, right - (bit + 1) * 10 - 10, 4, 8, 8, (spot >> bit & 1) != 0 ? PAL16_GRAY : 0);
+		FillRect(out, right, 4, 8, 8, parts != 0 ? PAL16_GRAY : 0);
 	}
 #endif
 }
