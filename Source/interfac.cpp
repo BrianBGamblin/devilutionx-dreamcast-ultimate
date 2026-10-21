@@ -42,6 +42,7 @@
 #include "engine/path.h"
 #include "inv.h"
 #include "items.h"
+#include "objects.h"
 #include "engine/render/clx_render.hpp"
 #include "engine/render/primitive_render.hpp"
 #ifdef __DREAMCAST__
@@ -870,19 +871,33 @@ void TestToughHero(int spellSet)
 		std::printf("GEAR on, graphic %d\n", player._pgfxnum);
 		return;
 	}
-	// (-2, -3, ...: the hero stands at the first, second, ... arch of the level, see-through as he passes)
+	// (-2 to -9: the hero stands at one of 8 arches spread over the level, see-through as he
+	// passes; -200 to -207: at one of 8 doors)
 	if (spellSet <= -2) {
-		int left = -spellSet - 2;
-		std::optional<Point> arch;
-		for (int y = 0; y < MAXDUNY && !arch; y++) {
-			for (int x = 0; x < MAXDUNX && !arch; x++) {
-				if (dSpecial[x][y] != 0 && left-- == 0)
-					arch = Point { x, y };
+		const bool door = spellSet <= -200;
+		const int which = door ? -spellSet - 200 : -spellSet - 2;
+		std::vector<Point> spots;
+		if (door) {
+			for (int i = 0; i < ActiveObjectCount; i++) {
+				const Object &object = Objects[ActiveObjects[i]];
+				if (object.isDoor())
+					spots.push_back(object.position);
+			}
+		} else {
+			for (int y = 0; y < MAXDUNY; y++) {
+				for (int x = 0; x < MAXDUNX; x++) {
+					if (dSpecial[x][y] != 0)
+						spots.push_back(Point { x, y });
+				}
 			}
 		}
+		std::optional<Point> to;
 		Player &player = *MyPlayer;
-		const std::optional<Point> to = arch ? FindClosestValidPosition([&player](Point target) { return PosOkPlayer(player, target); }, *arch, 0, 5) : std::nullopt;
-		std::printf("ARCH %d: %s %d,%d\n", -spellSet - 1, to ? "hero at" : "none", to ? to->x : 0, to ? to->y : 0);
+		if (!spots.empty()) {
+			const Point spot = spots[(door ? static_cast<size_t>(which) : static_cast<size_t>(which) * spots.size() / 8) % spots.size()];
+			to = FindClosestValidPosition([&player](Point target) { return PosOkPlayer(player, target); }, spot, 0, 5);
+		}
+		std::printf("%s %d of %u: %s %d,%d\n", door ? "DOOR" : "ARCH", which + 1, static_cast<unsigned>(spots.size()), to ? "hero at" : "none", to ? to->x : 0, to ? to->y : 0);
 		if (!to)
 			return;
 		dPlayer[player.position.tile.x][player.position.tile.y] = 0;
