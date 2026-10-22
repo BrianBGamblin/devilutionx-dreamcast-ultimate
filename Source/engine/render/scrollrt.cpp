@@ -2139,12 +2139,22 @@ void DrawFPS(const Surface &out)
 	uint32_t stallMs;
 	uint32_t agoMs;
 	const uint32_t *at;
-	if (dc::LastStall(stallMs, agoMs, at)) {
-		char line[80];
-		std::snprintf(line, sizeof(line), "stall %u ms  %06lx %06lx %06lx %06lx %06lx %06lx", static_cast<unsigned>(stallMs),
+	const char *wait;
+	if (dc::LastStall(stallMs, agoMs, at, wait)) {
+		// Above the panel on black, clear of the meter: what the game waited for in words, then
+		// where (on disc 15 one line of small numbers under the figure, half under the meter,
+		// was not readable in a phone's picture of the television).
+		char line[2][80];
+		std::snprintf(line[0], sizeof(line[0]), "stall %u ms: %s", static_cast<unsigned>(stallMs), wait);
+		std::snprintf(line[1], sizeof(line[1]), "%06lx %06lx %06lx %06lx %06lx %06lx",
 		    static_cast<unsigned long>(at[0] & 0xFFFFFF), static_cast<unsigned long>(at[1] & 0xFFFFFF), static_cast<unsigned long>(at[2] & 0xFFFFFF),
 		    static_cast<unsigned long>(at[3] & 0xFFFFFF), static_cast<unsigned long>(at[4] & 0xFFFFFF), static_cast<unsigned long>(at[5] & 0xFFFFFF));
-		DrawString(out, line, Point { 8, 24 }, { .flags = UiFlags::ColorRed });
+		const int top = out.h() - 128 - 2 * 16 - 8;
+		for (int i = 0; i < 2; i++) {
+			const int width = GetLineWidth(line[i]) + 8;
+			FillRect(out, 8, top + i * 16, width, 16, 0);
+			DrawString(out, line[i], Point { 12, top + i * 16 + 2 }, { .flags = UiFlags::ColorRed });
+		}
 	}
 	// test runs: the spot's number in 8 squares (lowest bit right) and, right of them, the
 	// processor drawing (white: 240, the first of the greys) or the chip (black); not 255, the

@@ -54,6 +54,11 @@ void DcPauseBackgroundSounds();
 void DcResumeBackgroundSounds();
 /** Sounds fetched in the background so far, and how many of them came too late to be played; the most its thread has used of its stack. */
 void DcBackgroundSoundStats(unsigned *loads, unsigned *late, unsigned *stackPeak);
+/**
+ * Effects since start-up, for the meter: asked for, started at once, not started because the same
+ * one was still playing (as in the original), sent to be loaded, and loaded too late to play.
+ */
+void DcSfxCounts(unsigned *asked, unsigned *started, unsigned *busy, unsigned *loads, unsigned *late);
 /** How many of the effects meant to be loaded all the time are not. */
 unsigned DcAlwaysLoadedMissing();
 #endif

@@ -61,9 +61,11 @@ void PumpInputScript();
 /**
  * The last stall in play (the game away from its loop for over a second) in the last minute: its
  * length, how long ago, and where the game's thread stood a second in (6 code addresses, 0 for
- * none). Shown under the FPS figure; false: none.
+ * none), and what it waited for in words. Shown over the view; false: none.
  */
-bool LastStall(uint32_t &ms, uint32_t &agoMs, const uint32_t *&at);
+bool LastStall(uint32_t &ms, uint32_t &agoMs, const uint32_t *&at, const char *&wait);
+/** A name for a lock or the like, shown when the game's thread is found waiting on it in a stall. */
+void NameWaitObject(const void *obj, const char *name);
 /** Test runs: the hero was placed at another spot (script `i -2..`). */
 void TestNextSpot();
 /** Test runs, once a spot was set: the spot's number and the last `X` code, stamped in the frame's top right corner for screenshots (tools/spot_ab.py). */

@@ -17,7 +17,9 @@
 #include <arch/timer.h>
 #include <dc/perfctr.h>
 
+#include "dc_aica_voices.hpp"
 #include "dc_stream_buffer.hpp"
+#include "effects.h"
 #include "dc_vram_heap.hpp"
 #include "engine/palette.h"
 #include "engine/point.hpp"
@@ -340,6 +342,15 @@ void RenderMeter(const Surface &out)
 	    stall10(DrawPart::Cells) + stall10(DrawPart::WallPaint) + stall10(DrawPart::WallKey) + stall10(DrawPart::TileMake), spriteStall, stall10(DrawPart::Upload),
 	    otherStall, FrameStallShown / 20000);
 	DrawString(out, text, Point { Left, Top + rows + 2 + RowHeight * 3 }, { .flags = UiFlags::ColorWhite });
+	// Effects since start-up: asked for, started at once, not started for still playing, sent to
+	// be loaded (late ones not played), and the chip's voices taken from a sound still playing.
+	unsigned asked, started, busy, loads, lateFx;
+	DcSfxCounts(&asked, &started, &busy, &loads, &lateFx);
+	unsigned voicesBusy, plays, stolen, loaded, refused, soundKb, soundFreeKb;
+	ChipVoicesStats(&voicesBusy, &plays, &stolen, &loaded, &refused, &soundKb, &soundFreeKb);
+	std::snprintf(text, sizeof(text), "fx asked %u now %u busy %u load %u late %u  chip %u stolen %u",
+	    asked, started, busy, loads, lateFx, plays, stolen);
+	DrawString(out, text, Point { Left, Top + rows + 2 + RowHeight * 4 }, { .flags = UiFlags::ColorWhite });
 	if (SDL_GetTicks() - lastGapLook > 5000) {
 		lastGapLook = SDL_GetTicks();
 		worstGapMs = 0;
@@ -348,7 +359,7 @@ void RenderMeter(const Surface &out)
 }
 
 /** The screen's top rows with the meter in them, the key colour where it draws nothing. */
-constexpr int MeterRows = Top + static_cast<int>(NumSections + 1) * RowHeight + 2 + 4 * RowHeight + 4;
+constexpr int MeterRows = Top + static_cast<int>(NumSections + 1) * RowHeight + 2 + 5 * RowHeight + 4;
 OwnedSurface *MeterCache = nullptr;
 /** Per row of the cache: the first and last column the meter draws in (first > last: none). */
 /**

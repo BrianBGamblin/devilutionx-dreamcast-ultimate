@@ -4,6 +4,7 @@
  * Implementation of functions for loading and playing sounds.
  */
 #ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_input_script.hpp"
 #include "platform/dreamcast/dc_stream_buffer.hpp"
 #endif
 #include "effects.h"
@@ -275,6 +276,10 @@ TSFX *PendingStreamSfx = nullptr;
 bool BackgroundLoadsPaused = false;
 unsigned SfxBackgroundLoads = 0;
 unsigned SfxBackgroundLate = 0;
+unsigned SfxAsked = 0;
+unsigned SfxStarted = 0;
+unsigned SfxBusy = 0;
+unsigned SfxLoadsAsked = 0;
 
 /** How much of its stack the loading thread has used at most (its unused part keeps a pattern). */
 size_t SfxLoadStackPeak()
@@ -348,6 +353,7 @@ void StartSfxLoadThread()
 {
 	if (SfxLoadThreadHandle != nullptr)
 		return;
+	dc::NameWaitObject(&SfxLoadMutex, "sound loads");
 	kthread_attr_t attr {};
 	// Opening a FLAC speech file takes 79 KB of it (measured: the SFXBG line of a test run);
 	// with 64 KB the console restarted without a word.
@@ -516,7 +522,13 @@ void PlaySfxPriv(TSFX *pSFX, bool loc, Point position)
 		return;
 	}
 
+#ifdef __DREAMCAST__
+	SfxAsked++;
+#endif
 	if ((pSFX->bFlags & (sfx_STREAM | sfx_MISC)) == 0 && pSFX->pSnd != nullptr && pSFX->pSnd->isPlaying()) {
+#ifdef __DREAMCAST__
+		SfxBusy++;
+#endif
 		return;
 	}
 
@@ -537,6 +549,7 @@ void PlaySfxPriv(TSFX *pSFX, bool loc, Point position)
 
 #ifdef __DREAMCAST__
 	if (pSFX->pSnd == nullptr && LoadsInBackground()) {
+		SfxLoadsAsked++;
 		RequestSfxLoad(pSFX, /*stream=*/false, lVolume, lPan, userVolume);
 		return;
 	}
@@ -550,6 +563,9 @@ void PlaySfxPriv(TSFX *pSFX, bool loc, Point position)
 	if (pSFX->pSnd == nullptr || !pSFX->pSnd->DSB.IsLoaded())
 		return;
 
+#ifdef __DREAMCAST__
+	SfxStarted++;
+#endif
 	snd_play_snd(pSFX->pSnd.get(), lVolume, lPan, userVolume);
 }
 
@@ -868,6 +884,15 @@ void DcBackgroundSoundStats(unsigned *loads, unsigned *late, unsigned *stackPeak
 	*loads = SfxBackgroundLoads;
 	*late = SfxBackgroundLate;
 	*stackPeak = static_cast<unsigned>(SfxLoadStackPeak());
+}
+
+void DcSfxCounts(unsigned *asked, unsigned *started, unsigned *busy, unsigned *loads, unsigned *late)
+{
+	*asked = SfxAsked;
+	*started = SfxStarted;
+	*busy = SfxBusy;
+	*loads = SfxLoadsAsked;
+	*late = SfxBackgroundLate;
 }
 
 unsigned DcAlwaysLoadedMissing()

@@ -2267,6 +2267,12 @@ void DcPreloadSoundsOfHero(const Player &player)
 // 2.5 and 3 MB here, level 24 still took them and ended 0.25 MB from the top).
 constexpr size_t RoomForAnimation = 3 * 1024 * 1024;
 constexpr size_t RoomForSpellGraphics = 3584 * 1024;
+/**
+ * The death animation (about 160 KB) asks for less: on Hellfire's deepest levels it was left out
+ * at 2.3-2.75 MB spare, and a death there read it from the disc. It is the first thing let go
+ * when main memory runs short (DcOutOfMemory), so the fights still get the room.
+ */
+constexpr size_t RoomForDeathStash = 1536 * 1024;
 
 /**
  * The animations this hero has used since the game started (casting, block), each only if
@@ -2356,7 +2362,7 @@ void DcPreloadAssetsOfHero(Player &player)
 		GetPlayerGraphicsPath(spriteData.classPath.c_str(), std::string_view(prefixBuf, 3), "dt", name);
 		if (!IsLocalCoopActive() && !DreamcastDeathStash.sprites) {
 			const size_t spare = dc::MainMemorySpare();
-			if (spare >= RoomForAnimation) {
+			if (spare >= RoomForDeathStash) {
 				std::memcpy(DreamcastDeathStash.name, name, sizeof(name));
 				DreamcastDeathStash.sprites = LoadCl2Sheet(name, GetPlayerSpriteWidth(cls, player_graphic::Death, PlayerWeaponGraphic::Unarmed));
 			}

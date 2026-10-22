@@ -1784,3 +1784,8 @@ void fs_iso9660_shutdown(void) {
 
     nmmgr_handler_remove(&vh.nmmgr);
 }
+
+/* DevilutionX Dreamcast: the disc driver's locks, for the stall line's names (dc_input_script.cpp). */
+const void *dc_iso_lock(int which) {
+    return which == 0 ? (const void *)&cache_mutex : which == 1 ? (const void *)&fh_mutex : (const void *)&dc_path_mutex;
+}

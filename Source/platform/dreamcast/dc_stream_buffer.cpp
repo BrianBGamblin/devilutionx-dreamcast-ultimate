@@ -16,6 +16,7 @@
 #include <kos/mutex.h>
 #include <kos/thread.h>
 
+#include "dc_input_script.hpp"
 #include "dc_vram_heap.hpp"
 
 namespace devilution {
@@ -31,13 +32,16 @@ struct ReadAhead {
 	size_t capacity;
 
 	uint8_t *ring = nullptr;
-	bool inUse = false;
+	/** From the stream's opening until its reader thread has let go of everything (Close does not wait for that). */
+	volatile bool inUse = false;
 
 	SDL_RWops *inner = nullptr;
 	/** Guards the ring and the positions. Never held across a drive read. */
 	mutex_t stateMutex = MUTEX_INITIALIZER;
-	/** Held by the reader thread while it reads from the drive, and by a seek. */
+	/** Held by the reader thread while it reads from the drive. */
 	mutex_t ioMutex = MUTEX_INITIALIZER;
+	/** Where a seek wants the drive to go next (-1: nowhere): the reader moves it, so a seek does not wait for a drive read. */
+	int64_t pendingSeek = -1;
 	kthread_t *thread = nullptr;
 	volatile bool quit = false;
 	/** About to be closed (AbandonReadAhead): seeks and reads no longer wait for the drive. */
@@ -58,9 +62,12 @@ struct ReadAhead {
 };
 
 ReadAhead Buffers[] = {
-	// Music: about 2 s of the stereo tracks, 4 s of the mono ones. Speech: 2 s or more.
+	// Music: about 2 s of the stereo tracks, 4 s of the mono ones. Speech: 2 s or more, two of
+	// them: a speech line stopped for the next one (the hero's cry at every hit he takes) is still
+	// being let go of by its reader while the next one starts.
 	{ "music", 192 * 1024 },
 	{ "speech", 64 * 1024 },
+	{ "speech2", 64 * 1024 },
 };
 
 unsigned Waits = 0;
@@ -81,6 +88,8 @@ void *ReaderThread(void *param)
 	bool filling = true;
 	while (!ra->quit) {
 		mutex_lock(&ra->stateMutex);
+		const int64_t seekTo = ra->pendingSeek;
+		ra->pendingSeek = -1;
 		const size_t room = ra->capacity - ra->count;
 		const bool more = ra->fetchPos < ra->fileSize;
 		const uint32_t generation = ra->generation;
@@ -97,6 +106,13 @@ void *ReaderThread(void *param)
 		else
 			want &= ~static_cast<size_t>(2047);
 		mutex_unlock(&ra->stateMutex);
+		if (seekTo >= 0) {
+			mutex_lock(&ra->ioMutex);
+			SDL_RWseek(ra->inner, static_cast<int>(seekTo), RW_SEEK_SET);
+			mutex_unlock(&ra->ioMutex);
+			filling = true;
+			continue;
+		}
 		if (!more || want == 0)
 			filling = false;
 		if (!filling) {
@@ -124,6 +140,11 @@ void *ReaderThread(void *param)
 		}
 		mutex_unlock(&ra->stateMutex);
 	}
+	// (Close no longer waits for this thread: it lets go of the file and the ring itself)
+	SDL_RWclose(ra->inner);
+	ra->inner = nullptr;
+	ra->thread = nullptr;
+	ra->inUse = false;
 	return nullptr;
 }
 
@@ -227,22 +248,19 @@ int Seek(SDL_RWops *context, int offset, int whence)
 		mutex_unlock(&ra->stateMutex);
 		return static_cast<int>(target);
 	}
-	// Elsewhere (a loop back to the start): drop the ring and move the drive's position.
-	ra->generation++;
-	mutex_unlock(&ra->stateMutex);
-
-	mutex_lock(&ra->ioMutex);
-	mutex_lock(&ra->stateMutex);
+	// Elsewhere (a loop back to the start): drop the ring, and the reader moves the drive's
+	// position before its next read. (Waiting here for a read in flight to finish, as before,
+	// stopped the thread that seeked - the game itself, when it started a speech line again -
+	// for as long as the drive took, seconds on a console busy with other files.)
 	// Whole chunks only, so the drive reads keep going straight into the aligned buffer.
 	const int64_t fetchFrom = target - (target % static_cast<int64_t>(2048));
-	SDL_RWseek(ra->inner, static_cast<int>(fetchFrom), RW_SEEK_SET);
+	ra->pendingSeek = fetchFrom;
 	ra->fetchPos = fetchFrom;
 	ra->readPos = fetchFrom;
 	ra->head = 0;
 	ra->count = 0;
 	ra->generation++;
 	mutex_unlock(&ra->stateMutex);
-	mutex_unlock(&ra->ioMutex);
 
 	// Throw away the bytes between the sector boundary and the target.
 	uint8_t skipped[256];
@@ -263,15 +281,12 @@ int Write(SDL_RWops * /*context*/, const void * /*ptr*/, int /*size*/, int /*num
 
 int Close(SDL_RWops *context)
 {
+	// The reader thread lets go of the file and the ring when it sees `quit`: waiting for it
+	// here waited for its drive read in flight (the game stopped while a speech line was cut
+	// short by the next).
 	ReadAhead *ra = Self(context);
+	ra->abandoned = true;
 	ra->quit = true;
-	if (ra->thread != nullptr) {
-		thd_join(ra->thread, nullptr);
-		ra->thread = nullptr;
-	}
-	SDL_RWclose(ra->inner);
-	ra->inner = nullptr;
-	ra->inUse = false;
 	SDL_FreeRW(context);
 	return 0;
 }
@@ -300,9 +315,18 @@ SDL_RWops *WrapWithReadAhead(SDL_RWops *inner)
 
 	// Music gets the large ring, speech the small one; a second stream of a kind (two
 	// speeches overlapping for a moment) reads the disc directly as before.
-	ReadAhead &ra = Buffers[size >= 1024 * 1024 ? 0 : 1];
-	if (ra.inUse || !Prepare(ra))
+	ReadAhead *chosen = nullptr;
+	if (size >= 1024 * 1024) {
+		chosen = &Buffers[0];
+	} else {
+		for (int i = 1; i < 3 && chosen == nullptr; i++) {
+			if (!Buffers[i].inUse)
+				chosen = &Buffers[i];
+		}
+	}
+	if (chosen == nullptr || chosen->inUse || !Prepare(*chosen))
 		return inner;
+	ReadAhead &ra = *chosen;
 	SDL_RWops *wrapped = SDL_AllocRW();
 	if (wrapped == nullptr)
 		return inner;
@@ -316,6 +340,7 @@ SDL_RWops *WrapWithReadAhead(SDL_RWops *inner)
 	ra.readPos = 0;
 	ra.fetchPos = 0;
 	ra.fileSize = size;
+	ra.pendingSeek = -1;
 	ra.generation++;
 	ra.localPos = 0;
 	ra.localLen = 0;
@@ -332,7 +357,7 @@ SDL_RWops *WrapWithReadAhead(SDL_RWops *inner)
 	// and a reader that has to queue behind it lets the ring run dry.
 	attr.prio = PRIO_DEFAULT - 1;
 	attr.label = ra.label;
-	attr.create_detached = false;
+	attr.create_detached = true;
 	ra.thread = thd_create_ex(&attr, ReaderThread, &ra);
 	if (ra.thread == nullptr) {
 		ra.inUse = false;
@@ -358,15 +383,19 @@ SDL_RWops *WrapWithReadAhead(SDL_RWops *inner)
 
 void AbandonReadAhead(bool music)
 {
-	ReadAhead &ra = Buffers[music ? 0 : 1];
-	if (ra.inUse)
-		ra.abandoned = true;
+	for (int i = music ? 0 : 1; i < (music ? 1 : 3); i++) {
+		if (Buffers[i].inUse)
+			Buffers[i].abandoned = true;
+	}
 }
 
 void InitStreamBuffers()
 {
-	for (ReadAhead &ra : Buffers)
+	for (ReadAhead &ra : Buffers) {
 		Prepare(ra);
+		NameWaitObject(&ra.stateMutex, ra.label);
+		NameWaitObject(&ra.ioMutex, ra.label);
+	}
 }
 
 unsigned StreamBufferWaits()

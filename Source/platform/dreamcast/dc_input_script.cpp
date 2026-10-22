@@ -40,6 +40,7 @@ unsigned DcAlwaysLoadedMissing();
 #include <SDL.h>
 #include <arch/irq.h>
 #include <arch/timer.h>
+#include <kos/mutex.h>
 #include <kos/thread.h>
 #include <dc/maple.h>
 #include <dc/maple/controller.h>
@@ -48,6 +49,7 @@ extern "C" {
 // the end of the program's code (linker)
 extern char _etext;
 // kos_fs_iso9660.c
+const void *dc_iso_lock(int which);
 void dc_cdlog_start(void);
 void dc_cdlog_dump(void);
 // dc_memtrack.c
@@ -141,6 +143,29 @@ uint32_t StallAt[StallPlaces];
 uint32_t LastStallMs = 0;
 uint32_t LastStallTicks = 0;
 uint32_t LastStallAt[StallPlaces];
+/**
+ * What the game's thread was waiting for, in words (a phone's picture of a television does not
+ * keep six small numbers readable: Brian's of disc 15 kept one): the kind of wait as KallistiOS
+ * names it, what it waits on (NameWaitObject, a thread's label, or its address), and who holds
+ * it when it is a lock.
+ */
+char StallWait[48];
+char LastStallWait[48];
+struct WaitName {
+	const void *obj;
+	const char *name;
+};
+WaitName WaitNames[24];
+int NumWaitNames = 0;
+
+const char *WaitObjectName(const void *obj)
+{
+	for (int i = 0; i < NumWaitNames; i++) {
+		if (WaitNames[i].obj == obj)
+			return WaitNames[i].name;
+	}
+	return nullptr;
+}
 /** When the game was last seen out of play (a menu, a level loading): a stall within 5 seconds of it is that load's end (a new level's music and first picture), not shown. */
 volatile uint64_t LastOutOfPlayMs = 0;
 constexpr uint64_t AfterLoadMs = 5000;
@@ -148,9 +173,30 @@ constexpr uint64_t AfterLoadMs = 5000;
 /** Call with interrupts off. */
 void TakeStallPlace(const kthread_t *thread)
 {
+	// the wait, in words
+	const char *kind = thread->wait_msg != nullptr ? thread->wait_msg : (thread->state == STATE_READY || thread->state == STATE_RUNNING ? "busy" : "?");
+	const void *obj = thread->wait_obj;
+	char what[24] = "";
+	if (const char *name = WaitObjectName(obj)) {
+		std::snprintf(what, sizeof(what), "%s", name);
+	} else if (obj != nullptr && std::strcmp(kind, "thd_join") == 0) {
+		std::snprintf(what, sizeof(what), "%s", static_cast<const kthread_t *>(obj)->label);
+	} else if (obj != nullptr && obj != reinterpret_cast<const void *>(0xffffffff)) {
+		std::snprintf(what, sizeof(what), "%06lx", static_cast<unsigned long>(reinterpret_cast<uintptr_t>(obj) & 0xffffff));
+	}
+	char holder[20] = "";
+	if (obj != nullptr && std::strncmp(kind, "mutex_lock", 10) == 0) {
+		const kthread_t *by = static_cast<const mutex_t *>(obj)->holder;
+		if (by != nullptr)
+			std::snprintf(holder, sizeof(holder), " held by %s", by->label);
+	}
+	std::snprintf(StallWait, sizeof(StallWait), "%s %s%s", kind, what, holder);
+	// where: its place, then the code addresses up its stack (a thread switched out waiting
+	// has the same place and return address: one of them)
 	StallAt[0] = thread->context.pc;
-	StallAt[1] = thread->context.pr;
-	int depth = 2;
+	int depth = 1;
+	if (thread->context.pr != thread->context.pc)
+		StallAt[depth++] = thread->context.pr;
 	const uintptr_t sp = static_cast<uintptr_t>(thread->context.r[15]) & ~3U;
 	uintptr_t top = sp + 2048;
 	if (thread->stack != nullptr && reinterpret_cast<uintptr_t>(thread->stack) + thread->stack_size < top)
@@ -199,6 +245,10 @@ void *ConsoleWatchdogThread(void *)
 
 void StartConsoleWatchdog()
 {
+	NameWaitObject(dc_iso_lock(0), "disc cache");
+	NameWaitObject(dc_iso_lock(1), "disc files");
+	NameWaitObject(dc_iso_lock(2), "disc names");
+	NameWaitObject(reinterpret_cast<const void *>(0xffffffff), "sleep");
 	LastPollMs = timer_ms_gettime64();
 	kthread_attr_t attr {};
 	attr.stack_size = 16 * 1024;
@@ -397,7 +447,7 @@ bool TestMarks(int &spot, int &parts)
 	return true;
 }
 
-bool LastStall(uint32_t &ms, uint32_t &agoMs, const uint32_t *&at)
+bool LastStall(uint32_t &ms, uint32_t &agoMs, const uint32_t *&at, const char *&wait)
 {
 	if (LastStallMs == 0)
 		return false;
@@ -406,7 +456,20 @@ bool LastStall(uint32_t &ms, uint32_t &agoMs, const uint32_t *&at)
 		return false;
 	ms = LastStallMs;
 	at = LastStallAt;
+	wait = LastStallWait;
 	return true;
+}
+
+void NameWaitObject(const void *obj, const char *name)
+{
+	for (int i = 0; i < NumWaitNames; i++) {
+		if (WaitNames[i].obj == obj) {
+			WaitNames[i].name = name;
+			return;
+		}
+	}
+	if (NumWaitNames < static_cast<int>(sizeof(WaitNames) / sizeof(WaitNames[0])))
+		WaitNames[NumWaitNames++] = { obj, name };
 }
 
 uint32_t TestGameSeed()
@@ -538,6 +601,8 @@ void PumpInputScript()
 				LastStallMs = static_cast<uint32_t>(nowMs - LastPollMs);
 				LastStallTicks = SDL_GetTicks();
 				std::memcpy(LastStallAt, StallAt, sizeof(LastStallAt));
+				std::memcpy(LastStallWait, StallWait, sizeof(LastStallWait));
+				std::printf("STALLWAIT %s\n", StallWait);
 				std::printf("STALLAT %u ms: %08lx %08lx %08lx %08lx %08lx %08lx\n", static_cast<unsigned>(LastStallMs), static_cast<unsigned long>(StallAt[0]),
 				    static_cast<unsigned long>(StallAt[1]), static_cast<unsigned long>(StallAt[2]), static_cast<unsigned long>(StallAt[3]),
 				    static_cast<unsigned long>(StallAt[4]), static_cast<unsigned long>(StallAt[5]));

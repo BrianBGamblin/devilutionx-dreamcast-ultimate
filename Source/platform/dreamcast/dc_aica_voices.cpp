@@ -9,6 +9,7 @@
 #ifdef __DREAMCAST__
 
 #include "platform/dreamcast/dc_aica_voices.hpp"
+#include "platform/dreamcast/dc_input_script.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -214,6 +215,7 @@ void ChipVoicesInit()
 {
 	if (ChipVoicesDisabled)
 		return;
+	NameWaitObject(&Lock, "sound chip");
 	mutex_lock(&Lock);
 	snd_mem_init(PoolStart);
 	std::memset(Sounds, 0, sizeof(Sounds));
@@ -374,9 +376,14 @@ void ChipSoundPlay(int handle, int attenuation, int pan, bool loop)
 	}
 	const Sound &sound = Sounds[index];
 	const uint64_t now = NowMs();
+	// A voice that is off first, then one whose sound has ended (its key bit still set)
 	int chosen = -1;
 	for (int v = 0; v < NumVoices && chosen < 0; v++) {
-		if (!Voices[v].keyed || now >= Voices[v].endMs)
+		if (!Voices[v].keyed)
+			chosen = v;
+	}
+	for (int v = 0; v < NumVoices && chosen < 0; v++) {
+		if (now >= Voices[v].endMs)
 			chosen = v;
 	}
 	if (chosen < 0) {
@@ -396,6 +403,14 @@ void ChipSoundPlay(int handle, int attenuation, int pan, bool loop)
 		const BusLock bus;
 		LetGoOfFinished(now);
 		Put(channel, 0, voice.control | 0x8000); // this voice off first
+		// The chip looks at the key bits once a sample (22.7 us): an off and an on inside one
+		// sample are, to a voice still on, no change at all, and it does not start again. The
+		// writes below took less than that, so on a console the first sound after a quiet
+		// spell (its voice's last sound over but its key never let go) was often not heard:
+		// a sarcophagus opened while exploring, the first swing of a fight (Brian, disc 15).
+		// Emulators apply each write at once. Two samples' wait from the off reaching the chip.
+		WaitBus();
+		const uint64_t offAt = timer_us_gettime64();
 		Put(channel, 8, 0);                       // loop start
 		Put(channel, 12, sound.frames & 0xffff);  // end
 		Put(channel, 24, FrequencyRegister(sound.rate));
@@ -405,6 +420,8 @@ void ChipSoundPlay(int handle, int attenuation, int pan, bool loop)
 		Put(channel, 20, 0x1f);                   // let go at once
 		Put(channel, 4, sound.addr & 0xffff);
 		voice.control = (static_cast<uint32_t>(sound.format) << 7) | (sound.addr >> 16) | (loop ? 0x200U : 0U);
+		WaitBus();
+		while (timer_us_gettime64() - offAt < 50) { }
 		Put(channel, 0, voice.control | 0xc000); // key on, applied
 	}
 	WaitBus();
