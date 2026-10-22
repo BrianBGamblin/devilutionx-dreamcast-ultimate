@@ -709,6 +709,7 @@ void PumpInputScript()
 			if (DcSerialResets != 0)
 				std::printf("SERIAL port set up again after it stopped taking characters: %u times; the last time smr %x brr %x scr %x fsr %x fcr %x fdr %x\n", DcSerialResets,
 				    DcSerialBefore[0], DcSerialBefore[1], DcSerialBefore[2], DcSerialBefore[3], DcSerialBefore[4], DcSerialBefore[5]);
+			std::printf("READERS stack peak %u\n", static_cast<unsigned>(StreamReaderStackPeak()));
 			std::printf("LITTILES hits=%u misses=%u\n", static_cast<unsigned>(LitTileStats.hits), static_cast<unsigned>(LitTileStats.misses));
 			LitTileStats = {};
 			std::printf("RUMBLES %u\n", RumblesSent);

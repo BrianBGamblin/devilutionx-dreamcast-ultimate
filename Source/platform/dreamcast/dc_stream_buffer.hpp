@@ -45,6 +45,8 @@ extern bool TestNoVideoReadAhead;
 
 /** How often the audio thread still had to wait for the drive (a ring ran dry). */
 unsigned StreamBufferWaits();
+/** The most stack any stream reader has used (test runs, MEM line). */
+size_t StreamReaderStackPeak();
 
 } // namespace dc
 } // namespace devilution

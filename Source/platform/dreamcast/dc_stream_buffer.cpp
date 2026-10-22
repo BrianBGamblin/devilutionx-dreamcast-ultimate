@@ -14,6 +14,7 @@
 #include <malloc.h>
 
 #include <kos/mutex.h>
+#include <kos/sem.h>
 #include <kos/thread.h>
 
 #include "dc_input_script.hpp"
@@ -42,7 +43,14 @@ struct ReadAhead {
 	mutex_t ioMutex = MUTEX_INITIALIZER;
 	/** Where a seek wants the drive to go next (-1: nowhere): the reader moves it, so a seek does not wait for a drive read. */
 	int64_t pendingSeek = -1;
+	/**
+	 * The ring's own reader, made once with it: a thread made for each stream and left to end
+	 * by itself (so Close need not wait for its drive read) was freed by KallistiOS's reaper only
+	 * when the busy game let that run; in a co-op fight a dozen of them held 150 KB of the heap
+	 * and broke it into pieces (verify v41: out of memory). It sleeps on `wake` between streams.
+	 */
 	kthread_t *thread = nullptr;
+	semaphore_t wake = SEM_INITIALIZER(0);
 	volatile bool quit = false;
 	/** About to be closed (AbandonReadAhead): seeks and reads no longer wait for the drive. */
 	volatile bool abandoned = false;
@@ -82,9 +90,31 @@ namespace {
  * the load took far longer and the ring still ran dry. An empty ring gets a first 64 KB at
  * once, so a stream starts (or recovers) quickly.
  */
+void ServeStream(ReadAhead *ra);
+
 void *ReaderThread(void *param)
 {
 	auto *ra = static_cast<ReadAhead *>(param);
+	{
+		// (all of the stack but the top, where this function already is: StreamReaderStackPeak)
+		kthread_t *self = thd_get_current();
+		if (self->stack != nullptr && self->stack_size > 2048)
+			std::memset(self->stack, 0xA5, self->stack_size - 2048);
+	}
+	for (;;) {
+		sem_wait(&ra->wake);
+		ServeStream(ra);
+		// (Close does not wait for this: the file and the ring are let go of here)
+		SDL_RWclose(ra->inner);
+		ra->inner = nullptr;
+		ra->inUse = false;
+	}
+	return nullptr;
+}
+
+/** Reads ahead for one stream, until it is closed. */
+void ServeStream(ReadAhead *ra)
+{
 	bool filling = true;
 	while (!ra->quit) {
 		mutex_lock(&ra->stateMutex);
@@ -140,12 +170,6 @@ void *ReaderThread(void *param)
 		}
 		mutex_unlock(&ra->stateMutex);
 	}
-	// (Close no longer waits for this thread: it lets go of the file and the ring itself)
-	SDL_RWclose(ra->inner);
-	ra->inner = nullptr;
-	ra->thread = nullptr;
-	ra->inUse = false;
-	return nullptr;
 }
 
 ReadAhead *Self(SDL_RWops *context)
@@ -281,9 +305,9 @@ int Write(SDL_RWops * /*context*/, const void * /*ptr*/, int /*size*/, int /*num
 
 int Close(SDL_RWops *context)
 {
-	// The reader thread lets go of the file and the ring when it sees `quit`: waiting for it
-	// here waited for its drive read in flight (the game stopped while a speech line was cut
-	// short by the next).
+	// The reader lets go of the file and the ring when it sees `quit`: waiting for it here
+	// waited for its drive read in flight (the game stopped while a speech line was cut short
+	// by the next).
 	ReadAhead *ra = Self(context);
 	ra->abandoned = true;
 	ra->quit = true;
@@ -299,7 +323,17 @@ bool Prepare(ReadAhead &ra)
 		if (ra.ring == nullptr)
 			ra.ring = static_cast<uint8_t *>(memalign(32, ra.capacity));
 	}
-	return ra.ring != nullptr;
+	if (ra.ring != nullptr && ra.thread == nullptr) {
+		kthread_attr_t attr {};
+		attr.stack_size = 16 * 1024;
+		// Above the game (PRIO_DEFAULT): on a console the game uses every millisecond it is
+		// given, and a reader that has to queue behind it lets the ring run dry.
+		attr.prio = PRIO_DEFAULT - 1;
+		attr.label = ra.label;
+		attr.create_detached = true;
+		ra.thread = thd_create_ex(&attr, ReaderThread, &ra);
+	}
+	return ra.ring != nullptr && ra.thread != nullptr;
 }
 
 } // namespace
@@ -324,8 +358,10 @@ SDL_RWops *WrapWithReadAhead(SDL_RWops *inner)
 				chosen = &Buffers[i];
 		}
 	}
-	if (chosen == nullptr || chosen->inUse || !Prepare(*chosen))
+	if (chosen == nullptr || chosen->inUse || !Prepare(*chosen)) {
+		std::printf("READAHEAD none for a stream of %d bytes (%s)\n", size, chosen == nullptr ? "both speech rings busy" : chosen->inUse ? "ring busy" : "no ring");
 		return inner;
+	}
 	ReadAhead &ra = *chosen;
 	SDL_RWops *wrapped = SDL_AllocRW();
 	if (wrapped == nullptr)
@@ -351,20 +387,7 @@ SDL_RWops *WrapWithReadAhead(SDL_RWops *inner)
 	wrapped->close = Close;
 	wrapped->hidden.unknown.data1 = &ra;
 
-	kthread_attr_t attr {};
-	attr.stack_size = 16 * 1024;
-	// Above the game (PRIO_DEFAULT): on a console the game uses every millisecond it is given,
-	// and a reader that has to queue behind it lets the ring run dry.
-	attr.prio = PRIO_DEFAULT - 1;
-	attr.label = ra.label;
-	attr.create_detached = true;
-	ra.thread = thd_create_ex(&attr, ReaderThread, &ra);
-	if (ra.thread == nullptr) {
-		ra.inUse = false;
-		ra.inner = nullptr;
-		SDL_FreeRW(wrapped);
-		return inner;
-	}
+	sem_signal(&ra.wake);
 
 	// Wait here, in the thread that asked for the sound, until the first stretch is in: the
 	// audio thread would otherwise sit on the empty ring while the drive seeks to the file,
@@ -396,6 +419,22 @@ void InitStreamBuffers()
 		NameWaitObject(&ra.stateMutex, ra.label);
 		NameWaitObject(&ra.ioMutex, ra.label);
 	}
+}
+
+size_t StreamReaderStackPeak()
+{
+	size_t peak = 0;
+	for (const ReadAhead &ra : Buffers) {
+		const kthread_t *thread = ra.thread;
+		if (thread == nullptr || thread->stack == nullptr)
+			continue;
+		const auto *stack = static_cast<const uint8_t *>(thread->stack);
+		size_t untouched = 0;
+		while (untouched < thread->stack_size && stack[untouched] == 0xA5)
+			untouched++;
+		peak = std::max(peak, thread->stack_size - untouched);
+	}
+	return peak;
 }
 
 unsigned StreamBufferWaits()
