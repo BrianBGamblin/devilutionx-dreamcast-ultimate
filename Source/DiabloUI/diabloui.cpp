@@ -722,7 +722,9 @@ void UnloadUiGFX()
 	DifficultyIndicator = std::nullopt;
 	// The menu backgrounds are kept by file name, and Diablo and Hellfire use the same
 	// names for different pictures: after a switch between them the kept ones are wrong.
+#ifdef __DREAMCAST__
 	bgArtCache.clear();
+#endif
 }
 
 void UiInitialize()
