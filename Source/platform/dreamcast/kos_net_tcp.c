@@ -8,17 +8,20 @@
 /* DevilutionX Dreamcast: vendored from KallistiOS d142b568 (kernel/net/net_tcp.c) for the
    system link (DC_LINK). Linking this file replaces the copy in libkallisti. Five changes, each
    marked "dc_link:" below; the first four were found and fixed in the HoMM3 netplay work
-   (HoMM3-Ultimate/goda/kos_net_tcp.c), the fifth is new:
+   (HoMM3-Ultimate/goda/kos_net_tcp.c), the fifth and sixth are new:
      1. only the next in-order bytes are accepted (stock appended any segment that fell inside
         the window, so one lost or reordered segment silently corrupted the stream);
      2. a segment is taken whole or not at all;
      3. a resent segment that starts before what we have is trimmed, not rejected;
      4. recv() announces a window that has reopened;
      5. SO_RCVBUF / SO_SNDBUF on a socket that is not connected yet only note the size (stock
-        allocated a buffer that connect() then replaced and lost, and that listen() overwrote).
+        allocated a buffer that connect() then replaced and lost, and that listen() overwrote);
+     6. data not acknowledged is resent after 300 ms, timed from the oldest segment in flight
+        (stock: 2 s from the latest send, which a busy game kept pushing back).
    Re-sync when KOS is updated. */
 
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
@@ -209,6 +212,15 @@ static int thd_cb_id = 0;
 
 /* Default retransmission timeout (in milliseconds). */
 #define TCP_DEFAULT_RTTO    2000
+
+/* dc_link: resend of data not yet acknowledged, after 300 ms instead of 2 s. A segment sent
+   from the adapter's interrupt while a thread is transmitting is dropped by the driver
+   (bba_tx: "sorry guys"), so in a busy link game a reply was lost every few seconds and both
+   ends stood still for the full 2 s (Flycast to a PC host, 10/23). The game tolerates 800 ms. */
+#define TCP_DATA_RTTO       300
+
+/* dc_link: test counters, printed by tcp_thd_cb once a second when they change */
+static unsigned dc_tcp_window_drops, dc_tcp_order_drops, dc_tcp_resends;
 
 /* Default hop limit (or ttl for IPv4) for new sockets */
 #define TCP_DEFAULT_HOPS    64
@@ -2259,7 +2271,11 @@ static void tcp_send_data(struct tcp_sock *sock, int resend) {
                       &sock->remote_addr.sin6_addr);
     }
 
-    sock->data.timer = timer_ms_gettime64();
+    /* dc_link: the resend timer runs from the oldest segment not yet acknowledged. Restarted
+       by every send, as stock did, it never ran out while the game sent a turn each tick, so
+       a lost segment waited until the game itself stood still. */
+    if(resend || sock->data.snd.nxt == sock->data.snd.una)
+        sock->data.timer = timer_ms_gettime64();
     sock->data.sndbuf_head = head;
     sock->data.snd.nxt = seq;
 }
@@ -2630,6 +2646,8 @@ static int process_pkt(netif_t *src, const struct in6_addr *srca,
         s->data.sndbuf_acked += (int32_t)(ack - s->data.snd.una - acksyn);
         s->data.sndbuf_cur_sz -= (int32_t)(ack - s->data.snd.una - acksyn);
         s->data.snd.una = ack;
+        /* dc_link: what is still unacknowledged gets a full resend timeout from now */
+        s->data.timer = timer_ms_gettime64();
         __poll_event_trigger(s->sock, POLLWRNORM | POLLWRBAND);
         cond_signal(&s->data.send_cv);
 
@@ -2709,6 +2727,7 @@ static int process_pkt(netif_t *src, const struct in6_addr *srca,
            resends the tail: a permanent hole. Take whole segments or nothing; the
            window update in recv() brings the segment back. */
         if(sz > s->data.rcv.wnd) {
+            ++dc_tcp_window_drops;
             tcp_send_ack(s);
             return 0;
         }
@@ -2717,6 +2736,7 @@ static int process_pkt(netif_t *src, const struct in6_addr *srca,
            reordered segment desyncs the stream. Accept only the next in-order bytes;
            ACK rcv.nxt so the sender retransmits. */
         if(sz && seq != s->data.rcv.nxt) {
+            ++dc_tcp_order_drops;
             tcp_send_ack(s);
             return 0;
         }
@@ -2899,6 +2919,19 @@ static void tcp_thd_cb(void *arg) {
 
     (void)arg;
 
+    {
+        static uint64_t last_print;
+        static unsigned last_sum;
+        const uint64_t now = timer_ms_gettime64();
+        const unsigned sum = dc_tcp_window_drops + dc_tcp_order_drops + dc_tcp_resends;
+        if(sum != last_sum && now - last_print >= 1000) {
+            last_print = now;
+            last_sum = sum;
+            printf("TCP t=%u window drops %u order drops %u resends %u\n", (unsigned)now,
+                   dc_tcp_window_drops, dc_tcp_order_drops, dc_tcp_resends);
+        }
+    }
+
     rwsem_read_lock(&tcp_sem);
 
     LIST_FOREACH(i, &tcp_socks, sock_list) {
@@ -2947,7 +2980,8 @@ static void tcp_thd_cb(void *arg) {
             case TCP_STATE_CLOSE_WAIT:
 
                 if(i->data.sndbuf_cur_sz &&
-                        i->data.timer + TCP_DEFAULT_RTTO <= timer) {
+                        i->data.timer + TCP_DATA_RTTO <= timer) {
+                    ++dc_tcp_resends;
                     tcp_send_data(i, 1);
                 }
                 else if(!i->data.sndbuf_cur_sz &&

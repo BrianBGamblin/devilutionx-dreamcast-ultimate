@@ -47,6 +47,9 @@
 #include <kos/net.h>
 #include <kos/thread.h>
 #include <kos/timer.h>
+#include <kos/dbglog.h>
+
+#include "platform/dreamcast/dc_input_script.hpp"
 
 extern "C" {
 /** KallistiOS, kernel/net/net_dhcp.h (not installed): asks for an address, waits up to 60 s. */
@@ -169,6 +172,9 @@ public:
 
 		if (net_default_dev == nullptr || net_default_dev->ip_addr[0] == 0) {
 			progress.Say("Looking for the network adapter...");
+			// test runs: the adapter driver's own reports (receive overruns, bad frames)
+			if (*dc::TestLinkHost() != '\0')
+				dbglog_set_level(DBG_KDEBUG);
 			// Both calls only register a driver; they fail quietly when the adapter is absent.
 			bba_init();
 			la_init();
