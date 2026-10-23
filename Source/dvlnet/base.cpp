@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 
@@ -320,10 +321,42 @@ bool base::SNetReceiveTurns(char **data, size_t *size, uint32_t *status)
 			const seq_t diff = turn.SequenceNumber - current_turn;
 			if (diff <= 0x7F)
 				break;
+#if defined(DC_LINK) || defined(LINK_TRACE)
+			std::printf("TURNS stale p%u seq %02x current %02x\n", static_cast<unsigned>(i), turn.SequenceNumber, current_turn);
+#endif
 			turnQueue.pop_front();
 		}
 	}
 
+#if defined(DC_LINK) || defined(LINK_TRACE)
+	{
+		// test trace, once a second: turns taken, times the game had to wait and for whom
+		static uint32_t lastTrace, taken, waits, waitFor[MAX_PLRS];
+		const uint32_t now = SDL_GetTicks();
+		if (AllTurnsArrived()) {
+			taken++;
+		} else {
+			waits++;
+			for (size_t i = 0; i < Players.size(); ++i)
+				if (playerStateTable_[i].isConnected && playerStateTable_[i].turnQueue.empty())
+					waitFor[i]++;
+		}
+		if (now - lastTrace >= 1000) {
+			lastTrace = now;
+			std::printf("TURNS t=%u current %02x taken %u waits %u (p0 %u p1 %u)", now, current_turn, taken, waits, waitFor[0], waitFor[1]);
+			for (size_t i = 0; i < Players.size(); ++i) {
+				const PlayerState &ps = playerStateTable_[i];
+				if (ps.isConnected)
+					std::printf("  p%u n%u", static_cast<unsigned>(i), static_cast<unsigned>(ps.turnQueue.size()));
+			}
+			std::printf("\n");
+			std::fflush(stdout);
+			taken = waits = 0;
+			for (uint32_t &w : waitFor)
+				w = 0;
+		}
+	}
+#endif
 	if (AllTurnsArrived()) {
 		for (size_t i = 0; i < Players.size(); ++i) {
 			PlayerState &playerState = playerStateTable_[i];

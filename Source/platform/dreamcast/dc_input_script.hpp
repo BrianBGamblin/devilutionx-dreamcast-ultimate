@@ -88,6 +88,9 @@ void TestSetShowIntro(bool show);
 /** Game seed from the script's `0 s <seed>` line, or 0 for a random game. */
 uint32_t TestGameSeed();
 
+/** Address from the script's `0 J <address>` line that "Join by address" starts from, or "". */
+const char *TestLinkHost();
+
 /**
  * Buttons and stick a test script is holding on controller `pad` (1 or 2), OR-ed into the
  * arguments. Returns whether the script uses that controller at all.

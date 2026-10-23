@@ -96,6 +96,7 @@ bool TestHeapProbe = false;
 int MarkSpot = 0;
 int MarkParts = 0;
 uint32_t TestSeed = 0;
+char TestLinkHostBuf[64] = "";
 // `f` command in progress: frame count and time at its start, and when it ends (0 = none)
 uint32_t FpsStartFrames = 0;
 uint64_t FpsStartMs = 0;
@@ -477,6 +478,11 @@ uint32_t TestGameSeed()
 	return TestSeed;
 }
 
+const char *TestLinkHost()
+{
+	return TestLinkHostBuf;
+}
+
 bool TestPadState(int pad, uint32_t &buttons, int &stickX, int &stickY, bool &leftTrigger, bool &rightTrigger)
 {
 	// `Q` and `U` are `P` and `T` for the second controller, `W` and `V` for the third.
@@ -574,6 +580,10 @@ void StartHangWatchdog()
 		} else if (type == 's') {
 			std::printf("SEED fixed game seed %d\n", code);
 			TestSeed = static_cast<uint32_t>(code);
+		} else if (type == 'J') {
+			// "0 J 10.0.0.78": the address "Join by address" starts from, so a run joins a PC by pad
+			std::sscanf(line, "%u %c %63s", &ms, &type, TestLinkHostBuf);
+			std::printf("LINK join address %s\n", TestLinkHostBuf);
 		}
 	}
 	std::fclose(f);

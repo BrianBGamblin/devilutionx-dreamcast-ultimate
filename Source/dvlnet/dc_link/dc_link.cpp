@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 
@@ -316,16 +317,32 @@ void dc_link_provider::HandleJoinRequest(Peer &peer, packet &pkt)
 	Connect(newPlayer);
 }
 
+namespace {
+// Test trace of the first packets each way (the link to a PC host was first brought up with it)
+unsigned TraceLeft = 120;
+void Trace(const char *dir, const uint8_t *data, size_t size)
+{
+	if (TraceLeft == 0 || size < 3)
+		return;
+	TraceLeft--;
+	std::printf("LINK %s type %02x src %u dst %u size %u", dir, data[0], data[1], data[2], static_cast<unsigned>(size));
+	for (size_t i = 3; i < size && i < 15; i++)
+		std::printf(" %02x", data[i]);
+	std::printf("\n");
+}
+} // namespace
+
 void dc_link_provider::Deliver(const uint8_t *data, size_t size)
 {
+	Trace("in ", data, size);
 	tl::expected<std::unique_ptr<packet>, PacketError> pkt = pktfty->make_packet(buffer_t(data, data + size));
 	if (!pkt.has_value()) {
-		LogVerbose("dc_link: bad packet: {}", pkt.error().what());
+		std::printf("LINK bad packet: %s\n", pkt.error().what());
 		return;
 	}
 	tl::expected<void, PacketError> result = RecvLocal(**pkt);
 	if (!result.has_value())
-		LogVerbose("dc_link: {}", result.error().what());
+		std::printf("LINK in refused: %s\n", result.error().what());
 }
 
 bool dc_link_provider::SendRaw(Peer &peer, const uint8_t *data, size_t size)
@@ -363,6 +380,7 @@ tl::expected<void, PacketError> dc_link_provider::send(packet &pkt)
 		return {};
 
 	const buffer_t &data = pkt.Data();
+	Trace("out", data.data(), data.size());
 	if (host_)
 		SendToPlayers(dest, PLR_BROADCAST, data.data(), data.size());
 	else

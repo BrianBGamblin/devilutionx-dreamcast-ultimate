@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 
 #ifdef USE_SDL3
 #include <SDL3/SDL_timer.h>
@@ -94,6 +95,15 @@ uint32_t nthread_send_and_recv_turn(uint32_t curTurn, int turnDelta)
 			nthread_terminate_game("SNetSendTurn");
 			return 0;
 		}
+#if defined(DC_LINK) || defined(LINK_TRACE)
+		{
+			// test trace: who sends the turns, the game (delta 1) or the network thread (delta 0)
+			static unsigned byGame, byThread;
+			(turnDelta == 0 ? byThread : byGame)++;
+			if (((byGame + byThread) & 31) == 0)
+				std::printf("NTHREAD turns by game %u by thread %u (thread running %d)\n", byGame, byThread, sgbThreadIsRunning ? 1 : 0);
+		}
+#endif
 
 		curTurn += turnDelta;
 		if (curTurn >= 0x7FFFFFFF)

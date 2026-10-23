@@ -42,6 +42,7 @@
 #ifdef DC_LINK
 #include "DiabloUI/multi/dc_link_menu.hpp"
 #include "dvlnet/dc_link/dc_link_session.hpp"
+#include "platform/dreamcast/dc_input_script.hpp"
 #endif
 
 namespace devilution {
@@ -283,6 +284,10 @@ void UiInitGameSelectionList(std::string_view search)
 	} else {
 		CopyUtf8(selgame_Ip, GetOptions().Network.szPreviousHost, sizeof(selgame_Ip));
 	}
+#ifdef DC_LINK
+	if (*dc::TestLinkHost() != '\0')
+		CopyUtf8(selgame_Ip, dc::TestLinkHost(), sizeof(selgame_Ip));
+#endif
 
 	selgame_FreeVectors();
 
