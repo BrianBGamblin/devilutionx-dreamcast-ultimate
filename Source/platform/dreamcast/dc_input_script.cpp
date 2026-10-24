@@ -498,6 +498,11 @@ bool TestScriptOnDisc()
 	return ScriptOnDisc;
 }
 
+extern "C" int dc_test_script_on_disc(void)
+{
+	return ScriptOnDisc ? 1 : 0;
+}
+
 bool TestPadState(int pad, uint32_t &buttons, int &stickX, int &stickY, bool &leftTrigger, bool &rightTrigger)
 {
 	// `Q` and `U` are `P` and `T` for the second controller, `W` and `V` for the third.

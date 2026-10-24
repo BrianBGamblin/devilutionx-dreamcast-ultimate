@@ -14,6 +14,7 @@
 
 #include <expected.hpp>
 
+#include "dvlnet/link_trace.hpp"
 #include "player.h"
 
 namespace devilution {
@@ -322,7 +323,8 @@ bool base::SNetReceiveTurns(char **data, size_t *size, uint32_t *status)
 			if (diff <= 0x7F)
 				break;
 #if defined(DC_LINK) || defined(LINK_TRACE)
-			std::printf("TURNS stale p%u seq %02x current %02x\n", static_cast<unsigned>(i), turn.SequenceNumber, current_turn);
+			if (LinkTraceOn())
+				std::printf("TURNS stale p%u seq %02x current %02x\n", static_cast<unsigned>(i), turn.SequenceNumber, current_turn);
 #endif
 			turnQueue.pop_front();
 		}
@@ -341,7 +343,7 @@ bool base::SNetReceiveTurns(char **data, size_t *size, uint32_t *status)
 				if (playerStateTable_[i].isConnected && playerStateTable_[i].turnQueue.empty())
 					waitFor[i]++;
 		}
-		if (now - lastTrace >= 1000) {
+		if (now - lastTrace >= 1000 && LinkTraceOn()) {
 			lastTrace = now;
 			std::printf("TURNS t=%u current %02x taken %u waits %u (p0 %u p1 %u)", now, current_turn, taken, waits, waitFor[0], waitFor[1]);
 			for (size_t i = 0; i < Players.size(); ++i) {

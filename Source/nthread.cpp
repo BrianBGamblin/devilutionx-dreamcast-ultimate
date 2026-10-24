@@ -16,6 +16,7 @@
 #endif
 
 #include "diablo.h"
+#include "dvlnet/link_trace.hpp"
 #include "engine/animationinfo.h"
 #include "engine/demomode.h"
 #include "game_mode.hpp"
@@ -100,7 +101,7 @@ uint32_t nthread_send_and_recv_turn(uint32_t curTurn, int turnDelta)
 			// test trace: who sends the turns, the game (delta 1) or the network thread (delta 0)
 			static unsigned byGame, byThread;
 			(turnDelta == 0 ? byThread : byGame)++;
-			if (((byGame + byThread) & 31) == 0)
+			if (((byGame + byThread) & 31) == 0 && net::LinkTraceOn())
 				std::printf("NTHREAD turns by game %u by thread %u (thread running %d)\n", byGame, byThread, sgbThreadIsRunning ? 1 : 0);
 		}
 #endif

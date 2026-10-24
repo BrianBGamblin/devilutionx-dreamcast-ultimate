@@ -16,6 +16,7 @@
 
 #include "dvlnet/dc_link/dc_link_session.hpp"
 #include "dvlnet/leaveinfo.hpp"
+#include "dvlnet/link_trace.hpp"
 #include "dvlnet/relay.hpp"
 #include "multi.h"
 #include "player.h"
@@ -396,6 +397,8 @@ namespace {
 unsigned TraceLeft = 120;
 void Trace(const char *dir, const uint8_t *data, size_t size)
 {
+	if (!LinkTraceOn())
+		return;
 	if (size >= 200)
 		std::printf("LINK big %s t=%u type %02x src %u dst %u size %u\n", dir, static_cast<unsigned>(SDL_GetTicks()), data[0], data[1], data[2], static_cast<unsigned>(size));
 	if (TraceLeft == 0 || size < 3)
