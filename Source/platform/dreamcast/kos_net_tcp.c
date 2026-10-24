@@ -220,7 +220,7 @@ static int thd_cb_id = 0;
 #define TCP_DATA_RTTO       300
 
 /* dc_link: test counters, printed by tcp_thd_cb once a second when they change */
-static unsigned dc_tcp_window_drops, dc_tcp_order_drops, dc_tcp_resends;
+static unsigned dc_tcp_window_drops, dc_tcp_order_drops, dc_tcp_resends, dc_tcp_sum_drops;
 
 /* Default hop limit (or ttl for IPv4) for new sockets */
 #define TCP_DEFAULT_HOPS    64
@@ -2856,6 +2856,16 @@ static int net_tcp_input(netif_t *src, int domain, const void *hdr,
     if(c) {
         /* The checksum should be 0 on success, so discard the packet if it does
            not match that expectation. */
+        ++dc_tcp_sum_drops;
+        {
+            /* test trace: what a corrupt segment looks like (compare with the sender's copy) */
+            size_t i;
+            printf("TCP bad checksum t=%u size %u seq %u:", (unsigned)timer_ms_gettime64(),
+                   (unsigned)size, (unsigned)ntohl(tcp->seq));
+            for(i = 0; i < size && i < 96; i++)
+                printf(" %02x", data[i]);
+            printf("\n");
+        }
         return 0;
     }
 
@@ -2923,12 +2933,12 @@ static void tcp_thd_cb(void *arg) {
         static uint64_t last_print;
         static unsigned last_sum;
         const uint64_t now = timer_ms_gettime64();
-        const unsigned sum = dc_tcp_window_drops + dc_tcp_order_drops + dc_tcp_resends;
+        const unsigned sum = dc_tcp_window_drops + dc_tcp_order_drops + dc_tcp_resends + dc_tcp_sum_drops;
         if(sum != last_sum && now - last_print >= 1000) {
             last_print = now;
             last_sum = sum;
-            printf("TCP t=%u window drops %u order drops %u resends %u\n", (unsigned)now,
-                   dc_tcp_window_drops, dc_tcp_order_drops, dc_tcp_resends);
+            printf("TCP t=%u window drops %u order drops %u resends %u checksum drops %u\n", (unsigned)now,
+                   dc_tcp_window_drops, dc_tcp_order_drops, dc_tcp_resends, dc_tcp_sum_drops);
         }
     }
 

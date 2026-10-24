@@ -483,6 +483,15 @@ const char *TestLinkHost()
 	return TestLinkHostBuf;
 }
 
+namespace {
+bool ScriptOnDisc = false;
+} // namespace
+
+bool TestScriptOnDisc()
+{
+	return ScriptOnDisc;
+}
+
 bool TestPadState(int pad, uint32_t &buttons, int &stickX, int &stickY, bool &leftTrigger, bool &rightTrigger)
 {
 	// `Q` and `U` are `P` and `T` for the second controller, `W` and `V` for the third.
@@ -524,6 +533,7 @@ void StartHangWatchdog()
 	// asks for them with "0 y 1".
 	TestSetShowIntro(false);
 	TestPacingOff = true;
+	ScriptOnDisc = true;
 	dc_index_verify = 1;
 	char line[96];
 	while (std::fgets(line, sizeof(line), f) != nullptr) {

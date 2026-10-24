@@ -5,6 +5,9 @@ if(DC_LINK)
   # KallistiOS's TCP with its receive path fixed (see the head of the file); linking it
   # replaces net_tcp.o from libkallisti. It includes the kernel's private network headers.
   list(APPEND _dc_link_sources kos_net_tcp.c)
+  # The Broadband Adapter driver with its frame reading and send lock fixed (head of the file);
+  # it replaces broadband_adapter.o the same way.
+  list(APPEND _dc_link_sources kos_bba.c)
   if(NOT KOS_BASE)
     set(KOS_BASE "$ENV{KOS_BASE}")
   endif()

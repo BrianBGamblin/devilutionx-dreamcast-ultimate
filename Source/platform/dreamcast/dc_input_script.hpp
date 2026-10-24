@@ -91,6 +91,9 @@ uint32_t TestGameSeed();
 /** Address from the script's `0 J <address>` line that "Join by address" starts from, or "". */
 const char *TestLinkHost();
 
+/** Whether the disc has a test script (a test run, not a player's disc). */
+bool TestScriptOnDisc();
+
 /**
  * Buttons and stick a test script is holding on controller `pad` (1 or 2), OR-ed into the
  * arguments. Returns whether the script uses that controller at all.
