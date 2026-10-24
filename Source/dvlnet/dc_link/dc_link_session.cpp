@@ -39,7 +39,7 @@ enum class Step : uint8_t {
 
 struct Request {
 	Step step = Step::None;
-	char argument[40] = "";
+	char argument[72] = ""; // an address, a phone number, or the relay's "name:port"
 };
 
 // The transports live for the rest of the run once made: a few kilobytes each, and the

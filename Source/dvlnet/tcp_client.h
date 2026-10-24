@@ -35,6 +35,7 @@ public:
 	void DisconnectNet(plr_t plr) override;
 
 	bool SNetLeaveGame(net::leaveinfo_t type) override;
+	bool SNetReceiveMessage(uint8_t *sender, void **data, size_t *size) override;
 
 	~tcp_client() override;
 
@@ -53,6 +54,17 @@ private:
 	std::unique_ptr<tcp_server> local_server; // must be declared *after* ioc
 
 	std::optional<PacketError> ioHandlerResult;
+
+	// Online games through the relay (dvlnet/relay.hpp)
+	bool relayCreator_ = false;
+	std::string relayCode_;
+	std::string relayAnswer_;
+	uint32_t codeShownAt_ = 0;
+
+	bool ConnectTo(std::string_view addrstr);
+	bool RelayHello(std::string_view code);
+	int SendJoinRequest();
+	void RemindCode();
 
 	void HandleReceive(const asio::error_code &error, size_t bytesRead);
 	void StartReceive();

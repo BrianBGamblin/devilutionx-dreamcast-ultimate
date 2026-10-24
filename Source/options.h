@@ -668,6 +668,8 @@ struct NetworkOptions : OptionCategoryBase {
 	char szPreviousZTGame[129];
 	/** @brief Most recently entered Hostname in join dialog. */
 	char szPreviousHost[129];
+	/** @brief Internet relay for online games ("host" or "host:port", tools/dvl_relay.py); empty for none. */
+	char szRelay[129];
 	/** @brief What network port to use. */
 	OptionEntryInt<uint16_t> port;
 };

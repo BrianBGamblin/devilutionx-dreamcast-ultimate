@@ -91,6 +91,9 @@ uint32_t TestGameSeed();
 /** Address from the script's `0 J <address>` line that "Join by address" starts from, or "". */
 const char *TestLinkHost();
 
+/** Relay server from the script's `0 Y <host:port>` line (online games), or "". */
+const char *TestRelay();
+
 /** Whether the disc has a test script (a test run, not a player's disc). */
 bool TestScriptOnDisc();
 

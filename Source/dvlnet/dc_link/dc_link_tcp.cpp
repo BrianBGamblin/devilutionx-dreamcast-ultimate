@@ -36,6 +36,7 @@
 
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
@@ -264,15 +265,30 @@ public:
 			return NoLink;
 		}
 
+		// "a.b.c.d", or for the online relay "name[:port]"
+		char addressText[72];
+		std::snprintf(addressText, sizeof(addressText), "%.*s", static_cast<int>(address.size()), address.data());
+		uint16_t port = DefaultPort;
+		if (char *colon = std::strchr(addressText, ':'); colon != nullptr) {
+			port = static_cast<uint16_t>(std::atoi(colon + 1));
+			*colon = '\0';
+		}
 		sockaddr_in target {};
 		target.sin_family = AF_INET;
-		target.sin_port = htons(DefaultPort);
-		char addressText[32];
-		std::snprintf(addressText, sizeof(addressText), "%.*s", static_cast<int>(address.size()), address.data());
+		target.sin_port = htons(port);
 		if (inet_pton(AF_INET, addressText, &target.sin_addr) != 1) {
-			// Names are not looked up: a pad cannot type one, and it keeps the resolver out.
-			error_ = "That is not an address. It has four numbers, like 192.168.1.23.";
-			return NoLink;
+			// Only the relay's setting can be a name: a pad types numbers.
+			progress.Say("Looking up the online server...");
+			addrinfo hints {};
+			hints.ai_family = AF_INET;
+			hints.ai_socktype = SOCK_STREAM;
+			addrinfo *found = nullptr;
+			if (getaddrinfo(addressText, nullptr, &hints, &found) != 0 || found == nullptr) {
+				error_ = "Could not find the online server. Check the network settings.";
+				return NoLink;
+			}
+			target.sin_addr = reinterpret_cast<const sockaddr_in *>(found->ai_addr)->sin_addr;
+			freeaddrinfo(found);
 		}
 
 		const int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);

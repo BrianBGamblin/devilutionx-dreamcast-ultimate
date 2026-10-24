@@ -97,6 +97,7 @@ int MarkSpot = 0;
 int MarkParts = 0;
 uint32_t TestSeed = 0;
 char TestLinkHostBuf[64] = "";
+char TestRelayBuf[64] = "";
 // `f` command in progress: frame count and time at its start, and when it ends (0 = none)
 uint32_t FpsStartFrames = 0;
 uint64_t FpsStartMs = 0;
@@ -483,6 +484,11 @@ const char *TestLinkHost()
 	return TestLinkHostBuf;
 }
 
+const char *TestRelay()
+{
+	return TestRelayBuf;
+}
+
 namespace {
 bool ScriptOnDisc = false;
 } // namespace
@@ -540,6 +546,14 @@ void StartHangWatchdog()
 		unsigned ms;
 		char type;
 		int code;
+		if (std::sscanf(line, "%u %c", &ms, &type) == 2 && ms == 0 && (type == 'J' || type == 'Y')) {
+			// "0 J 10.0.0.78" or "0 J TEST": the address "Join by address" starts from, or the
+			// online game code, so a run joins by pad; "0 Y 10.0.0.78:6113": the online relay
+			char *text = type == 'J' ? TestLinkHostBuf : TestRelayBuf;
+			std::sscanf(line, "%u %c %63s", &ms, &type, text);
+			std::printf("LINK %s %s\n", type == 'J' ? "join address" : "relay", text);
+			continue;
+		}
 		if (std::sscanf(line, "%u %c %i", &ms, &type, &code) != 3 || ms != 0)
 			continue;
 		if (type == 'y')
@@ -590,10 +604,6 @@ void StartHangWatchdog()
 		} else if (type == 's') {
 			std::printf("SEED fixed game seed %d\n", code);
 			TestSeed = static_cast<uint32_t>(code);
-		} else if (type == 'J') {
-			// "0 J 10.0.0.78": the address "Join by address" starts from, so a run joins a PC by pad
-			std::sscanf(line, "%u %c %63s", &ms, &type, TestLinkHostBuf);
-			std::printf("LINK join address %s\n", TestLinkHostBuf);
 		}
 	}
 	std::fclose(f);

@@ -33,4 +33,7 @@ bool UiDcLinkEnterAddress(char *address, size_t size);
 /** The same for a phone number: up to twenty places of 0-9, * and #. */
 bool UiDcLinkEnterNumber(char *number, size_t size);
 
+/** The same for an online game's code: four letters (dvlnet/relay.hpp). */
+bool UiDcLinkEnterCode(char *code, size_t size);
+
 } // namespace devilution

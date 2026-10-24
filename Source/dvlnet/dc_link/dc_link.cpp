@@ -16,6 +16,7 @@
 
 #include "dvlnet/dc_link/dc_link_session.hpp"
 #include "dvlnet/leaveinfo.hpp"
+#include "dvlnet/relay.hpp"
 #include "multi.h"
 #include "player.h"
 #include "plrmsg.h"
@@ -69,7 +70,7 @@ dc_link_provider::~dc_link_provider()
 
 bool dc_link_provider::IsGameHost()
 {
-	return host_;
+	return host_ || relayCreator_;
 }
 
 int dc_link_provider::create(std::string_view /*addrstr*/)
@@ -79,16 +80,13 @@ int dc_link_provider::create(std::string_view /*addrstr*/)
 		SDL_SetError("No link hardware selected.");
 		return -1;
 	}
+	// An online game: the menus have connected to the relay already (dc_link::BeginJoin).
+	const dc_link::link_t relayLink = dc_link::TakeJoinedLink();
 	// The menus normally start hosting first, where it can be watched and cancelled.
-	if (!dc_link::IsHosting() && !dc_link::HostNow({})) {
+	if (relayLink == dc_link::NoLink && !dc_link::IsHosting() && !dc_link::HostNow({})) {
 		SDL_SetError("%s", dc_link::TaskError());
 		return -1;
 	}
-
-	host_ = true;
-	active_ = true;
-	plr_self = 0;
-	Connect(plr_self);
 
 	if (game_init_info.size() >= sizeof(GameData)) {
 		const uint32_t budget = std::min<uint32_t>(transport_->BytesPerSecond(), 0xFFFF);
@@ -96,6 +94,18 @@ int dc_link_provider::create(std::string_view /*addrstr*/)
 		game_init_info[BudgetOffset + 1] = static_cast<unsigned char>(budget >> 8);
 		game_init_info[MaxPlayersOffset] = static_cast<unsigned char>(transport_->MaxPlayers());
 	}
+
+	if (relayLink != dc_link::NoLink) {
+		// The relay hands out the player numbers; this game's description goes with the
+		// first join request, and the relay gives it to everyone who joins.
+		relayCreator_ = true;
+		return JoinOver(relayLink, true, {});
+	}
+
+	host_ = true;
+	active_ = true;
+	plr_self = 0;
+	Connect(plr_self);
 	Announce();
 	return plr_self;
 }
@@ -107,19 +117,30 @@ int dc_link_provider::join(std::string_view addrstr)
 		SDL_SetError("No link hardware selected.");
 		return -1;
 	}
+	// Four letters are an online game's code: the connection goes to the relay.
+	const bool online = relay::Available() && relay::IsRoomCode(addrstr);
 	dc_link::link_t link = dc_link::TakeJoinedLink();
 	if (link == dc_link::NoLink)
-		link = dc_link::JoinNow(addrstr);
+		link = dc_link::JoinNow(online ? relay::Server() : addrstr);
 	if (link == dc_link::NoLink) {
 		SDL_SetError("%s", dc_link::TaskError());
 		return -1;
 	}
+	return JoinOver(link, online, online ? addrstr : std::string_view {});
+}
 
+int dc_link_provider::JoinOver(dc_link::link_t link, bool viaRelay, std::string_view code)
+{
 	host_ = false;
 	active_ = true;
 	peers_[0].link = link;
 	peers_[0].plr = PLR_MASTER;
 	peers_[0].buffered = 0;
+
+	if (viaRelay && !RelayHello(code)) {
+		LeaveSession();
+		return -1;
+	}
 
 	cookie_self = packet_out::GenerateCookie();
 	tl::expected<std::unique_ptr<packet>, PacketError> request
@@ -140,6 +161,50 @@ int dc_link_provider::join(std::string_view addrstr)
 		return -1;
 	}
 	return plr_self;
+}
+
+bool dc_link_provider::RelayHello(std::string_view code)
+{
+	uint8_t frame[FrameHeaderSize + 1 + relay::CodeLength];
+	const size_t size = relay::MakeHello(frame + FrameHeaderSize, code.substr(0, relay::CodeLength));
+	WriteLE32(frame, static_cast<uint32_t>(size) | (static_cast<uint32_t>(relay::Flags) << 16));
+	relayAnswer_[0] = '\0';
+	if (!transport_->Send(peers_[0].link, frame, FrameHeaderSize + size)) {
+		SDL_SetError("%s", "The online server closed the connection.");
+		return false;
+	}
+	const uint32_t start = SDL_GetTicks();
+	while (relayAnswer_[0] == '\0' && peers_[0].link != dc_link::NoLink && SDL_GetTicks() - start < relay::AnswerMs) {
+		poll();
+		SDL_Delay(10);
+	}
+	if (relayAnswer_[0] == 'K') {
+		std::snprintf(relayCode_, sizeof(relayCode_), "%s", relayAnswer_ + 1);
+		std::printf("LINK online game code %s\n", relayCode_);
+		return true;
+	}
+	if (relayAnswer_[0] == 'E')
+		SDL_SetError("%s", relayAnswer_ + 1);
+	else
+		SDL_SetError("%s", peers_[0].link == dc_link::NoLink ? "The online server closed the connection." : "The online server did not answer.");
+	return false;
+}
+
+void dc_link_provider::RemindCode()
+{
+	// Shown when the game starts, and again now and then while nobody has joined.
+	bool alone = true;
+	for (plr_t i = 0; i < MAX_PLRS; i++) {
+		if (i != plr_self && IsConnected(i))
+			alone = false;
+	}
+	const uint32_t now = SDL_GetTicks();
+	if (codeShownAt_ != 0 && (!alone || now - codeShownAt_ < relay::CodeReminderMs))
+		return;
+	codeShownAt_ = now != 0 ? now : 1;
+	char text[48];
+	std::snprintf(text, sizeof(text), "Online game code: %s", relayCode_);
+	EventPlrMsg(text);
 }
 
 dc_link_provider::Peer *dc_link_provider::PeerOf(plr_t plr)
@@ -229,6 +294,15 @@ void dc_link_provider::ReadPeer(Peer &peer)
 
 bool dc_link_provider::HandleFrame(Peer &peer, const uint8_t *data, size_t size, uint16_t flags)
 {
+	if (flags == relay::Flags) {
+		// The relay's answer to the first frame: 'K' and the game's code, or 'E' and why not
+		const size_t length = std::min(size, sizeof(relayAnswer_) - 1);
+		std::memcpy(relayAnswer_, data, length);
+		relayAnswer_[length] = '\0';
+		if (length == 0)
+			std::snprintf(relayAnswer_, sizeof(relayAnswer_), "E");
+		return true;
+	}
 	// Type, source, destination: everything the host needs to pass a packet on unopened.
 	if (size < 3)
 		return true;
@@ -469,6 +543,8 @@ bool dc_link_provider::SNetReceiveMessage(uint8_t *sender, void **data, size_t *
 	if (active_) {
 		ShowNotices();
 		Announce();
+		if (relayCreator_)
+			RemindCode();
 	}
 	return base::SNetReceiveMessage(sender, data, size);
 }

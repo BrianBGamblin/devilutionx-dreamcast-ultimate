@@ -42,6 +42,7 @@
 #ifdef DC_LINK
 #include "DiabloUI/multi/dc_link_menu.hpp"
 #include "dvlnet/dc_link/dc_link_session.hpp"
+#include "dvlnet/relay.hpp"
 #include "platform/dreamcast/dc_input_script.hpp"
 #endif
 
@@ -135,9 +136,13 @@ static std::string GetErrorMessageIncompatibility(const GameData &data)
 // 3 and up (listed games). Negative, like the list's headings, so no code takes them for games.
 constexpr int DcLinkHostDirect = -100;
 constexpr int DcLinkJoinDirect = -101;
+constexpr int DcLinkHostOnline = -102;
+constexpr int DcLinkJoinOnline = -103;
 
 /** Modem host: "" answers a ringing phone, "direct" answers at once (see Transport::Host). */
 const char *DcLinkHostOption = "";
+/** The game being made is an online one, through the relay (dvlnet/relay.hpp). */
+bool DcLinkOnline = false;
 char DcLinkNumber[32];
 
 void UiInitGameSelectionList(std::string_view search);
@@ -190,6 +195,12 @@ bool DcLinkDescribe(int value)
 	case DcLinkJoinDirect:
 		text = _("For two consoles joined by one phone cable, with no phone line: call the other console, which must be hosting on a direct cable.");
 		break;
+	case DcLinkHostOnline:
+		text = _("Start a game on the internet. Your screen shows a four-letter code: friends anywhere join with it, on a Dreamcast or a PC.");
+		break;
+	case DcLinkJoinOnline:
+		text = _("Join a game on the internet with the four-letter code its host's screen shows.");
+		break;
 	default:
 		return false;
 	}
@@ -212,8 +223,12 @@ void DcLinkAddActions()
 	if (provider == SELCONN_DC_ETHERNET) {
 		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Host a game"), 1, UiFlags::ColorUiGold));
 		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Join by address"), 2, UiFlags::ColorUiGold));
+		if (net::relay::Available()) {
+			vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Host an online game"), DcLinkHostOnline, UiFlags::ColorUiGold));
+			vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Join an online game"), DcLinkJoinOnline, UiFlags::ColorUiGold));
+		}
 		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(std::string_view {}, -1, UiFlags::ElementDisabled));
-		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Games on this network"), -1, UiFlags::ElementDisabled | UiFlags::ColorWhitegold));
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("On this network"), -1, UiFlags::ElementDisabled | UiFlags::ColorWhitegold));
 		// The search never stops, so there is no moment to say "none".
 		if (Gamelist.empty())
 			vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Searching..."), -1, UiFlags::ElementDisabled | UiFlags::ColorUiSilver));
@@ -236,7 +251,19 @@ bool DcLinkSelect(int value)
 	if (!IsDcLinkProvider(provider))
 		return false;
 	DcLinkHostOption = "";
+	DcLinkOnline = false;
 	switch (value) {
+	case DcLinkHostOnline:
+		DcLinkOnline = true;
+		selgame_GameSelection_Select(1);
+		return true;
+	case DcLinkJoinOnline:
+		if (!UiDcLinkEnterCode(selgame_Ip, sizeof(selgame_Ip))) {
+			UiInitGameSelectionList("");
+			return true;
+		}
+		DcLinkJoin();
+		return true;
 	case DcLinkHostDirect:
 		DcLinkHostOption = "direct";
 		selgame_GameSelection_Select(1);
@@ -822,7 +849,9 @@ void selgame_Password_Select(size_t /*value*/)
 		// The slow part of joining (an address from the router, a phone call) happens here,
 		// where it can be watched and cancelled; SNetJoinGame then finds the line up.
 		if (allowJoin && IsDcLinkProvider(provider)) {
-			net::dc_link::BeginJoin(selgame_Ip);
+			// An online game's code: the connection goes to the relay
+			const bool online = net::relay::Available() && net::relay::IsRoomCode(selgame_Ip);
+			net::dc_link::BeginJoin(online ? net::relay::Server() : std::string_view(selgame_Ip));
 			if (!DcLinkStep(_("Joining").data())) {
 				UiInitGameSelectionList("");
 				return;
@@ -873,8 +902,12 @@ void selgame_Password_Select(size_t /*value*/)
 
 #ifdef DC_LINK
 	if (IsDcLinkProvider(provider)) {
-		net::dc_link::BeginHost(DcLinkHostOption);
-		if (!DcLinkStep(_("Hosting").data())) {
+		// Online, the game is made on the relay: connect to it here, where it can be watched
+		if (DcLinkOnline)
+			net::dc_link::BeginJoin(net::relay::Server());
+		else
+			net::dc_link::BeginHost(DcLinkHostOption);
+		if (!DcLinkStep(DcLinkOnline ? _("Connecting").data() : _("Hosting").data())) {
 			UiInitGameSelectionList("");
 			return;
 		}

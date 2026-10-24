@@ -69,6 +69,18 @@ private:
 	std::array<Peer, dc_link::MaxLinks> peers_;
 	uint32_t lastAnnounce_ = 0;
 
+	// Online games through the relay (dvlnet/relay.hpp): this console made the game there
+	bool relayCreator_ = false;
+	char relayCode_[8] = "";
+	char relayAnswer_[96] = "";
+	uint32_t codeShownAt_ = 0;
+
+	/** Joins over a connection made already, to a host or (viaRelay) to the relay. */
+	int JoinOver(dc_link::link_t link, bool viaRelay, std::string_view code);
+	/** First frame to the relay: create a game (no code) or join the game with that code. */
+	bool RelayHello(std::string_view code);
+	void RemindCode();
+
 	void ReadPeer(Peer &peer);
 	/** @return false if the peer was closed while handling the frame */
 	bool HandleFrame(Peer &peer, const uint8_t *data, size_t size, uint16_t flags);

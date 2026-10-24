@@ -16,8 +16,11 @@
 #include <asio/connect.hpp>
 #include <expected.hpp>
 
+#include "dvlnet/relay.hpp"
 #include "options.h"
+#include "plrmsg.h"
 #include "utils/language.h"
+#include "utils/log.hpp"
 #include "utils/str_cat.hpp"
 #include "utils/str_split.hpp"
 
@@ -25,6 +28,15 @@ namespace devilution::net {
 
 int tcp_client::create(std::string_view addrstr)
 {
+	if (relay::Available()) {
+		// Online: the relay hands out the player numbers. This game's description goes with
+		// the first join request, and the relay gives it to everyone who joins.
+		if (!ConnectTo(relay::Server()) || !RelayHello({}))
+			return -1;
+		relayCreator_ = true;
+		Log("Online game code: {}", relayCode_);
+		return SendJoinRequest();
+	}
 	auto port = *GetOptions().Network.port;
 	local_server = std::make_unique<tcp_server>(ioc, std::string(addrstr), port, *pktfty);
 	return join(local_server->LocalhostSelf());
@@ -32,9 +44,56 @@ int tcp_client::create(std::string_view addrstr)
 
 int tcp_client::join(std::string_view addrstr)
 {
-	constexpr int MsSleep = 10;
-	constexpr int NoSleep = 250;
+	if (relay::Available() && relay::IsRoomCode(addrstr)) {
+		if (!ConnectTo(relay::Server()) || !RelayHello(addrstr))
+			return -1;
+		return SendJoinRequest();
+	}
+	if (!ConnectTo(addrstr))
+		return -1;
+	return SendJoinRequest();
+}
 
+bool tcp_client::RelayHello(std::string_view code)
+{
+	uint8_t hello[1 + relay::CodeLength];
+	const size_t size = relay::MakeHello(hello, code.substr(0, relay::CodeLength));
+	tl::expected<buffer_t, PacketError> frame = frame_queue::MakeFrame(buffer_t(hello, hello + size), relay::Flags);
+	if (!frame.has_value()) {
+		const std::string_view message = frame.error().what();
+		SDL_SetError("%.*s", static_cast<int>(message.size()), message.data());
+		return false;
+	}
+	std::unique_ptr<buffer_t> framePtr = std::make_unique<buffer_t>(*frame);
+	const asio::mutable_buffer buf = asio::buffer(*framePtr);
+	asio::async_write(sock, buf, [this, frame = std::move(framePtr)](const asio::error_code &error, size_t bytesSent) {
+		HandleSend(error, bytesSent);
+	});
+
+	relayAnswer_.clear();
+	const uint32_t start = SDL_GetTicks();
+	while (relayAnswer_.empty() && SDL_GetTicks() - start < relay::AnswerMs) {
+		tl::expected<void, PacketError> pollResult = poll();
+		if (!pollResult.has_value() && relayAnswer_.empty()) {
+			SDL_SetError("%s", _("The online server closed the connection.").data());
+			return false;
+		}
+		SDL_Delay(10);
+	}
+	if (relayAnswer_.empty()) {
+		SDL_SetError("%s", _("The online server did not answer.").data());
+		return false;
+	}
+	if (relayAnswer_[0] != 'K') {
+		SDL_SetError("%s", relayAnswer_.c_str() + 1);
+		return false;
+	}
+	relayCode_ = relayAnswer_.substr(1);
+	return true;
+}
+
+bool tcp_client::ConnectTo(std::string_view addrstr)
+{
 	const char *defaultPort = "6112";
 	std::string_view host;
 	std::string_view port = defaultPort;
@@ -48,7 +107,7 @@ int tcp_client::join(std::string_view addrstr)
 		if (pos != addrstr.length()) {
 			if (addrstr[pos] != ':') {
 				SDL_SetError("Invalid hostname: expected colon after square brackets");
-				return -1;
+				return false;
 			}
 			if (++pos != addrstr.length())
 				port = addrstr.substr(pos);
@@ -71,13 +130,13 @@ int tcp_client::join(std::string_view addrstr)
 	const asio::ip::basic_resolver_results<asio::ip::tcp> range = resolver.resolve(host, port, errorCode);
 	if (errorCode) {
 		SDL_SetError("%s", errorCode.message().c_str());
-		return -1;
+		return false;
 	}
 
 	asio::connect(sock, range, errorCode);
 	if (errorCode) {
 		SDL_SetError("%s", errorCode.message().c_str());
-		return -1;
+		return false;
 	}
 
 	const asio::ip::tcp::no_delay option(true);
@@ -86,6 +145,14 @@ int tcp_client::join(std::string_view addrstr)
 		LogError("Client error setting socket option: {}", errorCode.message());
 
 	StartReceive();
+	return true;
+}
+
+int tcp_client::SendJoinRequest()
+{
+	constexpr int MsSleep = 10;
+	constexpr int NoSleep = 250;
+
 	{
 		cookie_self = packet_out::GenerateCookie();
 		tl::expected<std::unique_ptr<packet>, PacketError> pkt
@@ -125,13 +192,36 @@ int tcp_client::join(std::string_view addrstr)
 
 bool tcp_client::IsGameHost()
 {
-	return local_server != nullptr;
+	return local_server != nullptr || relayCreator_;
+}
+
+bool tcp_client::SNetReceiveMessage(uint8_t *sender, void **data, size_t *size)
+{
+	// The game's own thread: the place for anything that touches the screen
+	if (relayCreator_)
+		RemindCode();
+	return base::SNetReceiveMessage(sender, data, size);
+}
+
+void tcp_client::RemindCode()
+{
+	// Shown when the game starts, and again now and then while nobody has joined.
+	bool alone = true;
+	for (plr_t i = 0; i < MAX_PLRS; i++) {
+		if (i != plr_self && IsConnected(i))
+			alone = false;
+	}
+	const uint32_t now = SDL_GetTicks();
+	if (codeShownAt_ != 0 && (!alone || now - codeShownAt_ < relay::CodeReminderMs))
+		return;
+	codeShownAt_ = now != 0 ? now : 1;
+	EventPlrMsg(StrCat(_("Online game code: "), relayCode_));
 }
 
 tl::expected<void, PacketError> tcp_client::poll()
 {
 	while (ioc.poll_one() > 0) {
-		if (IsGameHost()) {
+		if (local_server != nullptr) {
 			tl::expected<void, PacketError> serverResult = local_server->CheckIoHandlerError();
 			if (!serverResult.has_value())
 				return serverResult;
@@ -168,6 +258,18 @@ void tcp_client::HandleReceive(const asio::error_code &error, size_t bytesRead)
 		}
 		if (!*ready)
 			break;
+		if (recv_queue.ReadPacketFlags() == relay::Flags) {
+			// The relay's answer to the first frame: 'K' and the room code, or 'E' and why not
+			tl::expected<buffer_t, PacketError> answer = recv_queue.ReadPacket();
+			if (!answer.has_value()) {
+				RaiseIoHandlerError(answer.error());
+				return;
+			}
+			relayAnswer_.assign(answer->begin(), answer->end());
+			if (relayAnswer_.empty())
+				relayAnswer_ = "E";
+			continue;
+		}
 		if (recv_queue.ReadPacketFlags() == TcpErrorCodeFlags) {
 			HandleTcpErrorCode();
 			return;

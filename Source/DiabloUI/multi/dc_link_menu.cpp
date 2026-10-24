@@ -10,6 +10,7 @@
 
 #include "DiabloUI/multi/dc_link_menu.hpp"
 
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -21,6 +22,7 @@
 #include "DiabloUI/ui_flags.hpp"
 #include "DiabloUI/ui_item.h"
 #include "dvlnet/dc_link/dc_link_session.hpp"
+#include "dvlnet/relay.hpp"
 #include "engine/point.hpp"
 #include "engine/render/text_render.hpp"
 #include "storm/storm_net.hpp"
@@ -77,7 +79,13 @@ constexpr char NumberSymbols[] = " 0123456789*#";
 constexpr int NumberPlaces = 20;
 constexpr int AddressPlaces = 4;
 
-bool EnteringAddress;
+/** An address (four numbers), a phone number, or an online game's code (letters). */
+enum class EntryMode : uint8_t {
+	Address,
+	Number,
+	Code,
+};
+EntryMode Mode;
 int Places[NumberPlaces];
 int PlaceCount;
 int CurrentPlace;
@@ -88,13 +96,15 @@ void BuildEntryText()
 {
 	std::string text;
 	for (int i = 0; i < PlaceCount; i++) {
-		if (EnteringAddress && i != 0)
+		if (Mode == EntryMode::Address && i != 0)
 			text += '.';
 		const bool current = i == CurrentPlace;
 		if (current)
 			text += '[';
-		if (EnteringAddress) {
+		if (Mode == EntryMode::Address) {
 			StrAppend(text, Places[i]);
+		} else if (Mode == EntryMode::Code) {
+			text += net::relay::CodeLetters[Places[i]];
 		} else if (Places[i] != 0) {
 			text += NumberSymbols[Places[i]];
 		} else if (current) {
@@ -151,13 +161,13 @@ bool EntryEvent(SDL_Event &event)
 	case SDL_JOYBUTTONDOWN:
 #ifdef JOY_BUTTON_LEFTSHOULDER
 		if (event.jbutton.button == JOY_BUTTON_LEFTSHOULDER) {
-			ChangeValue(EnteringAddress ? -10 : -1);
+			ChangeValue(Mode == EntryMode::Address ? -10 : -1);
 			return true;
 		}
 #endif
 #ifdef JOY_BUTTON_RIGHTSHOULDER
 		if (event.jbutton.button == JOY_BUTTON_RIGHTSHOULDER) {
-			ChangeValue(EnteringAddress ? 10 : 1);
+			ChangeValue(Mode == EntryMode::Address ? 10 : 1);
 			return true;
 		}
 #endif
@@ -188,9 +198,12 @@ bool RunEntry(const char *title, const char *hint)
 	const SDL_Rect rectText = { (Sint16)(uiPosition.x + 24), (Sint16)(uiPosition.y + 225), 590, 35 };
 	Dialog.push_back(std::make_unique<UiArtText>(EntryText, rectText, UiFlags::AlignCenter | UiFlags::FontSize30 | UiFlags::ColorUiGold, 2));
 
-	if (EnteringAddress) {
+	if (Mode == EntryMode::Address) {
 		for (int i = 0; i < 256; i++)
 			ListItems.push_back(std::make_unique<UiListItem>(StrCat(i), i));
+	} else if (Mode == EntryMode::Code) {
+		for (int i = 0; net::relay::CodeLetters[i] != '\0'; i++)
+			ListItems.push_back(std::make_unique<UiListItem>(std::string(1, net::relay::CodeLetters[i]), i));
 	} else {
 		ListItems.push_back(std::make_unique<UiListItem>(_("(empty)"), 0));
 		for (int i = 1; NumberSymbols[i] != '\0'; i++)
@@ -277,7 +290,7 @@ bool UiDcLinkCancelled()
 
 bool UiDcLinkEnterAddress(char *address, size_t size)
 {
-	EnteringAddress = true;
+	Mode = EntryMode::Address;
 	PlaceCount = AddressPlaces;
 
 	unsigned parts[4];
@@ -306,9 +319,31 @@ bool UiDcLinkEnterAddress(char *address, size_t size)
 	return true;
 }
 
+bool UiDcLinkEnterCode(char *code, size_t size)
+{
+	Mode = EntryMode::Code;
+	PlaceCount = static_cast<int>(net::relay::CodeLength);
+	// Start from the last code (or a test script's), else from AAAA.
+	const bool valid = net::relay::IsRoomCode(code);
+	for (int i = 0; i < PlaceCount; i++) {
+		const char *letter = valid ? std::strchr(net::relay::CodeLetters, std::toupper(static_cast<unsigned char>(code[i]))) : nullptr;
+		Places[i] = letter != nullptr ? static_cast<int>(letter - net::relay::CodeLetters) : 0;
+	}
+	CurrentPlace = 0;
+
+	if (!RunEntry(_("Join an online game").data(), _("Enter the code the host's screen shows.\nLeft / right: next letter.  Up / down: change it.").data()))
+		return false;
+	size_t length = 0;
+	for (int i = 0; i < PlaceCount && length + 1 < size; i++)
+		code[length++] = net::relay::CodeLetters[Places[i]];
+	if (size != 0)
+		code[length] = '\0';
+	return true;
+}
+
 bool UiDcLinkEnterNumber(char *number, size_t size)
 {
-	EnteringAddress = false;
+	Mode = EntryMode::Number;
 	PlaceCount = NumberPlaces;
 
 	int count = 0;
