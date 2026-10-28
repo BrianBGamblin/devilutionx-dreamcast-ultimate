@@ -34,8 +34,11 @@ fi
 if [ ! -f "$DEPS/lib/libSDL.a" ]; then
     cd "$DEPS/src"
     if [ ! -d SDL-gpf ]; then
-        git clone -q -b SDL-dreamhal--GLDC https://github.com/GPF/SDL-1.2 SDL-gpf
-        git -C SDL-gpf -c core.autocrlf=false checkout -q f162f95a6855ef955fd45d1cdb261b8f814c508c
+        # long paths: the SDL tree has deep Xcode template folders
+        git -c core.longpaths=true -c core.autocrlf=false clone -q -b SDL-dreamhal--GLDC https://github.com/GPF/SDL-1.2 SDL-gpf
+        git -C SDL-gpf config core.longpaths true
+        git -C SDL-gpf config core.autocrlf false
+        git -C SDL-gpf checkout -q f162f95a6855ef955fd45d1cdb261b8f814c508c
         git -C SDL-gpf apply "$HERE/SDL-gpf-kos-2025-11.patch"
     fi
     # Makefile.dc does not quote its install paths: stage in a path without spaces
