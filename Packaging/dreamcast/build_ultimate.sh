@@ -27,7 +27,11 @@ mkdir -p "$DEPS/lib" "$DEPS/include/bzlib" "$DEPS/include/SDL" "$DEPS/src" "$OUT
 # bzip2 1.0.8 (kos-ports has the recipe but no built library)
 if [ ! -f "$DEPS/lib/libbz2.a" ]; then
     cd "$DEPS/src"
-    [ -d bzip2-1.0.8 ] || curl -sSL https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz | tar xz
+    if [ ! -d bzip2-1.0.8 ]; then
+        curl -sSL -o bzip2.tar.gz https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz
+        echo "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269  bzip2.tar.gz" | sha256sum -c -
+        tar xzf bzip2.tar.gz
+    fi
     cd bzip2-1.0.8
     for f in blocksort huffman crctable randtable compress decompress bzlib; do
         kos-cc -O2 -D_FILE_OFFSET_BITS=64 -c $f.c -o $f.o
@@ -81,10 +85,12 @@ if [ ! -f "$T/flac.exe" ]; then
     curl -sSL -o "$DEPS/src/flac.zip" https://ftp.osuosl.org/pub/xiph/releases/flac/flac-1.4.3-win.zip
     echo "c4558cf79fc1365d1822f7945a20bdbf55f99642cee95a823d44f3a61fb748c6  $DEPS/src/flac.zip" | sha256sum -c -
     rm -rf "$DEPS/src/flac"
-    python -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$DEPS/src/flac.zip" "$DEPS/src/flac"
+    # isolated mode: nothing imported from the current folder (downloaded sources)
+    python -I -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$DEPS/src/flac.zip" "$DEPS/src/flac"
     F="$DEPS/src/flac/flac-1.4.3-win"
     cp "$F/Win64/flac.exe" "$F/Win64/libFLAC.dll" "$T/"
     for l in COPYING.GPL COPYING.Xiph COPYING.LGPL COPYING.FDL; do cp "$F/$l" "$T/flac-$l.txt"; done
 fi
 
+cd "$HERE"
 python "$HERE/disc_builder/make_kit.py" --build "$B" --ip "$OUT/IP.BIN" --tools "$T" --out "$OUT/kit"
