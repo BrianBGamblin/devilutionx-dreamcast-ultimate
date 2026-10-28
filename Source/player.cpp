@@ -2299,7 +2299,7 @@ void DcPreloadAssetsOfHero(Player &player)
 		return;
 
 	// What he has used before, now that everything the level itself needs is in (loaded with
-	// the hero's standing and walking, ahead of the monsters, three heroes' casting animations
+	// the hero's standing, ahead of the monsters, three heroes' casting animations
 	// left Hellfire's last level no gap for its largest monster file). The hero who holds the
 	// panel with a megabyte spare; the others with as much as a first-time animation asks for.
 	DcLoadUsedGraphics(player, &player == MyPlayer ? 1024 * 1024 : RoomForAnimation);
@@ -2392,6 +2392,16 @@ void DcPreloadHeroAssets()
 	if (HeadlessMode || MyPlayer == nullptr)
 		return;
 	DreamcastPreloading = true;
+	// What every hero on the level needs from the first step, whatever the room (InitPlayerGFX
+	// leaves it to here in a dungeon, so that the monsters go in first).
+	if (leveltype != DTYPE_TOWN) {
+		for (Player &player : Players) {
+			if (!player.plractive || !player.isOnActiveLevel() || player.hasNoLife())
+				continue;
+			for (const player_graphic graphic : { player_graphic::Walk, player_graphic::Attack, player_graphic::Hit })
+				LoadPlrGFX(player, graphic);
+		}
+	}
 	// The hero who holds the main panel first, as with one hero. Then the others played on
 	// this console, each only if the room asked for is still there after the one before: the
 	// two figures were measured with one hero, and every further hero takes from the same room.
@@ -2535,14 +2545,13 @@ void InitPlayerGFX(Player &player)
 	// On Dreamcast's limited 16MB RAM, only load essential animations.
 	// Other animations (spells, death, block) are loaded on-demand via LoadPlrGFX.
 	LoadPlrGFX(player, player_graphic::Stand);
-	LoadPlrGFX(player, player_graphic::Walk);
-	// In dungeons, also preload attack since it's immediately needed
-	if (leveltype != DTYPE_TOWN) {
-		LoadPlrGFX(player, player_graphic::Attack);
-		LoadPlrGFX(player, player_graphic::Hit);
-	}
+	// In a dungeon walking, attacking and being hit come at the end of the level load, after
+	// the monsters (DcPreloadHeroAssets): loaded here for three heroes, their pieces left
+	// Hellfire's last level no gap for a 692 KB monster file with 2.1 MB spare.
+	if (leveltype == DTYPE_TOWN)
+		LoadPlrGFX(player, player_graphic::Walk);
 	// (Whatever else this hero has used since the game started, spells and block, comes at
-	// the end of the level load: DcPreloadAssetsOfHero.)
+	// the end of the level load too: DcPreloadAssetsOfHero.)
 	if (DcPreloadRegardless)
 		DcLoadUsedGraphics(player, 0);
 #else
