@@ -2425,22 +2425,27 @@ bool SheetHolds(const OwnedClxSpriteSheet &owned, const uint8_t *address)
 /**
  * Lets go of one animation of one hero that is not on screen and was not started in the last
  * two seconds: casting, blocking, dying. (Standing, walking, attacking and being hit stay.)
+ * With lastResort, when nothing else is left: any animation not on screen, however recent,
+ * those four too (three heroes deep in Hellfire, where a death animation found no room). A
+ * disc read when it is next needed is better than the game stopping.
  * NewPlrAnim loads it again when it is next needed.
  */
-bool FreeIdleHeroAnimation()
+bool FreeIdleHeroAnimation(bool lastResort = false)
 {
 	const uint32_t now = SDL_GetTicks();
 	for (Player &player : Players) {
 		const size_t id = player.getId();
 		if (id >= MAX_PLRS)
 			continue;
-		for (const player_graphic graphic : { player_graphic::Magic, player_graphic::Fire, player_graphic::Lightning, player_graphic::Death, player_graphic::Block }) {
+		for (const player_graphic graphic : { player_graphic::Magic, player_graphic::Fire, player_graphic::Lightning, player_graphic::Death, player_graphic::Block, player_graphic::Attack, player_graphic::Hit, player_graphic::Walk, player_graphic::Stand }) {
+			if (!lastResort && (graphic == player_graphic::Attack || graphic == player_graphic::Hit || graphic == player_graphic::Walk || graphic == player_graphic::Stand))
+				continue;
 			PlayerAnimationData &animData = player.AnimationData[static_cast<size_t>(graphic)];
 			if (!animData.sprites)
 				continue;
 			if (graphic == player_graphic::Death && player.plractive && player.hasNoLife())
 				continue;
-			if (now - DreamcastGraphicStartedAt[id][static_cast<size_t>(graphic)] < 2000)
+			if (!lastResort && now - DreamcastGraphicStartedAt[id][static_cast<size_t>(graphic)] < 2000)
 				continue;
 			if (player.AnimInfo.sprites && SheetHolds(*animData.sprites, (*player.AnimInfo.sprites).data()))
 				continue;
@@ -2478,6 +2483,7 @@ void DcOutOfMemory()
 			std::printf("RECLAIM lit tile cache\n");
 			freed = true;
 		}
+		freed = freed || FreeIdleHeroAnimation(true);
 		busy = false;
 		if (freed)
 			return;

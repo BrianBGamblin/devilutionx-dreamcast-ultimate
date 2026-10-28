@@ -10,7 +10,10 @@
 
 /* DevilutionX Dreamcast: vendored from KallistiOS d142b568
    (kernel/arch/dreamcast/hardware/network/broadband_adapter.c) for the system link (DC_LINK).
-   Linking this file replaces the copy in libkallisti. One change, marked "dc_link:" below:
+   Linking this file replaces the copy in libkallisti. Two changes, marked "dc_link:" below.
+   The receive buffers (84 KB) come from the heap when the adapter is set up (bba_hw_init)
+   and go back when it is shut down, instead of being static: every player of the network
+   build had them taken from the game's main memory, adapter or not.
    RX_NOWRAP is the chip's WRAP bit (0x80) and was tested with __is_defined(), which is true
    only for a macro defined as 1, so the reader always took the wrapping path: a frame the
    chip wrote straight on past the end of the 16 KB ring was read back with its tail from the
@@ -22,6 +25,8 @@
    Re-sync when KOS is updated. */
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <malloc.h>
 #include <string.h>
 #include <assert.h>
 #include <dc/net/broadband_adapter.h>
@@ -244,6 +249,8 @@ static eth_rx_callback_t eth_rx_callback;
 
 /* Forward-declaration for IRQ handler */
 static void bba_irq_hnd(uint32 code, void *data);
+static int bba_rx_alloc(void);
+static void bba_rx_free(void);
 
 /* Reads the MAC address of the BBA into the specified array */
 void bba_get_mac(uint8 *arr) {
@@ -376,6 +383,10 @@ static int bba_hw_init(void) {
     /* Disable all multi-interrupts */
     g2_write_16(NIC(RT_MULTIINTR), 0);
 
+    /* dc_link: the interrupt handler copies frames out into these */
+    if(bba_rx_alloc() < 0)
+        return -4;
+
     /* Enable G2 interrupts */
     asic_evt_set_handler(ASIC_EVT_EXP_PCI, bba_irq_hnd, NULL);
     asic_evt_enable(ASIC_EVT_EXP_PCI, BBA_ASIC_IRQ);
@@ -435,6 +446,8 @@ static void bba_hw_shutdown(void) {
     /* Disable G2 interrupts */
     asic_evt_disable(ASIC_EVT_EXP_PCI, BBA_ASIC_IRQ);
     asic_evt_remove_handler(ASIC_EVT_EXP_PCI);
+
+    bba_rx_free();
 }
 
 static void g2_read_block_8_fast(uint8 *dst, uint8 *src, int len) {
@@ -481,13 +494,37 @@ static void g2_read_block_8_fast(uint8 *dst, uint8 *src, int len) {
 static struct pkt {
     int pkt_size;
     uint8 * rxbuff;
-} rx_pkt[MAX_PKTS];
+} *rx_pkt; /* dc_link: [MAX_PKTS], from the heap (bba_rx_alloc) */
 
-static uint8 rxbuff[RXBSZ + 2 * 1600] __attribute__((aligned(32)));
+static uint8 *rxbuff; /* dc_link: [RXBSZ + 2 * 1600], 32-byte aligned, from the heap */
 static uint32 rxbuff_pos;
 static int rxin;
 static int rxout;
 static int dma_used;
+
+static int bba_rx_alloc(void) {
+    if(rxbuff != NULL)
+        return 0;
+
+    rxbuff = memalign(32, RXBSZ + 2 * 1600);
+    rx_pkt = calloc(MAX_PKTS, sizeof(*rx_pkt));
+    if(rxbuff == NULL || rx_pkt == NULL) {
+        dbglog(DBG_ERROR, "bba: no room for the receive buffers\n");
+        bba_rx_free();
+        return -1;
+    }
+
+    rxbuff_pos = 0;
+    rxin = rxout = 0;
+    return 0;
+}
+
+static void bba_rx_free(void) {
+    free(rxbuff);
+    free(rx_pkt);
+    rxbuff = NULL;
+    rx_pkt = NULL;
+}
 
 static uint32 rx_size;
 
