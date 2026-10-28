@@ -37,8 +37,9 @@ MAX_PER_ADDR = 8
 # Guessing game codes: a right code is let in at once. A wrong one answers after WRONG_CODE_SECS,
 # and only WRONG_CODE_SLOTS wrong answers are made at a time, so guessing has one speed limit for
 # the whole relay however many networks it comes from. An address with too many wrong codes in
-# WRONG_CODE_WINDOW is turned away (only that machine); its network (IPv4 /24, IPv6 /64) with
-# too many waits five times as long for wrong answers, so neighbours are never locked out.
+# WRONG_CODE_WINDOW is turned away (only that machine: an IPv4 address or an IPv6 /64); its
+# network (IPv4 /24, IPv6 /48) with too many waits five times as long for wrong answers, so
+# neighbours are never locked out.
 WRONG_CODE_SECS = 2
 WRONG_CODE_SLOTS = 16
 WRONG_CODE_ADDR_LIMIT = 10
@@ -67,7 +68,8 @@ class Conn:
         self.writer = writer
         self.plr = None
         self.room = None
-        self.addr = writer.get_extra_info("peername")[0]
+        self.ip = writer.get_extra_info("peername")[0]
+        self.addr = machine(self.ip)
         self.name = "%s:%d" % writer.get_extra_info("peername")[:2]
 
     def send(self, payload, flags=0):
@@ -97,12 +99,23 @@ wrong_codes = collections.deque(maxlen=20000)  # (time, address, network) of rec
 wrong_code_slots = None  # asyncio.Semaphore(WRONG_CODE_SLOTS), made in main()
 
 
+def machine(addr):
+    """What counts as one machine for the caps: an IPv4 address, or an IPv6 /64 (one home
+    holds a whole /64 and could take a new address from it for every try)."""
+    ip = ipaddress.ip_address(addr)
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    if ip.version == 4:
+        return str(ip)
+    return str(ipaddress.ip_network("%s/64" % ip, strict=False))
+
+
 def network(addr):
     """The network an address belongs to for the guessing limit: one home or provider block."""
     ip = ipaddress.ip_address(addr)
     if ip.version == 6 and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
-    return ipaddress.ip_network("%s/%d" % (ip, 24 if ip.version == 4 else 64), strict=False)
+    return ipaddress.ip_network("%s/%d" % (ip, 24 if ip.version == 4 else 48), strict=False)
 
 
 def recent_wrong_codes():
@@ -208,7 +221,7 @@ async def handle(reader, writer):
             log.info("%s created room %s", conn.name, room.code)
         elif hello[:1] == b"J":
             code = hello[1:].decode("ascii", "replace").strip().upper()
-            net = network(conn.addr)
+            net = network(conn.ip)
             if address_guessing(conn.addr):
                 # this one machine's own doing; its neighbours are not affected
                 async with wrong_code_slots:
