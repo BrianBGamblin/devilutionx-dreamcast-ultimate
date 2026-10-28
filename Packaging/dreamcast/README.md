@@ -1,9 +1,10 @@
-# Diablo Dreamcast Ultimate
+# DevilutionX Dreamcast Ultimate
 
-An unofficial Dreamcast version of DevilutionX: Diablo and Hellfire on the console, drawn and lit
-by the video chip, with its sound on the sound chip, local co-op for up to three players, memory
-card saves, and LAN and online play over the Broadband Adapter. Not made or supported by
-Blizzard Entertainment. Credits: [disc_builder/CREDITS.md](disc_builder/CREDITS.md).
+An unofficial Dreamcast version of DevilutionX that plays Diablo and Hellfire on the console:
+drawn and lit by the video chip, its sound on the sound chip, local co-op for up to three
+players, memory card saves, and (experimental, tested only in the Flycast emulator so far) LAN
+and online play over the Broadband Adapter. Not made or supported by Blizzard Entertainment.
+Credits: [disc_builder/CREDITS.md](disc_builder/CREDITS.md).
 
 ## Playing
 
@@ -19,7 +20,7 @@ Windows stops at 260 characters). In the DreamSDK shell:
 
 ```sh
 sh Packaging/dreamcast/build_ultimate.sh          # LINK=1 for the Broadband Adapter build
-python build-dreamcast-ultimate/kit/build_disc.py --game "path/to/Diablo" --out diablo-dc.cdi
+python build-dreamcast-ultimate/kit/build_disc.py --game "path/to/Diablo" --out devilutionx-dc.cdi
 ```
 
 The script builds bzip2 and [GPF's SDL 1.2](https://github.com/GPF/SDL-1.2) (at the tested commit,

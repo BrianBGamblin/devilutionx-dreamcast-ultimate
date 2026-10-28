@@ -1,7 +1,7 @@
 # Credits
 
-Diablo Dreamcast Ultimate is an unofficial, free, fan-made Dreamcast version of DevilutionX.
-It is not made, approved or supported by Blizzard Entertainment. Diablo and Hellfire are
+DevilutionX Dreamcast Ultimate is an unofficial, free, fan-made Dreamcast version of DevilutionX
+that plays Diablo and Hellfire. It is not made, approved or supported by Blizzard Entertainment. Diablo and Hellfire are
 trademarks of Blizzard Entertainment, Inc.; Hellfire was made by Synergistic Software for
 Sierra. No game data comes with this project: the disc builder reads it from your own copy.
 
@@ -9,7 +9,8 @@ Sierra. No game data comes with this project: the disc builder reads it from you
 
 - **Brian Gamblin** and **Claude** (Anthropic): the Dreamcast Ultimate work on top of the
   ports below (video chip drawing and lighting, sound on the sound chip, local co-op for three,
-  memory card saves, disc layout and loading, Broadband Adapter play and the relay, this builder).
+  memory card saves, disc layout and loading, Broadband Adapter play and the relay (experimental),
+  this builder).
 
 ## Built on
 

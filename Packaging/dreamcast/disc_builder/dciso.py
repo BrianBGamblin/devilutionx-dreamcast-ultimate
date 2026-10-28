@@ -258,7 +258,7 @@ def build_iso(tree, out_path, ip_bin, volume='DIABLO', session_start=11702, weig
         v[190:318] = text('', 128)
         v[318:446] = text('', 128)
         v[446:574] = text('', 128)
-        v[574:702] = text('DIABLO DC DISC BUILDER', 128)
+        v[574:702] = text('DEVILUTIONX DC DISC BUILDER', 128)
         v[702:813] = text('', 111)
         v[813:830] = volume_date(t)
         v[830:847] = volume_date(t)

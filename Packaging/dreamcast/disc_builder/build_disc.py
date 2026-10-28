@@ -1,7 +1,7 @@
-"""build_disc.py - make the Diablo Dreamcast disc image from your own copy of Diablo.
+"""build_disc.py - make the DevilutionX Dreamcast Ultimate disc image from your own copy of Diablo.
 
     build_disc.py                                  window (pick the folder, press Build)
-    build_disc.py --game "C:\\GOG Games\\Diablo" --out diablo-dc.cdi [--no-hellfire] [--keep-work]
+    build_disc.py --game "C:\\GOG Games\\Diablo" --out devilutionx-dc.cdi [--no-hellfire] [--keep-work]
 
 Needs DIABDAT.MPQ (the GOG release or the original CD), and for Hellfire hellfire.mpq, hfmonk.mpq,
 hfmusic.mpq and hfvoice.mpq (in the same folder or a "hellfire" folder beside it). The game's
@@ -262,11 +262,11 @@ def gui():
     from tkinter import filedialog, ttk
 
     win = tk.Tk()
-    win.title('Diablo Dreamcast disc builder')
+    win.title('DevilutionX Dreamcast Ultimate - disc builder')
     win.resizable(False, False)
     events = queue.Queue()
     game = tk.StringVar(value=guess_game_folder())
-    out = tk.StringVar(value=os.path.join(os.path.expanduser('~'), 'Desktop', 'diablo-dc.cdi'))
+    out = tk.StringVar(value=os.path.join(os.path.expanduser('~'), 'Desktop', 'devilutionx-dc.cdi'))
     use_hf = tk.BooleanVar(value=True)
     frame = ttk.Frame(win, padding=12)
     frame.grid()
@@ -331,9 +331,9 @@ def main():
             return
         except ImportError:
             pass
-    ap = argparse.ArgumentParser(description='Make the Diablo Dreamcast disc image from your own copy of Diablo.')
+    ap = argparse.ArgumentParser(description='Make the DevilutionX Dreamcast Ultimate disc image from your own copy of Diablo.')
     ap.add_argument('--game', default=guess_game_folder(), help='folder with DIABDAT.MPQ (and the Hellfire archives)')
-    ap.add_argument('--out', default='diablo-dc.cdi', help='disc image to write')
+    ap.add_argument('--out', default='devilutionx-dc.cdi', help='disc image to write')
     ap.add_argument('--no-hellfire', action='store_true', help='leave Hellfire off the disc')
     ap.add_argument('--keep-work', action='store_true', help='keep the unpacked data beside the image (faster next time)')
     a = ap.parse_args()

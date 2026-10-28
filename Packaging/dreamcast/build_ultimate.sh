@@ -1,9 +1,9 @@
 #!/bin/sh
-# build_ultimate.sh - build Diablo Dreamcast Ultimate and its disc builder kit with DreamSDK
+# build_ultimate.sh - build DevilutionX Dreamcast Ultimate and its disc builder kit with DreamSDK
 # (Windows, https://dreamsdk.org, KallistiOS 2.2). Run it in the DreamSDK shell from anywhere:
 #     sh Packaging/dreamcast/build_ultimate.sh
 # Output: build-dreamcast-ultimate/kit/ (no game data). Then make the disc from your copy of Diablo:
-#     python build-dreamcast-ultimate/kit/build_disc.py --game "path/to/Diablo" --out diablo-dc.cdi
+#     python build-dreamcast-ultimate/kit/build_disc.py --game "path/to/Diablo" --out devilutionx-dc.cdi
 # Needs git, curl and Python 3 with numpy on the PATH.
 #   LINK=1     with the Broadband Adapter (LAN and online play)
 #   KOS_ROOT   DreamSDK's toolchain folder, default C:/DreamSDK/opt/toolchains/dc
