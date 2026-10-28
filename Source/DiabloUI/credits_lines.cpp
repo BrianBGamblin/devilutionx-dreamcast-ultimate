@@ -6,6 +6,19 @@
 namespace devilution {
 
 const char *const CreditLines[] = {
+#ifdef __DREAMCAST__
+	"DevilutionX Dreamcast Ultimate",
+	"	Brian Gamblin (GamblinGames),",
+	"	creator of My Mysterious Creature",
+	"	with Claude (Anthropic)",
+	"",
+	"Built on",
+	"	DevilutionX by the diasurgical team",
+	"	the Dreamcast port by Panagiotis Georgiadis",
+	"	local co-op work by Yuri Pourre",
+	"	KallistiOS, and SDL for the Dreamcast by GPF",
+	"",
+#endif
 	N_("Game Design"),
 	"	Blizzard North",
 	"",

@@ -33,8 +33,10 @@ PLAYING IT
 
 ONLINE AND NETWORK PLAY (EXPERIMENTAL)
   With a Broadband Adapter the game can host or join games over a home network, and online
-  through a relay with a four-letter game code. This has only been tested in the Flycast
-  emulator so far, not on a real console with the adapter. Reports are welcome.
+  through a relay server with a four-letter game code (Multi Player, Ethernet, "Set an online
+  server"; anyone can run a relay, see relay/README.md in the source). This has only been
+  tested in the Flycast emulator so far, not on a real console with the adapter. Reports
+  are welcome.
 
 The full credits are in CREDITS.md. The source of the game and of this builder:
   (link to the public repository goes here)

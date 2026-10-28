@@ -138,6 +138,7 @@ constexpr int DcLinkHostDirect = -100;
 constexpr int DcLinkJoinDirect = -101;
 constexpr int DcLinkHostOnline = -102;
 constexpr int DcLinkJoinOnline = -103;
+constexpr int DcLinkSetServer = -104;
 
 /** Modem host: "" answers a ringing phone, "direct" answers at once (see Transport::Host). */
 const char *DcLinkHostOption = "";
@@ -201,6 +202,9 @@ bool DcLinkDescribe(int value)
 	case DcLinkJoinOnline:
 		text = _("Join a game on the internet with the four-letter code its host's screen shows.");
 		break;
+	case DcLinkSetServer:
+		text = _("Online games go through a relay server. Enter its address here (experimental).");
+		break;
 	default:
 		return false;
 	}
@@ -227,6 +231,10 @@ void DcLinkAddActions()
 			vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Host an online game"), DcLinkHostOnline, UiFlags::ColorUiGold));
 			vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("Join an online game"), DcLinkJoinOnline, UiFlags::ColorUiGold));
 		}
+		// The list keeps a view of the text, so it lives here
+		static std::string serverLabel;
+		serverLabel = net::relay::Available() ? StrCat(_("Server: "), net::relay::Server()) : std::string(_("Set an online server"));
+		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(std::string_view(serverLabel), DcLinkSetServer, UiFlags::ColorUiGold));
 		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(std::string_view {}, -1, UiFlags::ElementDisabled));
 		vecSelGameDlgItems.push_back(std::make_unique<UiListItem>(_("On this network"), -1, UiFlags::ElementDisabled | UiFlags::ColorWhitegold));
 		// The search never stops, so there is no moment to say "none".
@@ -263,6 +271,11 @@ bool DcLinkSelect(int value)
 			return true;
 		}
 		DcLinkJoin();
+		return true;
+	case DcLinkSetServer:
+		if (UiDcLinkEnterServer(GetOptions().Network.szRelay, sizeof(GetOptions().Network.szRelay)))
+			SaveOptions();
+		UiInitGameSelectionList("");
 		return true;
 	case DcLinkHostDirect:
 		DcLinkHostOption = "direct";

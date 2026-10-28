@@ -1,0 +1,25 @@
+# Online relay for DevilutionX Dreamcast Ultimate (dvl_relay.py) as a systemd service on Linux.
+#   sudo cp dvl_relay.py /opt/dvl-relay/ && sudo cp dvl-relay.service /etc/systemd/system/
+#   sudo systemctl enable --now dvl-relay ; sudo ufw allow 6112/tcp
+#   journalctl -u dvl-relay -f
+[Unit]
+Description=DevilutionX Dreamcast Ultimate online relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 -u /opt/dvl-relay/dvl_relay.py --port 6112
+Restart=always
+RestartSec=5
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target

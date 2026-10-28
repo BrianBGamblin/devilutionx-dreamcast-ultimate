@@ -341,6 +341,29 @@ bool UiDcLinkEnterCode(char *code, size_t size)
 	return true;
 }
 
+bool UiDcLinkEnterServer(char *server, size_t size)
+{
+	Mode = EntryMode::Address;
+	PlaceCount = AddressPlaces;
+
+	unsigned parts[4];
+	bool valid = std::sscanf(server, "%u.%u.%u.%u", &parts[0], &parts[1], &parts[2], &parts[3]) == 4;
+	for (unsigned i = 0; valid && i < 4; i++)
+		valid = parts[i] <= 255;
+	for (int i = 0; i < 4; i++)
+		Places[i] = valid ? static_cast<int>(parts[i]) : 0;
+	CurrentPlace = 0;
+
+	if (!RunEntry(_("Online server").data(), _("Enter the address of an online relay (see the project's page).\nLeft / right: next number.  Up / down: change it.  L / R: by ten.\n0.0.0.0 turns online games off.").data()))
+		return false;
+	if (Places[0] == 0 && Places[1] == 0 && Places[2] == 0 && Places[3] == 0) {
+		if (size != 0)
+			server[0] = '\0';
+	} else
+		std::snprintf(server, size, "%d.%d.%d.%d", Places[0], Places[1], Places[2], Places[3]);
+	return true;
+}
+
 bool UiDcLinkEnterNumber(char *number, size_t size)
 {
 	Mode = EntryMode::Number;

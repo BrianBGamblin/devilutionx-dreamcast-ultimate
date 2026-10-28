@@ -36,4 +36,10 @@ bool UiDcLinkEnterNumber(char *number, size_t size);
 /** The same for an online game's code: four letters (dvlnet/relay.hpp). */
 bool UiDcLinkEnterCode(char *code, size_t size);
 
+/**
+ * The same for the online relay's address (port 6112). 0.0.0.0 means none: out comes "".
+ * @param server in: the relay set now; out: the one entered
+ */
+bool UiDcLinkEnterServer(char *server, size_t size);
+
 } // namespace devilution
