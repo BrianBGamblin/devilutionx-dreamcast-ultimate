@@ -35,9 +35,9 @@ MAX_QUEUED = 256 * 1024  # a player this far behind is dropped rather than slowi
 MAX_CONNS = 128         # the relay is on the open internet: caps on what one address or all can hold
 MAX_PER_ADDR = 8
 WRONG_CODE_SECS = 2     # a wrong code answers slowly, so codes can't be guessed quickly
-WRONG_CODE_LIMIT = 10   # a network (IPv4 /24, IPv6 /64) with this many wrong codes in WRONG_CODE_WINDOW is turned away
-WRONG_CODE_GLOBAL = 200  # past this many wrong codes from everybody in the window, wrong codes answer more slowly
-WRONG_CODE_BUSY_SECS = 15
+WRONG_CODE_LIMIT = 10   # a network (IPv4 /24, IPv6 /48) with this many wrong codes in WRONG_CODE_WINDOW is turned away
+WRONG_CODE_GLOBAL = 200  # past this many from everybody, any network with a recent wrong code is turned away
+                         # (one that has not guessed is never affected, so a right code from it always gets in)
 WRONG_CODE_WINDOW = 300
 JOIN_SECS = 15          # after the hello, the game's join request must come this soon
 CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ"  # no I or O: they read as 1 and 0
@@ -96,7 +96,7 @@ def network(addr):
     ip = ipaddress.ip_address(addr)
     if ip.version == 6 and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
-    return ipaddress.ip_network("%s/%d" % (ip, 24 if ip.version == 4 else 64), strict=False)
+    return ipaddress.ip_network("%s/%d" % (ip, 24 if ip.version == 4 else 48), strict=False)
 
 
 def recent_wrong_codes():
@@ -107,8 +107,10 @@ def recent_wrong_codes():
 
 
 def guessing(net):
-    """Whether this network has sent too many wrong codes lately."""
-    return sum(1 for _, n in recent_wrong_codes() if n == net) >= WRONG_CODE_LIMIT
+    """Whether this network has sent too many wrong codes lately, or any while everybody is guessing."""
+    recent = recent_wrong_codes()
+    mine = sum(1 for _, n in recent if n == net)
+    return mine >= WRONG_CODE_LIMIT or (mine > 0 and len(recent) >= WRONG_CODE_GLOBAL)
 
 
 FIXED_CODE = None  # --code: tests know the first room's code in advance
@@ -206,10 +208,8 @@ async def handle(reader, writer):
                 return
             room = rooms.get(code)
             if room is None:
-                # many networks guessing at once: wrong codes answer more slowly (right ones never wait)
-                busy = len(recent_wrong_codes()) >= WRONG_CODE_GLOBAL
                 wrong_codes.append((time.time(), net))
-                await asyncio.sleep(WRONG_CODE_BUSY_SECS if busy else WRONG_CODE_SECS)
+                await asyncio.sleep(WRONG_CODE_SECS)
                 conn.send(b"EThere is no game with that code.", RELAY_FLAGS)
                 await writer.drain()
                 return
