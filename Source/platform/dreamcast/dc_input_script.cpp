@@ -552,8 +552,8 @@ void StartHangWatchdog()
 		char type;
 		int code;
 		if (std::sscanf(line, "%u %c", &ms, &type) == 2 && ms == 0 && (type == 'J' || type == 'Y')) {
-			// "0 J 10.0.0.78" or "0 J TEST": the address "Join by address" starts from, or the
-			// online game code, so a run joins by pad; "0 Y 10.0.0.78:6113": the online relay
+			// "0 J 192.168.1.23" or "0 J TEST": the address "Join by address" starts from, or the
+			// online game code, so a run joins by pad; "0 Y 192.168.1.23:6113": the online relay
 			char *text = type == 'J' ? TestLinkHostBuf : TestRelayBuf;
 			std::sscanf(line, "%u %c %63s", &ms, &type, text);
 			std::printf("LINK %s %s\n", type == 'J' ? "join address" : "relay", text);

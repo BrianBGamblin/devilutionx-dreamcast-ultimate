@@ -1,0 +1,370 @@
+diff --git a/include/SDL_dreamcast.h b/include/SDL_dreamcast.h
+index 2cb2efc..8330552 100644
+--- a/include/SDL_dreamcast.h
++++ b/include/SDL_dreamcast.h
+@@ -15,6 +15,7 @@ typedef enum {
+ void SDL_DC_SetVideoDriver(SDL_DC_driver value);
+ void SDL_DC_SetWindow(int width, int height);
+ void SDL_DC_VerticalWait(SDL_bool value);
++void SDL_DC_DoubleBufferInVideoRam(SDL_bool value);
+ void SDL_DC_ShowAskHz(SDL_bool value);
+ void SDL_DC_Default60Hz(SDL_bool value);
+ 
+@@ -37,6 +38,15 @@ void SDL_DC_EmulateVirtualKeyboard(SDL_bool value);
+ void SDL_DC_EmulateKeyboard(SDL_bool value);
+ void SDL_DC_EmulateMouse(SDL_bool value);
+ 
++/* Audio buffers delivered too late since start (each is an audible stutter), and the longest
++   time between two deliveries since the last call. */
++unsigned int SDL_DC_AudioLateBuffers(unsigned int *worst_gap_ms);
++unsigned long long SDL_DC_AudioCpuTime(void);
++void *SDL_DC_AudioThread(void);
++
++/* Which controller port (0-3) joystick 0 reads. Default 0. */
++void SDL_DC_SetPrimaryPad(int port);
++
+ void SDL_DC_SetSoundBuffer(void *buffer);
+ void SDL_DC_RestoreSoundBuffer(void);
+ 
+diff --git a/src/audio/dc/aica/SDL_dcaudio.c b/src/audio/dc/aica/SDL_dcaudio.c
+index a13cca3..e3cba93 100644
+--- a/src/audio/dc/aica/SDL_dcaudio.c
++++ b/src/audio/dc/aica/SDL_dcaudio.c
+@@ -34,6 +34,7 @@
+ #include <unistd.h>
+ #include <sys/types.h>
+ #include <kos/thread.h>
++#include <arch/timer.h>
+ 
+ 
+ #include "SDL_audio.h"
+@@ -110,8 +111,10 @@ static void DCAUD_WaitAudio(_THIS)
+ {
+ 	if (this->hidden->playing) {
+ 		/* wait */
++		/* Sleep between polls: with thd_pass() this thread stays runnable and was
++		   measured using 13-20% of the CPU doing nothing. A buffer lasts tens of ms. */
+ 		while(SDL_DC_aica_get_pos(0)/this->spec.samples == this->hidden->nextbuf) {
+-			thd_pass();
++			thd_sleep(1);
+ 		}
+ 	}
+ 	else
+@@ -129,6 +132,10 @@ static __inline__ void SDL_DC_spu_memload_stereo8(int leftpos,int rightpos,void
+ 	while(size--) {
+ 		register unsigned lval,rval;
+ 
++		/* The bus to the sound chip queues 8 writes; past that, a console loses them (heard as
++		   crackle in the music). KallistiOS drains the queue every 8 writes (spu_memload). */
++		SDL_DC_G2_FIFO_WAIT();
++
+ 		lval = *src++; rval = *src++;
+ 		lval|= (*src++)<<8; rval|= (*src++)<<8;
+ 		lval|= (*src++)<<16; rval|= (*src++)<<16;
+@@ -172,6 +179,10 @@ static __inline__ void SDL_DC_spu_memload_stereo16(int leftpos,int rightpos,void
+ 	while(size--) {
+ 		register unsigned lval,rval;
+ 
++		/* The bus to the sound chip queues 8 writes; past that, a console loses them (heard as
++		   crackle in the music). KallistiOS drains the queue every 8 writes (spu_memload). */
++		SDL_DC_G2_FIFO_WAIT();
++
+ 		lval = (*src++); rval = *src++;
+ 		lval|= (*src++)<<16; rval|= (*src++)<<16;
+ 		SDL_DC_G2_WRITE_32(left++,lval);
+@@ -204,6 +215,7 @@ static __inline__ void SDL_DC_spu_memload_mono(uint32 dst, uint32 *__restrict__
+ 	SDL_DC_G2_LOCK(old1, old2);
+ 	size >>= 5;
+ 	while(size--) {
++		SDL_DC_G2_FIFO_WAIT();
+ 		SDL_DC_G2_WRITE_32(dat++,*src++);
+ 		SDL_DC_G2_WRITE_32(dat++,*src++);
+ 		SDL_DC_G2_WRITE_32(dat++,*src++);
+@@ -217,15 +229,64 @@ static __inline__ void SDL_DC_spu_memload_mono(uint32 dst, uint32 *__restrict__
+ 	SDL_DC_G2_FIFO_WAIT();
+ }
+ 
++/* How often a buffer was handed over too late: the sound chip had already wrapped round to
++   stale data, which is heard as a stutter. For the game's performance meter and test runs. */
++static unsigned int dcaud_late_buffers = 0;
++static unsigned int dcaud_worst_gap_ms = 0;
++
++static kthread_t *dcaud_thread = NULL;
++
++/* Processor time the audio thread has used so far, in nanoseconds (mixing and decoding). */
++unsigned long long SDL_DC_AudioCpuTime(void)
++{
++	return dcaud_thread ? thd_get_cpu_time(dcaud_thread) : 0;
++}
++
++/* The audio thread itself (a kthread_t pointer), or NULL before the first buffer. */
++void *SDL_DC_AudioThread(void)
++{
++	return dcaud_thread;
++}
++
++unsigned int SDL_DC_AudioLateBuffers(unsigned int *worst_gap_ms)
++{
++	if (worst_gap_ms) {
++		*worst_gap_ms = dcaud_worst_gap_ms;
++		dcaud_worst_gap_ms = 0;
++	}
++	return dcaud_late_buffers;
++}
++
+ static void DCAUD_PlayAudio(_THIS)
+ {
+ 	SDL_AudioSpec *spec = &this->spec;
+ 	unsigned int offset;
++	static uint64 last_ms = 0;
++	uint64 now_ms = timer_ms_gettime64();
++
++	if (dcaud_thread == NULL) {
++		/* The sound chip holds one buffer of slack. A game that uses every millisecond it is
++		   given (a real console, unlike an emulator) must not make this thread queue behind
++		   it: run it ahead of the default priority. It sleeps while it waits. */
++		dcaud_thread = thd_get_current();
++		thd_set_prio(dcaud_thread, PRIO_DEFAULT - 2);
++	}
++
++	if (this->hidden->playing && last_ms != 0 && spec->freq > 0) {
++		/* Two half-buffers are in the chip; one period of slack is all there is. */
++		unsigned int period_ms = (unsigned int)(spec->samples * 1000 / spec->freq);
++		unsigned int gap_ms = (unsigned int)(now_ms - last_ms);
++		if (gap_ms > dcaud_worst_gap_ms)
++			dcaud_worst_gap_ms = gap_ms;
++		if (gap_ms > period_ms * 2 + 4)
++			dcaud_late_buffers++;
++	}
++	last_ms = now_ms;
+ 
+ 	if (this->hidden->playing) {
+ 		/* wait */
+ 		while(SDL_DC_aica_get_pos(0)/spec->samples == this->hidden->nextbuf) {
+-			thd_pass();
++			thd_sleep(1);
+ 		}
+ 	}
+ 
+diff --git a/src/audio/dc/aica/aica.h b/src/audio/dc/aica/aica.h
+index 90ffab6..040d8d2 100644
+--- a/src/audio/dc/aica/aica.h
++++ b/src/audio/dc/aica/aica.h
+@@ -21,6 +21,7 @@
+     Sam Lantinga
+     slouken@libsdl.org
+ */
++#include <stdint.h>
+ #include "SDL_config.h"
+ 
+ #include <arch/irq.h>
+@@ -63,14 +64,14 @@
+ 			irq_restore(OLD); \
+ 	} while(0)
+ 
+-#define SDL_DC_DMAC_CHCR3 *((vuint32 *)0xffa0003c)
++#define SDL_DC_DMAC_CHCR3 *((volatile uint32_t *)0xffa0003c)
+ 
+ #define SDL_DC_G2_LOCK(OLD1, OLD2) \
+ 	do { \
+ 		OLD1 = irq_disable(); \
+ 		OLD2 = SDL_DC_DMAC_CHCR3; \
+ 		SDL_DC_DMAC_CHCR3 = OLD2 & ~1; \
+-		while((*(vuint32 *)0xa05f688c) & 0x20) \
++		while((*(volatile uint32_t *)0xa05f688c) & 0x20) \
+ 			; \
+ 	} while(0)
+ 
+@@ -81,14 +82,14 @@
+ 	} while(0)
+ 
+ #define SDL_DC_G2_WRITE_32(ADDR,VALUE) \
+-	*((vuint32*)ADDR) = VALUE
++	*((volatile uint32_t*)ADDR) = VALUE
+ 
+ #define SDL_DC_G2_READ_32(ADDR) \
+-	*((vuint32*)ADDR)
++	*((volatile uint32_t*)ADDR)
+ 
+ #define SDL_DC_G2_FIFO_WAIT() \
+ 	{ \
+-		vuint32 const *g2_fifo = (vuint32*)0xa05f688c; \
++		volatile uint32_t const *g2_fifo = (volatile uint32_t*)0xa05f688c; \
+ 		int i; \
+ 		for (i=0; i<0x1800; i++) \
+ 			if (!(*g2_fifo & 0x11)) break; \
+diff --git a/src/joystick/dc/SDL_sysjoystick.c b/src/joystick/dc/SDL_sysjoystick.c
+index 7423aaa..e50382a 100644
+--- a/src/joystick/dc/SDL_sysjoystick.c
++++ b/src/joystick/dc/SDL_sysjoystick.c
+@@ -52,7 +52,7 @@ extern unsigned __sdl_dc_mouse_shift;
+ 
+ #define MAX_JOYSTICKS	8	/* only 2 are supported in the multimedia API */
+ #define MAX_AXES	6	/* each joystick can have up to 6 axes */
+-#define MAX_BUTTONS	8	/* and 8 buttons                      */
++#define MAX_BUTTONS	10	/* 8 buttons, and the two triggers as buttons 8 (L) and 9 (R) */
+ #define	MAX_HATS	2
+ 
+ #define	JOYNAMELEN	8
+@@ -124,6 +124,14 @@ void SDL_DC_EmulateMouse(SDL_bool value)
+ 	__sdl_dc_emulate_mouse=(int)value;
+ }
+ 
++static int __sdl_dc_primary_pad=0;
++
++void SDL_DC_SetPrimaryPad(int port)
++{
++	if (port >= 0 && port < 4)
++		__sdl_dc_primary_pad=port;
++}
++
+ 
+ 
+ int SDL_SYS_JoystickInit(void)
+@@ -492,7 +500,15 @@ static void joyUpdate(SDL_Joystick *joystick) {
+ 
+ 
+ 	//Get buttons of the Controller
+-	maple_device_t * dev = SYS_Joystick_addr[joystick->index];
++	/* Local co-op: joystick 0 can be given another controller port (the hero who holds the
++	   main panel plays with the full control scheme); that port's joystick gets port A. */
++	int port = joystick->index;
++	if (port == 0)
++		port = __sdl_dc_primary_pad;
++	else if (port == __sdl_dc_primary_pad)
++		port = 0;
++	maple_device_t * dev = maple_enum_type(port, MAPLE_FUNC_CONTROLLER);
++	if (!dev) return;
+     cond = (cont_state_t *)maple_dev_status(dev);
+ 
+     if (!cond) return;
+@@ -713,6 +729,22 @@ if (virtual_keyboard_visible) {
+ 			}
+ 		SDL_PrivateJoystickAxis(joystick, 3, cond->ltrig);
+     }
++	/* The triggers also as buttons 8 (L) and 9 (R), for programs that use them as shoulder
++	   buttons. Down past a third of the travel, up again below a sixth. */
++	{
++		static unsigned char trig_down[4][2];
++		const int pad = joystick->index & 3;
++		const int ldown = cond->ltrig > (trig_down[pad][0] ? 40 : 90);
++		const int rdown = cond->rtrig > (trig_down[pad][1] ? 40 : 90);
++		if (ldown != trig_down[pad][0]) {
++			trig_down[pad][0] = (unsigned char)ldown;
++			SDL_PrivateJoystickButton(joystick, 8, ldown ? SDL_PRESSED : SDL_RELEASED);
++		}
++		if (rdown != trig_down[pad][1]) {
++			trig_down[pad][1] = (unsigned char)rdown;
++			SDL_PrivateJoystickButton(joystick, 9, rdown ? SDL_PRESSED : SDL_RELEASED);
++		}
++	}
+ 	//Check Joystick Axis P2
+ 	if (cond->joy2x!=prev_joy2x)
+ 		SDL_PrivateJoystickAxis(joystick, 4, cond->joy2x);
+diff --git a/src/thread/dc/SDL_sysmutex.c b/src/thread/dc/SDL_sysmutex.c
+index 6ce6a8f..7516902 100644
+--- a/src/thread/dc/SDL_sysmutex.c
++++ b/src/thread/dc/SDL_sysmutex.c
+@@ -27,12 +27,17 @@
+ #include "SDL_thread.h"
+ #include "SDL_systhread_c.h"
+ 
+-#include <arch/spinlock.h>
++/* A KOS mutex, not a spinlock: a spinlock waits with thd_pass(), which only gives way to
++   threads of the same or a higher priority. The audio thread runs ahead of the game (see
++   SDL_dcaudio.c); when it woke up while the game held the audio lock it spun for ever and
++   nothing else ran again: the console stood still, without a word. A mutex puts the waiter
++   to sleep until the holder lets go. */
++#include <kos/mutex.h>
+ 
+ struct SDL_mutex {
+ 	int recursive;
+ 	Uint32 owner;
+-	spinlock_t mutex;
++	mutex_t mutex;
+ };
+ 
+ /* Create a mutex */
+@@ -43,7 +48,7 @@ SDL_mutex *SDL_CreateMutex(void)
+ 	/* Allocate mutex memory */
+ 	mutex = (SDL_mutex *)SDL_malloc(sizeof(*mutex));
+ 	if ( mutex ) {
+-		spinlock_init(&mutex->mutex);
++		mutex_init(&mutex->mutex, MUTEX_TYPE_NORMAL);
+ 		mutex->recursive = 0;
+ 		mutex->owner = 0;
+ 	} else {
+@@ -56,6 +61,7 @@ SDL_mutex *SDL_CreateMutex(void)
+ void SDL_DestroyMutex(SDL_mutex *mutex)
+ {
+ 	if ( mutex ) {
++		mutex_destroy(&mutex->mutex);
+ 		SDL_free(mutex);
+ 	}
+ }
+@@ -81,7 +87,7 @@ int SDL_mutexP(SDL_mutex *mutex)
+ 		   We set the locking thread id after we obtain the lock
+ 		   so unlocks from other threads will fail.
+ 		*/
+-		spinlock_lock(&mutex->mutex);
++		mutex_lock(&mutex->mutex);
+ 		mutex->owner = this_thread;
+ 		mutex->recursive = 0;
+ 	}
+@@ -116,7 +122,7 @@ int SDL_mutexV(SDL_mutex *mutex)
+ 		   then release the lock semaphore.
+ 		 */
+ 		mutex->owner = 0;
+-		spinlock_unlock(&mutex->mutex);
++		mutex_unlock(&mutex->mutex);
+ 	}
+ 	return 0;
+ #endif /* SDL_THREADS_DISABLED */
+diff --git a/src/video/dc/SDL_dcvideo.c b/src/video/dc/SDL_dcvideo.c
+index 13562a2..9f3f059 100644
+--- a/src/video/dc/SDL_dcvideo.c
++++ b/src/video/dc/SDL_dcvideo.c
+@@ -337,6 +337,16 @@ static void *sdl_dc_memfreed;
+ 
+ static void *sdl_dc_dblfreed=NULL;
+ static void *sdl_dc_dblmem=NULL;
++/* Double buffer placed in video memory instead of main RAM: for programs that present frames
++   themselves and only need SDL_Flip as a fallback (saves width*height*2 bytes of heap).
++   It sits after the space of three frame buffers, so such a program can use those for its
++   own page flipping without SDL ever drawing into a visible one. */
++static int sdl_dc_dbl_in_vram=0;
++
++void SDL_DC_DoubleBufferInVideoRam(SDL_bool value)
++{
++	sdl_dc_dbl_in_vram=value;
++}
+ static unsigned sdl_dc_dblsize=0;
+ 
+ int __sdl_dc_is_60hz=0;
+@@ -516,8 +526,13 @@ SDL_Surface *DC_SetVideoMode(_THIS, SDL_Surface *current,
+ 		}
+ #endif
+ 		sdl_dc_dblsize=(width*height*(bpp>>3));
+-		sdl_dc_dblfreed = calloc(128+sdl_dc_dblsize,1);
+-		sdl_dc_dblmem = (unsigned short *)(((((unsigned)sdl_dc_dblfreed)+64)/64)*64);
++		if (sdl_dc_dbl_in_vram) {
++			sdl_dc_dblfreed = NULL;
++			sdl_dc_dblmem = (char *)vram_l + 3 * sdl_dc_dblsize;
++		} else {
++			sdl_dc_dblfreed = calloc(128+sdl_dc_dblsize,1);
++			sdl_dc_dblmem = (unsigned short *)(((((unsigned)sdl_dc_dblfreed)+64)/64)*64);
++		}
+ 		current->pixels = sdl_dc_dblmem;
+ 	}
+ 
+@@ -653,7 +668,9 @@ static int DC_FlipHWSurface(_THIS, SDL_Surface *surface)
+ 	if (surface->flags & SDL_DOUBLEBUF) {
+ 		if (sdl_dc_wait_vblank)
+ 			vid_waitvbl();
+-		if (SDL_DC_GetVideoDriver()!=SDL_DC_DIRECT_VIDEO)
++		if (sdl_dc_dbl_in_vram)
++			sq_cpy(vram_l,sdl_dc_dblmem,sdl_dc_dblsize);
++		else if (SDL_DC_GetVideoDriver()!=SDL_DC_DIRECT_VIDEO)
+ 		{
+ 			dcache_flush_range((uintptr_t)sdl_dc_dblmem,sdl_dc_dblsize);
+ 			while (!pvr_dma_ready());
