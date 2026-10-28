@@ -13,6 +13,12 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 OUT="$ROOT/build-dreamcast-ultimate"
 DEPS="$OUT/deps"
 B="$OUT/game"
+# the build's deepest paths run 150 characters and more below the source folder (CMake's
+# downloads), and ninja cannot go past Windows' 260
+if [ "$(printf %s "$(cygpath -m "$ROOT")" | wc -c)" -gt 60 ]; then
+    echo "The source folder's path is too long for the build ($(cygpath -m "$ROOT")): use a short one such as C:/dcdev/diablo"
+    exit 1
+fi
 export KOS_ROOT="${KOS_ROOT:-C:/DreamSDK/opt/toolchains/dc}"
 export DC_DEPS="$(cygpath -m "$DEPS")"
 export PATH=/mingw64/bin:$PATH

@@ -14,7 +14,8 @@ disc image. See [disc_builder/README.txt](disc_builder/README.txt).
 ## Building from source
 
 Built and tested with [DreamSDK](https://dreamsdk.org) on Windows (KallistiOS 2.2.2, GCC 13.2).
-In the DreamSDK shell:
+Keep the source in a short folder such as `C:\dcdev\diablo` (the build's own paths are long and
+Windows stops at 260 characters). In the DreamSDK shell:
 
 ```sh
 sh Packaging/dreamcast/build_ultimate.sh          # LINK=1 for the Broadband Adapter build
