@@ -280,7 +280,7 @@ def gui():
     ttk.Checkbutton(frame, text='Include Hellfire (when its archives are there)', variable=use_hf).grid(row=4, column=0, sticky='w', pady=(10, 0))
     bar = ttk.Progressbar(frame, length=440, maximum=1.0)
     bar.grid(row=5, column=0, columnspan=2, sticky='we', pady=(12, 4))
-    text = tk.Text(frame, width=72, height=12, state='disabled')
+    text = tk.Text(frame, width=66, height=12, state='disabled')
     text.grid(row=6, column=0, columnspan=2)
     button = ttk.Button(frame, text='Build')
     button.grid(row=7, column=0, columnspan=2, pady=(10, 0))
