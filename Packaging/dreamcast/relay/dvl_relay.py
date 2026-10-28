@@ -16,6 +16,7 @@ those three bytes except the join request.
 """
 import argparse
 import asyncio
+import collections
 import logging
 import secrets
 import socket
@@ -33,6 +34,10 @@ MAX_QUEUED = 256 * 1024  # a player this far behind is dropped rather than slowi
 MAX_CONNS = 128         # the relay is on the open internet: caps on what one address or all can hold
 MAX_PER_ADDR = 8
 WRONG_CODE_SECS = 2     # a wrong code answers slowly, so codes can't be guessed quickly
+WRONG_CODE_LIMIT = 5    # and an address with this many wrong codes in WRONG_CODE_WINDOW is turned away
+WRONG_CODE_GLOBAL = 200  # as is everybody once this many wrong codes arrive in the window (many addresses guessing)
+WRONG_CODE_WINDOW = 300
+JOIN_SECS = 15          # after the hello, the game's join request must come this soon
 CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ"  # no I or O: they read as 1 and 0
 CODE_LENGTH = 4
 
@@ -81,6 +86,17 @@ class Room:
 
 rooms = {}
 conns = {}  # address -> open connections
+wrong_codes = collections.deque()  # (time, address) of recent wrong codes
+
+
+def guessing(addr):
+    """Whether this address, or everybody, has sent too many wrong codes lately."""
+    now = time.time()
+    while wrong_codes and now - wrong_codes[0][0] > WRONG_CODE_WINDOW:
+        wrong_codes.popleft()
+    if len(wrong_codes) >= WRONG_CODE_GLOBAL:
+        return True
+    return sum(1 for _, a in wrong_codes if a == addr) >= WRONG_CODE_LIMIT
 
 
 FIXED_CODE = None  # --code: tests know the first room's code in advance
@@ -169,8 +185,15 @@ async def handle(reader, writer):
             log.info("%s created room %s", conn.name, room.code)
         elif hello[:1] == b"J":
             code = hello[1:].decode("ascii", "replace").strip().upper()
+            if guessing(conn.addr):
+                await asyncio.sleep(WRONG_CODE_SECS)
+                log.warning("%s: too many wrong codes, refused", conn.name)
+                conn.send(b"EToo many wrong codes. Try again in a few minutes.", RELAY_FLAGS)
+                await writer.drain()
+                return
             room = rooms.get(code)
             if room is None:
+                wrong_codes.append((time.time(), conn.addr))
                 await asyncio.sleep(WRONG_CODE_SECS)
                 conn.send(b"EThere is no game with that code.", RELAY_FLAGS)
                 await writer.drain()
@@ -183,10 +206,13 @@ async def handle(reader, writer):
             return
         conn.room = room
         conn.send(b"K" + room.code.encode("ascii"), RELAY_FLAGS)
+        joined_by = time.monotonic() + JOIN_SECS
         while True:
-            flags, pkt = await asyncio.wait_for(read_frame(reader), IDLE_SECS)
+            wait = IDLE_SECS if conn.plr is not None else max(0.1, joined_by - time.monotonic())
+            flags, pkt = await asyncio.wait_for(read_frame(reader), wait)
             if flags != 0 or len(pkt) < 3:
-                continue
+                log.info("%s: not a game packet, closed", conn.name)
+                return
             if conn.plr is None:
                 if pkt[0] == PT_JOIN_REQUEST and not handle_join(room, conn, pkt, creator):
                     return
