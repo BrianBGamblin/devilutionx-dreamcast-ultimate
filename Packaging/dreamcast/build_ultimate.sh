@@ -80,7 +80,8 @@ fi
 if [ ! -f "$T/flac.exe" ]; then
     curl -sSL -o "$DEPS/src/flac.zip" https://ftp.osuosl.org/pub/xiph/releases/flac/flac-1.4.3-win.zip
     echo "c4558cf79fc1365d1822f7945a20bdbf55f99642cee95a823d44f3a61fb748c6  $DEPS/src/flac.zip" | sha256sum -c -
-    rm -rf "$DEPS/src/flac" && unzip -q "$DEPS/src/flac.zip" -d "$DEPS/src/flac"
+    rm -rf "$DEPS/src/flac"
+    python -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$DEPS/src/flac.zip" "$DEPS/src/flac"
     F="$DEPS/src/flac/flac-1.4.3-win"
     cp "$F/Win64/flac.exe" "$F/Win64/libFLAC.dll" "$T/"
     for l in COPYING.GPL COPYING.Xiph COPYING.LGPL COPYING.FDL; do cp "$F/$l" "$T/flac-$l.txt"; done
