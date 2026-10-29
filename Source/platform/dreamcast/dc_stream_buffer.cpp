@@ -16,7 +16,6 @@
 #include <kos/mutex.h>
 #include <kos/sem.h>
 #include <kos/thread.h>
-#include <arch/timer.h>
 
 #include "dc_input_script.hpp"
 #include "dc_vram_heap.hpp"
@@ -80,13 +79,6 @@ ReadAhead Buffers[] = {
 };
 
 unsigned Waits = 0;
-
-/** Test runs only: what the streams do (RA lines), to line up with a recording of the sound. */
-#define RA_TRACE(...) \
-	do { \
-		if (TestScriptOnDisc()) \
-			std::printf(__VA_ARGS__); \
-	} while (false)
 } // namespace
 bool TestNoVideoReadAhead = false;
 namespace {
@@ -112,7 +104,6 @@ void *ReaderThread(void *param)
 	for (;;) {
 		sem_wait(&ra->wake);
 		ServeStream(ra);
-		RA_TRACE("RA t=%u %s reader done\n", static_cast<unsigned>(timer_ms_gettime64()), ra->label);
 		// (Close does not wait for this: the file and the ring are let go of here)
 		SDL_RWclose(ra->inner);
 		ra->inner = nullptr;
@@ -146,7 +137,6 @@ void ServeStream(ReadAhead *ra)
 			want &= ~static_cast<size_t>(2047);
 		mutex_unlock(&ra->stateMutex);
 		if (seekTo >= 0) {
-			RA_TRACE("RA t=%u %s reader seeks to %d\n", static_cast<unsigned>(timer_ms_gettime64()), ra->label, static_cast<int>(seekTo));
 			mutex_lock(&ra->ioMutex);
 			SDL_RWseek(ra->inner, static_cast<int>(seekTo), RW_SEEK_SET);
 			mutex_unlock(&ra->ioMutex);
@@ -164,11 +154,9 @@ void ServeStream(ReadAhead *ra)
 		// this is beyond it.
 		mutex_lock(&ra->ioMutex);
 		size_t got = 0;
-		const uint64_t readStart = timer_ms_gettime64();
 		if (generation == ra->generation)
 			got = SDL_RWread(ra->inner, ra->ring + tail, 1, want);
 		mutex_unlock(&ra->ioMutex);
-		RA_TRACE("RA t=%u %s read %u at %d tail %u got %u in %u ms%s\n", static_cast<unsigned>(readStart), ra->label, static_cast<unsigned>(want), static_cast<int>(ra->fetchPos), static_cast<unsigned>(tail), static_cast<unsigned>(got), static_cast<unsigned>(timer_ms_gettime64() - readStart), generation == ra->generation ? "" : " (thrown away)");
 
 		mutex_lock(&ra->stateMutex);
 		if (generation == ra->generation) {
@@ -247,7 +235,6 @@ int Read(SDL_RWops *context, void *ptr, int size, int maxnum)
 		if (!waited) {
 			waited = true;
 			Waits++;
-			RA_TRACE("RA t=%u %s dry at %d\n", static_cast<unsigned>(timer_ms_gettime64()), ra->label, static_cast<int>(ra->readPos));
 		}
 		thd_sleep(2);
 	}
@@ -291,7 +278,6 @@ int Seek(SDL_RWops *context, int offset, int whence)
 	// for as long as the drive took, seconds on a console busy with other files.)
 	// Whole chunks only, so the drive reads keep going straight into the aligned buffer.
 	const int64_t fetchFrom = target - (target % static_cast<int64_t>(2048));
-	RA_TRACE("RA t=%u %s seek from %d to %d\n", static_cast<unsigned>(timer_ms_gettime64()), ra->label, static_cast<int>(ra->readPos), static_cast<int>(target));
 	ra->pendingSeek = fetchFrom;
 	ra->fetchPos = fetchFrom;
 	ra->readPos = fetchFrom;
@@ -323,7 +309,6 @@ int Close(SDL_RWops *context)
 	// waited for its drive read in flight (the game stopped while a speech line was cut short
 	// by the next).
 	ReadAhead *ra = Self(context);
-	RA_TRACE("RA t=%u %s close at %d of %d\n", static_cast<unsigned>(timer_ms_gettime64()), ra->label, static_cast<int>(ra->readPos), static_cast<int>(ra->fileSize));
 	ra->abandoned = true;
 	ra->quit = true;
 	SDL_FreeRW(context);
@@ -376,8 +361,11 @@ SDL_RWops *WrapWithReadAhead(SDL_RWops *inner)
 	if (chosen != nullptr && chosen->inUse && chosen->quit) {
 		// Closed a moment ago (a track or video right after the last): Close does not wait for
 		// its reader's drive read in flight, so wait here for the reader to let go. Without the
-		// ring the stream read the drive from the audio thread, which a console cannot keep up
-		// with: the whole track crackled (Brian, disc 17: the menu music and the credits).
+		// ring the stream read the drive from the audio thread: on a console-speed drive the
+		// Hellfire intro drew 398 of its 669 frames.
+		// (No printing from the reader or audio threads: they run above the game, and KallistiOS's
+		// stdio lock spins with thd_pass, so one waiting on the game's printf never let the game
+		// run again - test runs froze after a level load.)
 		for (int waitedMs = 0; chosen->inUse && waitedMs < 3000; waitedMs += 2)
 			thd_sleep(2);
 	}
@@ -410,7 +398,6 @@ SDL_RWops *WrapWithReadAhead(SDL_RWops *inner)
 	wrapped->close = Close;
 	wrapped->hidden.unknown.data1 = &ra;
 
-	RA_TRACE("RA t=%u %s open %d bytes\n", static_cast<unsigned>(timer_ms_gettime64()), ra.label, size);
 	sem_signal(&ra.wake);
 
 	// Wait here, in the thread that asked for the sound, until the first stretch is in: the
