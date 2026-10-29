@@ -840,6 +840,7 @@ DreamcastOptions::DreamcastOptions()
     , performanceMeter("Performance Meter", OptionEntryFlags::None, N_("Performance Meter"), N_("Shows where each frame's time goes, memory in use, and sound dropouts. Start + L also switches it."), false)
     , handPointer("Hand Pointer", OptionEntryFlags::None, N_("Hand Pointer"), N_("Hold Start and move the stick to steer the hand. Start+B clicks, Start+Y right-clicks."), false)
     , rumble("Rumble", OptionEntryFlags::None, N_("Rumble"), N_("A Jump Pack shakes when your hero is hurt."), true)
+    , soundLevel("Sound Level", OptionEntryFlags::None, N_("Console Sound Level"), N_("Turn down (in dB) if the music crackles or distorts on your television or sound system: some setups distort the loudest music at full level. Turn the television up to make up for it."), -6, { 0, -3, -6, -9, -12 })
     , vmuScreen("VMU Screen", OptionEntryFlags::None, N_("VMU Screen"), N_("Shows your life and mana on the memory card's screen."), true)
     , videoMemory("Video Memory", OptionEntryFlags::CantChangeInGame, N_("Use Video Memory"), N_("Keeps sounds and death animations in spare video memory. Turn off only if sounds or corpses look or sound wrong; deep levels will then run out of memory. Takes effect at the next start."), true)
     , pageFlipping("Page Flipping", OptionEntryFlags::CantChangeInGame, N_("Page Flipping"), N_("Draws without tearing. Turn off only if the picture is wrong. Takes effect at the next start."), true)
@@ -875,6 +876,7 @@ std::vector<OptionEntryBase *> DreamcastOptions::GetEntries()
 		&framePacing,
 		&steady30,
 		&rumble,
+		&soundLevel,
 		&vmuScreen,
 		&videoMemory,
 		&pageFlipping,

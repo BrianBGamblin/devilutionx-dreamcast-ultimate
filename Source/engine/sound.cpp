@@ -270,6 +270,13 @@ const auto OptionChangeBufferSize = (GetOptions().Audio.bufferSize.SetValueChang
 const auto OptionChangeResamplingQuality = (GetOptions().Audio.resamplingQuality.SetValueChangedCallback(OptionAudioChanged), true);
 const auto OptionChangeResampler = (GetOptions().Audio.resampler.SetValueChangedCallback(OptionAudioChanged), true);
 const auto OptionChangeDevice = (GetOptions().Audio.device.SetValueChangedCallback(OptionAudioChanged), true);
+#ifdef __DREAMCAST__
+void OptionSoundLevelChanged()
+{
+	dc::ChipSetSoundLevel(*GetOptions().Dreamcast.soundLevel);
+}
+const auto OptionChangeSoundLevel = (GetOptions().Dreamcast.soundLevel.SetValueChangedCallback(OptionSoundLevelChanged), true);
+#endif
 
 } // namespace
 
@@ -382,6 +389,7 @@ void snd_init()
 #ifdef __DREAMCAST__
 	// (after SDL's audio has started: it clears the sound chip's memory)
 	dc::ChipVoicesInit();
+	dc::ChipSetSoundLevel(*GetOptions().Dreamcast.soundLevel);
 #endif
 
 	duplicateSoundsMutex.emplace();

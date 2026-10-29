@@ -27,7 +27,7 @@ index 2cb2efc..8330552 100644
  void SDL_DC_RestoreSoundBuffer(void);
  
 diff --git a/src/audio/dc/aica/SDL_dcaudio.c b/src/audio/dc/aica/SDL_dcaudio.c
-index a13cca3..e3cba93 100644
+index a13cca3..a10c21f 100644
 --- a/src/audio/dc/aica/SDL_dcaudio.c
 +++ b/src/audio/dc/aica/SDL_dcaudio.c
 @@ -34,6 +34,7 @@
@@ -80,7 +80,7 @@ index a13cca3..e3cba93 100644
  		SDL_DC_G2_WRITE_32(dat++,*src++);
  		SDL_DC_G2_WRITE_32(dat++,*src++);
  		SDL_DC_G2_WRITE_32(dat++,*src++);
-@@ -217,15 +229,64 @@ static __inline__ void SDL_DC_spu_memload_mono(uint32 dst, uint32 *__restrict__
+@@ -217,15 +229,70 @@ static __inline__ void SDL_DC_spu_memload_mono(uint32 dst, uint32 *__restrict__
  	SDL_DC_G2_FIFO_WAIT();
  }
  
@@ -90,6 +90,12 @@ index a13cca3..e3cba93 100644
 +static unsigned int dcaud_worst_gap_ms = 0;
 +
 +static kthread_t *dcaud_thread = NULL;
++
++/* The channels' direct output level the game asks for (0-15, 3 dB a step; 15 is full). Loud music
++   at full level crackled on a console, never in an emulator (Diablo disc 17: its loudest track,
++   the menu's, crackled most). */
++unsigned int SDL_DC_AudioDirectLevel = 15;
++static unsigned int dcaud_applied_level = 15;
 +
 +/* Processor time the audio thread has used so far, in nanoseconds (mixing and decoding). */
 +unsigned long long SDL_DC_AudioCpuTime(void)
@@ -145,6 +151,30 @@ index a13cca3..e3cba93 100644
 +			thd_sleep(1);
  		}
  	}
+ 
+@@ -253,6 +320,23 @@ static void DCAUD_PlayAudio(_THIS)
+ 			SDL_DC_aica_play(0,mode,this->hidden->leftpos ,0,spec->samples<<1,spec->freq,255,0,1);
+ 			SDL_DC_aica_play(1,mode,this->hidden->rightpos,0,spec->samples<<1,spec->freq,255,255,1);
+ 		}
++		dcaud_applied_level = 15;
++	}
++
++	if (dcaud_applied_level != SDL_DC_AudioDirectLevel) {
++		unsigned int level = SDL_DC_AudioDirectLevel & 0xf;
++		int old = 0;
++		SDL_DC_G2_LOCK_SIMPLE(old);
++		SDL_DC_G2_FIFO_WAIT();
++		if (spec->channels==1) {
++			SDL_DC_CHNREG32(0, 36) = SDL_DC_AICAPAN(128) | (level<<8);
++		} else {
++			SDL_DC_CHNREG32(0, 36) = SDL_DC_AICAPAN(0) | (level<<8);
++			SDL_DC_CHNREG32(1, 36) = SDL_DC_AICAPAN(255) | (level<<8);
++		}
++		SDL_DC_G2_UNLOCK_SIMPLE(old);
++		SDL_DC_G2_FIFO_WAIT();
++		dcaud_applied_level = level;
+ 	}
+ }
  
 diff --git a/src/audio/dc/aica/aica.h b/src/audio/dc/aica/aica.h
 index 90ffab6..040d8d2 100644

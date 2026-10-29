@@ -26,7 +26,18 @@ namespace dc {
 
 bool ChipVoicesDisabled = false;
 
+} // namespace dc
+} // namespace devilution
+
+extern "C" unsigned int SDL_DC_AudioDirectLevel;
+
+namespace devilution {
+namespace dc {
+
 namespace {
+
+/** The voices' direct output level (0-15, 3 dB a step; 15 is full): ChipSetSoundLevel. */
+uint32_t DirectLevel = 15;
 
 constexpr uint32_t PoolStart = 0x20000;
 constexpr int FirstVoice = 2;
@@ -209,6 +220,14 @@ bool ChipWavParse(const uint8_t *head, size_t headBytes, size_t fileSize, ChipWa
 		at = body + length + (length & 1);
 	}
 	return false;
+}
+
+void ChipSetSoundLevel(int db)
+{
+	// Voices started from now on, and SDL's two channels (music, speech, videos) at its next
+	// buffer (SDL_dcaudio.c): loud music at full level crackled on a console (Brian, disc 17).
+	DirectLevel = static_cast<uint32_t>(15 - std::clamp(-db / 3, 0, 14));
+	SDL_DC_AudioDirectLevel = DirectLevel;
 }
 
 void ChipVoicesInit()
@@ -414,7 +433,7 @@ void ChipSoundPlay(int handle, int attenuation, int pan, bool loop)
 		Put(channel, 8, 0);                       // loop start
 		Put(channel, 12, sound.frames & 0xffff);  // end
 		Put(channel, 24, FrequencyRegister(sound.rate));
-		Put(channel, 36, panBits | (0xfU << 8));              // pan, full direct level
+		Put(channel, 36, panBits | (DirectLevel << 8));       // pan, direct level
 		Put(channel, 40, 0x24 | (static_cast<uint32_t>(attenuation) << 8)); // filter off, volume
 		Put(channel, 16, 0x1f);                   // no envelope
 		Put(channel, 20, 0x1f);                   // let go at once

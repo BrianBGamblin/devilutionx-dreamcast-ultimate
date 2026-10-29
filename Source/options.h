@@ -901,6 +901,8 @@ struct DreamcastOptions : OptionCategoryBase {
 	OptionEntryBoolean handPointer;
 	/** Jump pack kicks when the hero is hurt. */
 	OptionEntryBoolean rumble;
+	/** dB under full level for everything the sound chip plays (dc_aica_voices.cpp, ChipSetSoundLevel). */
+	OptionEntryInt<int> soundLevel;
 	/** Life and mana bars on the memory card's screen. */
 	OptionEntryBoolean vmuScreen;
 	/** Sounds and death animations in spare video memory (dc_vram_heap.hpp). Next start. */

@@ -23,6 +23,8 @@ extern bool ChipVoicesDisabled;
 
 /** After SDL's audio has started (it clears the chip's memory): an empty pool and idle voices. */
 void ChipVoicesInit();
+/** Everything the sound chip plays this many dB (0, -3, ... -42) under full level. */
+void ChipSetSoundLevel(int db);
 /** Before SDL's audio stops: every voice silenced, the pool forgotten. */
 void ChipVoicesShutdown();
 
