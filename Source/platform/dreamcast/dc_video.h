@@ -116,7 +116,8 @@ unsigned ChipRenderMs();
 unsigned ChipRenderUs();
 /**
  * The most spare list room (64-byte blocks) the chip took in one frame for screen squares whose
- * list ran past its own, and in *lost the times it ran out of room altogether, since the last call.
+ * list ran past its own, and in *lost the times it ran out of room altogether or refused what it
+ * was sent (strip halt, input error, input overflow: a console only), since the last call.
  */
 unsigned ChipListRoom(unsigned *lost);
 /** The same since start-up, for test runs (not reset). */
@@ -201,6 +202,8 @@ bool ChipFloorSolidWanted();
 /** Test switch (script `X 8192` turns it off). */
 void SetChipFloorSolidWanted(bool wanted);
 void SetChipSmoothLight(bool wanted);
+/** Test switch (script `X 32768` turns it off): smooth lighting reaches the wall pieces too (ChipWallAdd). */
+void SetChipSmoothWalls(bool wanted);
 /**
  * Lighting by the chip, set for each frame of the dungeon: tiles and sprites are kept at full
  * light and the chip darkens each piece by a colour for its light level, worked out from the
@@ -294,8 +297,12 @@ bool ChipSpritesWanted();
 void ChipSpriteStats(unsigned *shown, unsigned *made, unsigned *refused, unsigned why[5]);
 /** For test output, since the start: pieces whose slot held another tile, textures found changed, frames that found dithering on. */
 void ChipCheckStats(unsigned *slotChanged, unsigned *textureChanged, unsigned *ditherFound);
-/** @param seeThrough at half strength over what lies behind it (and then nothing is keyed out of the frame) */
-bool ChipWallAdd(int slot, int x, int y, bool seeThrough, int light = 0);
+/**
+ * @param seeThrough at half strength over what lies behind it (and then nothing is keyed out of the frame)
+ * @param shade smooth lighting: its light in quarters of a level (0-60), so that a wall does not
+ * step a whole level at once as the light moves; -1: its level
+ */
+bool ChipWallAdd(int slot, int x, int y, bool seeThrough, int light = 0, int shade = -1);
 /** Wall pieces in this frame; pieces refused for want of room at their place since the last call. */
 void ChipWallStats(unsigned *walls, unsigned *binRefused);
 

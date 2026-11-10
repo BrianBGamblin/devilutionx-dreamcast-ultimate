@@ -708,6 +708,31 @@ static void DrawDungeon(const Surface & /*out*/, const Lightmap & /*lightmap*/, 
 bool ChipFloorNow = false;
 /** This frame's solid wall pieces go to the video chip. */
 bool ChipWallNow = false;
+/**
+ * Smooth lighting: the light of the cell being drawn (DrawCell) in quarters of a level, for its
+ * wall pieces; -1: its own level. The mean of the light at the tile's four points as the floor
+ * has it (DrawFloorTile), so a wall changes by a fraction of a level as the light moves, in step
+ * with the floor next to it, where its tile's own level steps a whole one at once. Worked out
+ * for the first piece the cell hands over (most cells have none): ChipWallShadeUnknown until then.
+ */
+constexpr int ChipWallShadeUnknown = -2;
+int ChipWallShade = -1;
+Point ChipWallTilePosition;
+
+int ChipWallShadeNow()
+{
+	if (ChipWallShade == ChipWallShadeUnknown) {
+		const int x = ChipWallTilePosition.x;
+		const int y = ChipWallTilePosition.y;
+		if (!dc::ChipSmoothLight() || x <= 0 || y <= 0 || x >= MAXDUNX - 1 || y >= MAXDUNY - 1)
+			return ChipWallShade = -1;
+		// (the four points' sums added up: the tile four times, its sides twice, its corners once)
+		const int sum = 4 * dLight[x][y] + 2 * (dLight[x - 1][y] + dLight[x + 1][y] + dLight[x][y - 1] + dLight[x][y + 1])
+		    + dLight[x - 1][y - 1] + dLight[x + 1][y - 1] + dLight[x - 1][y + 1] + dLight[x + 1][y + 1];
+		ChipWallShade = (sum + 2) / 4;
+	}
+	return ChipWallShade;
+}
 
 /** Which pixels of a tile a texture holds: all, or one of the two parts of a piece that is half see-through. */
 enum ChipTilePart : uint8_t {
@@ -850,7 +875,7 @@ bool ChipWallTile(const Surface &out, const Lightmap &lightmap, Point position, 
 		return false;
 	const int x = out.region.x + position.x;
 	const int y = out.region.y + top;
-	if (!dc::ChipWallAdd(slot, x, y, seeThrough, std::max(light, 0)))
+	if (!dc::ChipWallAdd(slot, x, y, seeThrough, std::max(light, 0), light >= 0 ? ChipWallShadeNow() : -1))
 		return false;
 	if (seeThrough) {
 		dc::ChipWallCounts[3]++;
@@ -906,6 +931,11 @@ void DrawCell(const Surface &out, const Lightmap lightmap, Point tilePosition, P
 
 	const uint8_t *tbl = LightTables[lightTableIndex].data();
 	const uint8_t *foliageTbl = tbl;
+#ifdef __DREAMCAST__
+	// (two stores a cell: anything more here is paid by every cell, wall or not)
+	ChipWallShade = ChipWallShadeUnknown;
+	ChipWallTilePosition = tilePosition;
+#endif
 #ifdef _DEBUG
 	int walkpathIdx = -1;
 	Point originalTargetBufferPosition;

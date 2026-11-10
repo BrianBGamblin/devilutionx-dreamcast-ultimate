@@ -890,6 +890,8 @@ void PumpInputScript()
 			TestOutlineAll = (entry.code & 4096) != 0;
 			SetChipFloorSolidWanted((entry.code & 8192) == 0);
 			DcBusyMapWanted = (entry.code & 16384) == 0;
+			// 32768: smooth lighting for the floor only, the walls by whole levels (as up to disc 17)
+			SetChipSmoothWalls((entry.code & 32768) == 0);
 			std::printf("CHIPPARTS t=%u %d\n", static_cast<unsigned>(now), entry.code);
 			entry.done = true;
 		} else if (entry.type == 'E') {

@@ -851,6 +851,11 @@ struct FloorQuad {
 	 * when it is lit flat.
 	 */
 	uint8_t corners[4];
+	/**
+	 * Its light in quarters of a level (0-60), which a flat piece is lit by: four times `light`, or
+	 * with smooth lighting a wall piece's own (ChipWallAdd).
+	 */
+	uint8_t shade;
 };
 constexpr uint8_t NoCorners = 0xFF;
 /**
@@ -1530,7 +1535,8 @@ void SubmitFloor(PieceList list)
 	                                                               : (RedNow ? FloorHeaderRed : FloorHeader);
 	// Lit by the chip: the header carries the colour of a light level, so the pieces go level by
 	// level (the see-through ones in their order, which their mixing depends on: a header wherever
-	// the level changes; the others lie by depth, in any order).
+	// the level changes; the others lie by depth, in any order). A level here is a piece's shade,
+	// in quarters of a light level: a wall piece under smooth lighting lies between two levels.
 	const bool lit = LightTablesNow != nullptr;
 	static uint16_t byLight[MaxFloorQuads];
 	int count = 0;
@@ -1541,17 +1547,17 @@ void SubmitFloor(PieceList list)
 					byLight[count++] = static_cast<uint16_t>(i);
 			}
 		} else {
-			int start[17] = {};
+			int start[62] = {};
 			for (int i = 0; i < NumFloorQuads; i++) {
 				if (ListOf(FloorQuads[i].slot) == list)
-					start[FloorQuads[i].light + 1]++;
+					start[FloorQuads[i].shade + 1]++;
 			}
-			for (int level = 0; level < 16; level++)
-				start[level + 1] += start[level];
-			count = start[16];
+			for (int shade = 0; shade <= 60; shade++)
+				start[shade + 1] += start[shade];
+			count = start[61];
 			for (int i = 0; i < NumFloorQuads; i++) {
 				if (ListOf(FloorQuads[i].slot) == list)
-					byLight[start[FloorQuads[i].light]++] = static_cast<uint16_t>(i);
+					byLight[start[FloorQuads[i].shade]++] = static_cast<uint16_t>(i);
 			}
 		}
 		if (count == 0)
@@ -1585,11 +1591,15 @@ void SubmitFloor(PieceList list)
 		// (smoothly lit pieces go as polygons of their own: SubmitSmoothFloor)
 		if (q.corners[0] != NoCorners && !RedNow)
 			continue;
-		if (lit && q.light != headerLight) {
-			headerLight = q.light;
+		// (reddened, for pause and death: by whole levels, as LightRgbRed is worked out)
+		const int light = RedNow ? q.light : q.shade;
+		if (lit && light != headerLight) {
+			headerLight = light;
 			pvr_sprite_hdr_t levelHeader = header;
-			levelHeader.mode3 = (header.mode3 & ~PVR_TXRFMT_8BPP_PAL(3)) | PVR_TXRFMT_8BPP_PAL(BankOf(headerLight, RedNow));
-			levelHeader.argb = (header.argb & 0xFF000000) | (RedNow ? LightRgbRed : LightRgb)[headerLight];
+			const int bank = BankOf(RedNow ? light : std::min(light / 4, 15), RedNow);
+			levelHeader.mode3 = (header.mode3 & ~PVR_TXRFMT_8BPP_PAL(3)) | PVR_TXRFMT_8BPP_PAL(bank);
+			// (a whole level's SmoothArgb is its LightRgb: the same fit, rounded the same way)
+			levelHeader.argb = (header.argb & 0xFF000000) | ((RedNow ? LightRgbRed[light] : SmoothArgb[bank][light]) & 0x00FFFFFF);
 			pvr_prim(&levelHeader, sizeof(levelHeader));
 		}
 		q.slot &= SlotMask;
@@ -1640,6 +1650,8 @@ void SubmitFloor(PieceList list)
  */
 pvr_poly_hdr_t FloorPolyHeader;
 bool SmoothWanted = true;
+/** Test switch (script `X 32768`): with smooth lighting, wall pieces still lit by their tile's whole level. */
+bool SmoothWallsOff = false;
 int NumSmoothQuads = 0;
 /** Polygons take half again the chip's memory of a sprite piece: beyond this many a frame, flat. */
 constexpr int MaxSmoothQuads = 700;
@@ -2009,7 +2021,7 @@ void DecodeSprite(const uint8_t *src, size_t size, unsigned width, unsigned heig
 	}
 }
 
-/** Times the chip ran out of room for its lists (squares' or pieces'), and the most spare list room a frame took (64-byte blocks), since the meter last looked. */
+/** Times the chip ran out of room for its lists (squares' or pieces') or refused its input (StartVideoChip), and the most spare list room a frame took (64-byte blocks), since the meter last looked. */
 volatile unsigned ChipRoomLost = 0;
 unsigned ChipSpareBlocks = 0;
 /** The same since start-up (test runs). */
@@ -2805,8 +2817,10 @@ void ChipFloorStore(int slot, const uint8_t *pixels, int pitch)
 }
 
 namespace {
-bool AddTileQuad(int slot, int x, int y, unsigned order, bool seeThrough, int light, const uint8_t *corners = nullptr)
+bool AddTileQuad(int slot, int x, int y, unsigned order, bool seeThrough, int light, const uint8_t *corners = nullptr, int shade = -1)
 {
+	// (between two levels only with smooth lighting; from level 15 on it is black)
+	const auto quarters = static_cast<uint8_t>(shade >= 0 && SmoothWanted && !SmoothWallsOff && LightTablesNow != nullptr ? std::min(shade, 60) : light * 4);
 	if (NumFloorQuads >= MaxFloorQuads)
 		return false;
 	// (Zoom: where the enlarged view shows it)
@@ -2853,7 +2867,7 @@ bool AddTileQuad(int slot, int x, int y, unsigned order, bool seeThrough, int li
 			QuadHeldSrc[NumFloorQuads] = FloorCache[slot].src;
 			QuadHeldTbl[NumFloorQuads] = FloorCache[slot].tbl;
 		}
-		FloorQuads[NumFloorQuads++] = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot | SolidFlag), static_cast<uint16_t>(order), static_cast<uint8_t>(light), { NoCorners, NoCorners, NoCorners, NoCorners } };
+		FloorQuads[NumFloorQuads++] = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot | SolidFlag), static_cast<uint16_t>(order), static_cast<uint8_t>(light), { NoCorners, NoCorners, NoCorners, NoCorners }, quarters };
 		return true;
 	}
 	uint8_t (*const count)[BinCols] = BinCount[seeThrough ? 1 : 0];
@@ -2879,7 +2893,7 @@ bool AddTileQuad(int slot, int x, int y, unsigned order, bool seeThrough, int li
 		QuadHeldTbl[NumFloorQuads] = FloorCache[slot & SlotMask].tbl;
 	}
 	FloorQuad &added = FloorQuads[NumFloorQuads++];
-	added = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot), static_cast<uint16_t>(order), static_cast<uint8_t>(light), { NoCorners, NoCorners, NoCorners, NoCorners } };
+	added = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot), static_cast<uint16_t>(order), static_cast<uint8_t>(light), { NoCorners, NoCorners, NoCorners, NoCorners }, quarters };
 	// (all four corners alike: the same as one level for the whole piece, which costs the chip less)
 	if (corners != nullptr && !seeThrough && NumSmoothQuads < MaxSmoothQuads
 	    && (corners[0] != corners[1] || corners[0] != corners[2] || corners[0] != corners[3])) {
@@ -2953,7 +2967,7 @@ bool ChipFloorSolidAdd(int slot, int x, int y, bool right, int light, const uint
 		QuadHeldTbl[NumFloorQuads] = FloorCache[slot].tbl;
 	}
 	FloorQuad &added = FloorQuads[NumFloorQuads++];
-	added = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot | SolidFlag | (right ? RightTriangleFlag : 0)), 0, static_cast<uint8_t>(light), { NoCorners, NoCorners, NoCorners, NoCorners } };
+	added = { static_cast<int16_t>(x), static_cast<int16_t>(y), static_cast<uint16_t>(slot | SolidFlag | (right ? RightTriangleFlag : 0)), 0, static_cast<uint8_t>(light), { NoCorners, NoCorners, NoCorners, NoCorners }, static_cast<uint8_t>(light * 4) };
 	if (corners != nullptr && SmoothWanted && LightTablesNow != nullptr)
 		std::memcpy(added.corners, corners, 4);
 	NumFloorSolid++;
@@ -2970,9 +2984,14 @@ void SetChipSmoothLight(bool wanted)
 	SmoothWanted = wanted;
 }
 
-bool ChipWallAdd(int slot, int x, int y, bool seeThrough, int light)
+void SetChipSmoothWalls(bool wanted)
 {
-	if (!AddTileQuad(slot, x, y, WallOrder + 1, seeThrough, light))
+	SmoothWallsOff = !wanted;
+}
+
+bool ChipWallAdd(int slot, int x, int y, bool seeThrough, int light, int shade)
+{
+	if (!AddTileQuad(slot, x, y, WallOrder + 1, seeThrough, light, nullptr, shade))
 		return false;
 	WallOrder++;
 	return true;
@@ -3354,8 +3373,11 @@ bool StartVideoChip()
 		InitStreamBuffers();
 		return false;
 	}
-	// (KOS leaves these unwatched: counted for the meter)
-	for (const uint16_t event : { ASIC_EVT_PVR_OPB_OUTOFMEM, ASIC_EVT_PVR_ISP_OUTOFMEM, ASIC_EVT_PVR_PARAM_OUTOFMEM }) {
+	// (KOS leaves these unwatched: counted for the meter. The last three, the chip refusing what
+	// it was sent, only a console ever raises; they count as out of room too. A plain count: the
+	// handler calls nothing and is set once.)
+	for (const uint16_t event : { ASIC_EVT_PVR_OPB_OUTOFMEM, ASIC_EVT_PVR_ISP_OUTOFMEM, ASIC_EVT_PVR_PARAM_OUTOFMEM,
+	         ASIC_EVT_PVR_STRIP_HALT, ASIC_EVT_PVR_TA_INPUT_ERR, ASIC_EVT_PVR_TA_INPUT_OVERFLOW }) {
 		asic_evt_set_handler(event, ChipOutOfRoom, nullptr);
 		asic_evt_enable(event, ASIC_IRQ_DEFAULT);
 	}
