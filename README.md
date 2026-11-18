@@ -1,88 +1,70 @@
-<p align="center">
-  <img width="560" height="144" alt="image" src="https://github.com/user-attachments/assets/7ac73801-ef7b-4cc1-8442-a191a2a0a1ce" />
-</p>
+# DevilutionX Dreamcast Ultimate
 
----
+<sub>A GamblinGames project · by Brian Gamblin</sub>
 
-[![Discord Channel](https://img.shields.io/discord/518540764754608128?color=%237289DA&logo=discord&logoColor=%23FFFFFF)](https://discord.gg/devilutionx)
-[![Downloads](https://img.shields.io/github/downloads/diasurgical/devilutionX/total.svg)](https://github.com/diasurgical/devilutionX/releases/latest)
-[![Codecov](https://codecov.io/gh/diasurgical/devilutionX/branch/master/graph/badge.svg)](https://codecov.io/gh/diasurgical/devilutionX)
+Diablo and Hellfire on the Sega Dreamcast. An unofficial, free Dreamcast edition of
+[DevilutionX](https://github.com/diasurgical/devilutionX), made to feel at home on the console:
 
-<p align="center">
-<img width="853" height="480" alt="image" src="https://github.com/user-attachments/assets/ee902926-6382-4ee5-b1c2-7947e8b434e9" />
-</p>
+- drawn and lit by the Dreamcast's video chip (Smooth Lighting, coloured spell light)
+- sound and music on the sound chip, speech streamed from the disc
+- **local co-op for up to three players** on one console
+- saves on the VMU / memory card
+- **LAN and online play over the Broadband Adapter** (experimental, see below)
 
-<sub>*(The health-bar and XP-bar are off by default but can be enabled in the [game settings](https://github.com/diasurgical/DevilutionX/wiki/Config-File). Widescreen can also be disabled if preferred.)*</sub>
+Not made, approved or supported by Blizzard Entertainment. No game data comes with this project:
+you make the disc from your own copy of Diablo.
 
-# What is DevilutionX
+## Play it
 
-DevilutionX is a port of Diablo and Hellfire that strives to make it simple to run the game while providing engine improvements, bug fixes, and some optional quality of life features.
+1. Download the disc builder from the [latest release](../../releases/latest) and unzip it.
+2. Run `DevilutionX DC Disc Builder.exe`, point it at your Diablo folder (GOG or the original CD;
+   Hellfire is added when its archives are there) and press **Build**. About two minutes.
+3. Burn the `.cdi` to an 80-minute CD-R at a slow speed (4x-8x), copy it to an optical drive
+   emulator (GDEMU, MODE...), or open it in [Flycast](https://github.com/flyinghead/flycast).
 
-Check out the [manual](https://github.com/diasurgical/devilutionX/wiki) for available features and how to take advantage of them.
+Mac and Linux: run `build_disc.py` from the kit with Python 3 + numpy, with `flac` and
+`unpack_and_minify_mpq` on the PATH (details in the kit's README.txt).
 
-For a full list of changes, see our [changelog](docs/CHANGELOG.md).
+In the game, **Settings → Dreamcast** has the console's own options (picture size, frame pacing,
+lighting, sound level, a speed meter). Press **Start on a second or third controller** in town or a
+dungeon to join with another hero.
 
-# How to Install
+## Help test multiplayer
 
-Note: You'll need access to the data from the original game. If you don't have an original CD, you can [buy Diablo from GoG.com](https://www.gog.com/game/diablo) or Battle.net. Alternatively, you can use `spawn.mpq` from the [shareware](https://github.com/diasurgical/devilutionx-assets/releases/latest/download/spawn.mpq) [[2]](http://ftp.blizzard.com/pub/demos/diablosw.exe) version, in place of `DIABDAT.MPQ`, to play the shareware portion of the game.
+Multiplayer is the part that most needs players. Single player has been played on a real
+Dreamcast; local co-op and network play have mostly run in the Flycast emulator so far, and
+network play never on a real console with a Broadband Adapter. If you have extra controllers or
+an adapter, you can help:
 
-Download the latest [DevilutionX release](https://github.com/diasurgical/devilutionX/releases/latest) and extract the contents to a location of your choosing or [build from source](#building-from-source).
+| Mode | How | Tested on |
+|---|---|---|
+| Local co-op | Start on controller 2 or 3 in town or a dungeon | Flycast (real-console reports wanted) |
+| LAN | Multi Player → Ethernet: one console hosts, the other joins by its address | Flycast only |
+| Online | Multi Player → Ethernet → *Set an online server*, then host or join with a four-letter game code | Flycast only |
 
-- Copy `DIABDAT.MPQ` from the CD or Diablo installation (or [extract it from the GoG installer](https://github.com/diasurgical/devilutionX/wiki/Extracting-MPQs-from-the-GoG-installer)) to the DevilutionX folder.
-- To run the Diablo: Hellfire expansion, you will also need to copy `hellfire.mpq`, `hfmonk.mpq`, `hfmusic.mpq`, and `hfvoice.mpq`.
+Online play goes through a small relay server that anyone can run: see
+[Packaging/dreamcast/relay](Packaging/dreamcast/relay/README.md).
 
-For more detailed instructions: [Installation Instructions](./docs/installing.md).
+Please [open an issue](../../issues/new) for anything you find. These help most:
+- console or emulator (and which Broadband Adapter: HIT-0400 / HIT-0401 or the LAN adapter)
+- which mode, how many players, which level
+- what happened, and a photo of the screen if something looks wrong
+- with the speed meter on (Settings → Dreamcast), a photo of its numbers
 
-# Contributing
+Fixes will keep coming as reports arrive.
 
-We are always looking for more people to help with [coding](docs/CONTRIBUTING.md), [documentation](https://github.com/diasurgical/devilutionX/wiki), [testing the latest builds](#test-builds), spreading the word, or simply just hanging out on our [Discord server](https://discord.gg/devilutionx).
+## Build from source
 
-# Mods
+See [Packaging/dreamcast/README.md](Packaging/dreamcast/README.md) (DreamSDK on Windows; one script
+builds the game and the disc builder kit).
 
-We hope to provide a good starting point for mods. In addition to the full Devilution source code, we also provide modding tools. Check out the list of known [mods based on DevilutionX](https://github.com/diasurgical/devilutionX/wiki/Mods).
+## Credits
 
-# Test Builds
+Made by Brian Gamblin (GamblinGames) with Claude (Anthropic), on top of the DevilutionX Dreamcast
+port by Panagiotis Georgiadis ([#8489](https://github.com/diasurgical/devilutionX/pull/8489)),
+local co-op engine work by Yuri Pourre ([#8354](https://github.com/diasurgical/devilutionX/pull/8354)),
+and [DevilutionX](https://github.com/diasurgical/devilutionX) by the diasurgical team. Full credits
+and licenses: [CREDITS.md](Packaging/dreamcast/disc_builder/CREDITS.md). The source is under
+DevilutionX's Sustainable Use License ([LICENSE.md](LICENSE.md)): free and non-commercial.
 
-If you want to help test the latest development version (make sure to back up your files, as these may contain bugs), you can fetch the test build artifact from one of the build servers:
-
-*Note: You must be logged into GitHub to download the attachments!*
-
-[![Linux x86_64](https://github.com/diasurgical/devilutionX/actions/workflows/Linux_x86_64.yml/badge.svg)](https://github.com/diasurgical/devilutionX/actions/workflows/Linux_x86_64.yml?query=branch%3Amaster)
-[![Linux AArch64](https://github.com/diasurgical/devilutionX/actions/workflows/Linux_aarch64.yml/badge.svg)](https://github.com/diasurgical/devilutionX/actions/workflows/Linux_aarch64.yml?query=branch%3Amaster)
-[![Linux x86](https://github.com/diasurgical/devilutionX/actions/workflows/Linux_x86.yml/badge.svg)](https://github.com/diasurgical/devilutionX/actions/workflows/Linux_x86.yml?query=branch%3Amaster)
-[![Linux x86_64 SDL1](https://github.com/diasurgical/devilutionX/actions/workflows/Linux_x86_64_SDL1.yml/badge.svg)](https://github.com/diasurgical/devilutionX/actions/workflows/Linux_x86_64_SDL1.yml?query=branch%3Amaster)
-[![macOS x86_64](https://github.com/diasurgical/devilutionX/actions/workflows/macOS_x86_64.yml/badge.svg)](https://github.com/diasurgical/devilutionX/actions/workflows/macOS_x86_64.yml?query=branch%3Amaster)
-[![Windows MinGW x64](https://github.com/diasurgical/devilutionX/actions/workflows/Windows_MinGW_x64.yml/badge.svg)](https://github.com/diasurgical/devilutionX/actions/workflows/Windows_MinGW_x64.yml?query=branch%3Amaster)
-[![Windows MinGW x86](https://github.com/diasurgical/devilutionX/actions/workflows/Windows_MinGW_x86.yml/badge.svg)](https://github.com/diasurgical/devilutionX/actions/workflows/Windows_MinGW_x86.yml?query=branch%3Amaster)
-[![Windows MSVC x64](https://github.com/diasurgical/devilutionX/actions/workflows/Windows_MSVC_x64.yml/badge.svg)](https://github.com/diasurgical/devilutionX/actions/workflows/Windows_MSVC_x64.yml?query=branch%3Amaster)
-[![Android](https://github.com/diasurgical/devilutionX/actions/workflows/Android.yml/badge.svg)](https://github.com/diasurgical/devilutionX/actions/workflows/Android.yml?query=branch%3Amaster)
-[![iOS](https://github.com/diasurgical/devilutionX/actions/workflows/iOS.yml/badge.svg)](https://github.com/diasurgical/devilutionX/actions/workflows/iOS.yml?query=branch%3Amaster)
-[![PS4](https://github.com/diasurgical/devilutionX/actions/workflows/PS4.yml/badge.svg)](https://github.com/diasurgical/devilutionX/actions/workflows/PS4.yml?query=branch%3Amaster)
-[![Original Xbox](https://github.com/diasurgical/devilutionX/actions/workflows/xbox_nxdk.yml/badge.svg)](https://github.com/diasurgical/devilutionX/actions/workflows/xbox_nxdk.yml?query=branch%3Amaster)
-[![Xbox One/Series](https://github.com/diasurgical/devilutionX/actions/workflows/xbox_one.yml/badge.svg)](https://github.com/diasurgical/devilutionX/actions/workflows/xbox_one.yml?query=branch%3Amaster)
-[![Nintendo Switch](https://github.com/diasurgical/devilutionX/actions/workflows/switch.yml/badge.svg)](https://github.com/diasurgical/devilutionX/actions/workflows/switch.yml)
-[![Sony PlayStation Vita](https://github.com/diasurgical/devilutionX/actions/workflows/vita.yml/badge.svg)](https://github.com/diasurgical/devilutionX/actions/workflows/vita.yml)
-[![Nintendo 3DS](https://github.com/diasurgical/devilutionX/actions/workflows/3ds.yml/badge.svg)](https://github.com/diasurgical/devilutionX/actions/workflows/3ds.yml)
-[![Amiga M68K](https://github.com/diasurgical/devilutionX/actions/workflows/amiga-m68k.yml/badge.svg)](https://github.com/diasurgical/devilutionX/actions/workflows/amiga-m68k.yml)
-
-# Building from Source
-
-Want to compile the program by yourself? Great! Simply follow the [build instructions](./docs/building.md).
-
-# Credits
-
-- The original Devilution project: [Devilution](https://github.com/diasurgical/devilution#credits)
-- [Everyone](https://github.com/diasurgical/devilutionX/graphs/contributors) who worked on Devilution/DevilutionX
-- [Nikolay Popov](https://www.instagram.com/nikolaypopovz/) for UI and graphics
-- [WiAParker](https://wiaparker.pl/projekty/diablo-hellfire/) for the Polish voice pack
-- And thanks to all who support the project, report bugs, and help spread the word ❤️
-
-# Legal
-
-DevilutionX is made publicly available and released under the Sustainable Use License (see [LICENSE](LICENSE.md)).
-
-The source code in this repository is for non-commercial use only. If you use the source code, you may not charge others for access to it or any derivative work thereof.
-
-Diablo® - Copyright © 1996 Blizzard Entertainment, Inc. All rights reserved. Diablo and Blizzard Entertainment are trademarks or registered trademarks of Blizzard Entertainment, Inc. in the U.S. and/or other countries.
-
-DevilutionX and any of its maintainers are in no way associated with or endorsed by Blizzard Entertainment®.
+Diablo and Hellfire are trademarks of Blizzard Entertainment, Inc.

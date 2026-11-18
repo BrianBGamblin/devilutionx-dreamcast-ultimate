@@ -35,8 +35,9 @@ ONLINE AND NETWORK PLAY (EXPERIMENTAL)
   With a Broadband Adapter the game can host or join games over a home network, and online
   through a relay server with a four-letter game code (Multi Player, Ethernet, "Set an online
   server"; anyone can run a relay, see relay/README.md in the source). This has only been
-  tested in the Flycast emulator so far, not on a real console with the adapter. Reports
-  are welcome.
+  tested in the Flycast emulator so far, not on a real console with the adapter. If you
+  have one, please try it and report what happens (link below): multiplayer needs players.
 
 The full credits are in CREDITS.md. The source of the game and of this builder:
-  (link to the public repository goes here)
+  https://github.com/BrianBGamblin/devilutionx-dreamcast-ultimate
+  Problems and test reports: https://github.com/BrianBGamblin/devilutionx-dreamcast-ultimate/issues
