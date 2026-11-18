@@ -14,6 +14,18 @@ Diablo and Hellfire on the Sega Dreamcast. An unofficial, free Dreamcast edition
 Not made, approved or supported by Blizzard Entertainment. No game data comes with this project:
 you make the disc from your own copy of Diablo.
 
+<p align="center">
+  <img src="Packaging/dreamcast/screenshots/4-hive-spells.jpg" width="49%" alt="Three heroes casting spells in Hellfire's hive">
+  <img src="Packaging/dreamcast/screenshots/5-lava-crypt.jpg" width="49%" alt="A crowd of undead in Hellfire's crypt">
+  <img src="Packaging/dreamcast/screenshots/2-three-heroes-in-town.jpg" width="49%" alt="Three heroes together in Tristram">
+  <img src="Packaging/dreamcast/screenshots/1-coop-join.jpg" width="49%" alt="A second player picking a hero to join">
+</p>
+<p align="center"><sub>Local co-op in the Flycast emulator (current build). Below: the Dreamcast settings page on a real
+console and a Sony PVM.</sub></p>
+<p align="center">
+  <img src="Packaging/dreamcast/screenshots/0-real-dreamcast-pvm.jpg" width="40%" alt="The Dreamcast settings page on a real Dreamcast, shown on a Sony PVM monitor">
+</p>
+
 ## Play it
 
 1. Download the disc builder from the [latest release](../../releases/latest) and unzip it.
