@@ -66,6 +66,27 @@ Please [open an issue](../../issues/new) for anything you find. These help most:
 This is left to the community: I add things now and then, when I get to them, and the source is
 open for anyone to fix, extend or take further.
 
+## How it uses the Dreamcast
+
+- **Video chip (PowerVR2):** the dungeon is drawn by the video chip instead of the CPU. That is
+  what makes Smooth Lighting and coloured light from fire, lightning and holy spells possible,
+  which the PC original never had.
+- **Sound chip (AICA):** sound effects and music play on the Dreamcast's own sound processor.
+  Speech is stored as lossless FLAC and streamed from the disc while you play, so it never has
+  to fit in memory.
+- **Memory:** the game is fitted into the console's 16 MB. Recoloured monsters share one set of
+  sprites, and frames go straight to video memory through the CPU's store queues.
+- **VMU:** saves and settings go to the memory card, compressed so a whole game fits.
+- **Restored:** the intro videos, the stash and the extra Hellfire content that earlier ports
+  left out.
+
+## How it was made
+
+Built over about six weeks, starting from Panagiotis Georgiadis's DevilutionX Dreamcast port.
+Most of the work was tested in Flycast using scripted play sessions, with checks for crashes
+that only happen on real hardware. Each milestone was then burned to CD-R and played on a real
+Dreamcast and a Sony PVM.
+
 ## Build from source
 
 See [Packaging/dreamcast/README.md](Packaging/dreamcast/README.md) (DreamSDK on Windows; one script
