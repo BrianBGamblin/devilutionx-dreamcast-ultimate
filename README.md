@@ -51,7 +51,8 @@ Please [open an issue](../../issues/new) for anything you find. These help most:
 - what happened, and a photo of the screen if something looks wrong
 - with the speed meter on (Settings → Dreamcast), a photo of its numbers
 
-Fixes will keep coming as reports arrive.
+This is left to the community: I add things now and then, when I get to them, and the source is
+open for anyone to fix, extend or take further.
 
 ## Build from source
 
