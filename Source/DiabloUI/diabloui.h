@@ -87,6 +87,10 @@ inline SDL_Surface *DiabloUiSurface()
 
 void UiDestroy();
 void UiTitleDialog();
+#ifdef __DREAMCAST__
+/** The Gamblin Games card, shown once at boot before the title. */
+void UiGamblinCard();
+#endif
 void UnloadUiGFX();
 void UiInitialize();
 bool UiValidPlayerName(std::string_view name); /* check */

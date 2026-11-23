@@ -1,3 +1,4 @@
+#include <cstdio>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -17,8 +18,10 @@
 #include "controls/menu_controls.h"
 #include "discord/discord.h"
 #include "engine/clx_sprite.hpp"
+#include "engine/dx.h"
 #include "engine/load_clx.hpp"
 #include "engine/load_pcx.hpp"
+#include "engine/palette.h"
 #include "engine/point.hpp"
 #include "utils/algorithm/container.hpp"
 #include "utils/language.h"
@@ -54,6 +57,61 @@ void TitleFree()
 }
 
 } // namespace
+
+#ifdef __DREAMCAST__
+void UiGamblinCard()
+{
+	// The port's own card: once per boot, after Blizzard's logo movie and before the title.
+	// Loaded directly (not through LoadBackgroundArt) so it is not kept in the background cache.
+	UiLoadBlackBackground(); // blacks the screen and restarts the menu fade-in
+	OptionalOwnedClxSpriteList card = LoadPcxSpriteList("ui_art\\gamblin", 1, std::nullopt, logical_palette.data(), /*logError=*/false);
+	if (!card)
+		return;
+	UpdateSystemPalette(logical_palette);
+
+	std::vector<std::unique_ptr<UiItemBase>> items;
+	items.push_back(std::make_unique<UiImageClx>((*card)[0], MakeSdlRect(0, GetUIRectangle().position.y, 0, 0), UiFlags::AlignCenter));
+
+	bool skipped = false;
+	const Uint32 timeOut = SDL_GetTicks() + 2500;
+	SDL_Event event;
+	while (!skipped && SDL_GetTicks() < timeOut) {
+		UiRenderItems(items);
+		UiFadeIn();
+		// The press that skipped the intro video is still arriving: nothing skips the card in
+		// its first 700 ms.
+		const bool guard = SDL_GetTicks() + 1800 < timeOut;
+		while (PollEvent(&event)) {
+			if (guard)
+				continue;
+			if (c_any_of(GetMenuActions(event), [](MenuAction menuAction) { return menuAction != MenuAction_NONE; })
+			    || event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+				skipped = true;
+				break;
+			}
+			UiHandleEvents(&event);
+		}
+	}
+
+	if (!skipped) {
+		// Fade to black from wherever the fade-in got to (it is finished by now).
+		SDL_Color palette[256];
+		ApplyGlobalBrightness(palette, logical_palette.data());
+		const Uint32 fadeStart = SDL_GetTicks();
+		constexpr Uint32 FadeMs = 400;
+		for (Uint32 t = 0; t < FadeMs; t = SDL_GetTicks() - fadeStart) {
+			ApplyFadeLevel(256 - 256 * t / FadeMs, system_palette.data(), palette);
+			SystemPaletteUpdated();
+			UiRenderItems(items);
+			if (DiabloUiSurface() == PalSurface)
+				BltFast(nullptr, nullptr);
+			RenderPresent();
+		}
+	}
+	BlackPalette();
+	std::printf("CARD Gamblin Games: %s after %u ms\n", skipped ? "skipped" : "ran out", static_cast<unsigned>(SDL_GetTicks() - (timeOut - 2500)));
+}
+#endif
 
 void UiTitleDialog()
 {

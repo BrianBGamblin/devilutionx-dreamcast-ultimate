@@ -56,6 +56,7 @@
 #include "engine/render/dun_render.hpp"
 #ifdef __DREAMCAST__
 #include "platform/dreamcast/dc_extras.hpp"
+#include "platform/dreamcast/dc_input_script.hpp"
 #include "platform/dreamcast/dc_perf.hpp"
 #include "platform/dreamcast/dc_video.h"
 #endif
@@ -1363,6 +1364,11 @@ void DiabloSplash()
 			if (!demo::IsRunning()) SaveOptions();
 		}
 	}
+
+#ifdef __DREAMCAST__
+	if (*GetOptions().StartUp.splash != StartUpSplash::None && !demo::IsRunning())
+		UiGamblinCard();
+#endif
 
 	if (IsAnyOf(*GetOptions().StartUp.splash, StartUpSplash::TitleDialog, StartUpSplash::LogoAndTitleDialog))
 		UiTitleDialog();
@@ -2841,6 +2847,9 @@ int DiabloMain(int argc, char **argv)
 	LoadOptions();
 #ifdef __DREAMCAST__
 	dc::ApplyStartupOptions();
+	// Test scripts read the meter; players get it from the settings (off by default).
+	if (dc::TestScriptOnDisc())
+		GetOptions().Graphics.showFPS.SetValue(true);
 #endif
 	if (demo::IsRunning()) demo::OverrideOptions();
 

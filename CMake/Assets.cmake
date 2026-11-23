@@ -217,6 +217,8 @@ set(devilutionx_assets
   ui_art/creditsw.clx
   ui_art/dvl_but_sml.clx
   ui_art/dvl_lrpopup.clx
+  ui_art/gamblin.clx
+  ui_art/gamblin.pal
   ui_art/mainmenuw.clx)
 
 if(NOT UNPACKED_MPQS)
