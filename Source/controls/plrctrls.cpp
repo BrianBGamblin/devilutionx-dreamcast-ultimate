@@ -1805,6 +1805,31 @@ void CoopPerform(CoopAction action)
 	case CoopAction::Mana:
 		UseBeltItem(BeltItemType::Mana);
 		break;
+	case CoopAction::HealOther:
+	case CoopAction::Resurrect:
+		FindActor();
+		if (PlayerUnderCursor != nullptr)
+			NetSendCmdParam1(true, action == CoopAction::HealOther ? CMD_HEALOTHER : CMD_RESURRECT, PlayerUnderCursor->getId());
+		break;
+	case CoopAction::Telekinesis:
+		// (what DoTelekinesis does, without its change of the cursor on screen)
+		FindActor();
+		FindItemOrObject();
+		if (ObjectUnderCursor != nullptr && !ObjectUnderCursor->IsDisabled())
+			NetSendCmdLoc(MyPlayerId, true, CMD_OPOBJT, cursPosition);
+		if (pcursitem != -1)
+			NetSendCmdGItem(true, CMD_REQUESTAGITEM, *MyPlayer, pcursitem);
+		if (pcursmonst != -1) {
+			const Monster &monster = Monsters[pcursmonst];
+			if (!M_Talker(monster) && monster.talkMsg == TEXT_NONE)
+				NetSendCmdParam1(true, CMD_KNOCKBACK, pcursmonst);
+		}
+		break;
+	case CoopAction::Disarm:
+		FindItemOrObject();
+		if (ObjectUnderCursor != nullptr)
+			NetSendCmdLoc(MyPlayerId, true, CMD_DISARMXY, cursPosition);
+		break;
 	}
 
 	pcursmonst = savedMonster;

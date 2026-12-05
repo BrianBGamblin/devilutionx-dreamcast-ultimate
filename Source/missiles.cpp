@@ -2476,12 +2476,41 @@ void AddHealing(Missile &missile, AddMissileParameter & /*parameter*/)
 	RedrawComponent(PanelDrawComponent::Health);
 }
 
+namespace {
+
+/**
+ * The inventory with one of the item cursors, for a spell that is finished there. In local
+ * co-op the inventory and the cursor on screen belong to the hero who holds the main panel:
+ * a caster who does not hold it asks for it instead.
+ */
+void OpenInventoryWithCursor(int cursor)
+{
+	if (LocalPlayerScope::IsActive()) {
+		LocalCoopRequestPanelCursor(*MyPlayer, cursor);
+		return;
+	}
+	if (SpellbookFlag)
+		SpellbookFlag = false;
+	if (!invflag) {
+		invflag = true;
+		if (ControlMode != ControlTypes::KeyboardAndMouse)
+			FocusOnInventory();
+	}
+	NewCursor(cursor);
+}
+
+} // namespace
+
 void AddHealOther(Missile &missile, AddMissileParameter & /*parameter*/)
 {
 	Player &player = Players[missile._misource];
 
 	missile._miDelFlag = true;
 	if (&player == MyPlayer) {
+		if (LocalPlayerScope::IsActive()) {
+			CoopPerform(CoopAction::HealOther);
+			return;
+		}
 		NewCursor(CURSOR_HEALOTHER);
 		if (ControlMode != ControlTypes::KeyboardAndMouse)
 			TryIconCurs();
@@ -2515,16 +2544,8 @@ void AddIdentify(Missile &missile, AddMissileParameter & /*parameter*/)
 	Player &player = Players[missile._misource];
 
 	missile._miDelFlag = true;
-	if (&player == MyPlayer) {
-		if (SpellbookFlag)
-			SpellbookFlag = false;
-		if (!invflag) {
-			invflag = true;
-			if (ControlMode != ControlTypes::KeyboardAndMouse)
-				FocusOnInventory();
-		}
-		NewCursor(CURSOR_IDENTIFY);
-	}
+	if (&player == MyPlayer)
+		OpenInventoryWithCursor(CURSOR_IDENTIFY);
 }
 
 void AddWallControl(Missile &missile, AddMissileParameter &parameter)
@@ -2604,16 +2625,8 @@ void AddItemRepair(Missile &missile, AddMissileParameter & /*parameter*/)
 	Player &player = Players[missile._misource];
 
 	missile._miDelFlag = true;
-	if (&player == MyPlayer) {
-		if (SpellbookFlag)
-			SpellbookFlag = false;
-		if (!invflag) {
-			invflag = true;
-			if (ControlMode != ControlTypes::KeyboardAndMouse)
-				FocusOnInventory();
-		}
-		NewCursor(CURSOR_REPAIR);
-	}
+	if (&player == MyPlayer)
+		OpenInventoryWithCursor(CURSOR_REPAIR);
 }
 
 void AddStaffRecharge(Missile &missile, AddMissileParameter & /*parameter*/)
@@ -2621,16 +2634,8 @@ void AddStaffRecharge(Missile &missile, AddMissileParameter & /*parameter*/)
 	Player &player = Players[missile._misource];
 
 	missile._miDelFlag = true;
-	if (&player == MyPlayer) {
-		if (SpellbookFlag)
-			SpellbookFlag = false;
-		if (!invflag) {
-			invflag = true;
-			if (ControlMode != ControlTypes::KeyboardAndMouse)
-				FocusOnInventory();
-		}
-		NewCursor(CURSOR_RECHARGE);
-	}
+	if (&player == MyPlayer)
+		OpenInventoryWithCursor(CURSOR_RECHARGE);
 }
 
 void AddTrapDisarm(Missile &missile, AddMissileParameter & /*parameter*/)
@@ -2639,6 +2644,10 @@ void AddTrapDisarm(Missile &missile, AddMissileParameter & /*parameter*/)
 
 	missile._miDelFlag = true;
 	if (&player == MyPlayer) {
+		if (LocalPlayerScope::IsActive()) {
+			CoopPerform(CoopAction::Disarm);
+			return;
+		}
 		NewCursor(CURSOR_DISARM);
 		if (ControlMode != ControlTypes::KeyboardAndMouse) {
 			if (ObjectUnderCursor != nullptr)
@@ -2738,12 +2747,16 @@ void AddResurrect(Missile &missile, AddMissileParameter & /*parameter*/)
 {
 	Player &player = Players[missile._misource];
 
+	missile._miDelFlag = true;
 	if (&player == MyPlayer) {
+		if (LocalPlayerScope::IsActive()) {
+			CoopPerform(CoopAction::Resurrect);
+			return;
+		}
 		NewCursor(CURSOR_RESURRECT);
 		if (ControlMode != ControlTypes::KeyboardAndMouse)
 			TryIconCurs();
 	}
-	missile._miDelFlag = true;
 }
 
 void AddResurrectBeam(Missile &missile, AddMissileParameter &parameter)
@@ -2758,8 +2771,12 @@ void AddTelekinesis(Missile &missile, AddMissileParameter & /*parameter*/)
 	Player &player = Players[missile._misource];
 
 	missile._miDelFlag = true;
-	if (&player == MyPlayer)
-		NewCursor(CURSOR_TELEKINESIS);
+	if (&player == MyPlayer) {
+		if (LocalPlayerScope::IsActive())
+			CoopPerform(CoopAction::Telekinesis);
+		else
+			NewCursor(CURSOR_TELEKINESIS);
+	}
 }
 
 void AddBoneSpirit(Missile &missile, AddMissileParameter &parameter)

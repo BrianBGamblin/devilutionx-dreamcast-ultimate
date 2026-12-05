@@ -913,6 +913,24 @@ void TestToughHero(int spellSet)
 		TestNextSpot();
 		return;
 	}
+	// (5 to 8: every hero on this console gets a skill that asks for something to be pointed at on the
+	// spell button: repair, recharge, identify, telekinesis)
+	if (spellSet >= 5 && spellSet <= 8) {
+		static const SpellID Pointed[4] = { SpellID::ItemRepair, SpellID::StaffRecharge, SpellID::Identify, SpellID::Telekinesis };
+		const SpellID spell = Pointed[spellSet - 5];
+		for (Player &player : Players) {
+			if (!player.plractive || !IsLocalPlayer(player))
+				continue;
+			player._pMaxManaBase = player._pManaBase = 30000 << 6;
+			player._pMaxMana = player._pMana = 30000 << 6;
+			player._pMemSpells |= GetSpellBitmask(spell);
+			player._pSplLvl[static_cast<int8_t>(spell)] = 10;
+			player._pRSpell = spell;
+			player._pRSplType = SpellType::Spell;
+		}
+		std::printf("HEROES pointed spell %d\n", static_cast<int>(spell));
+		return;
+	}
 	if (spellSet <= 0) {
 		Player &myPlayer = *MyPlayer;
 		myPlayer._pMaxHPBase = myPlayer._pHPBase = 30000 << 6;

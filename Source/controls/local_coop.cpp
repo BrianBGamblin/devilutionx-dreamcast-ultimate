@@ -79,6 +79,10 @@ bool HasSave[MAX_PLRS];
 
 /** The hero who asked for the main panel this tick, or -1. */
 int PanelRequest = -1;
+/** A hero waiting for the panel to finish a spell in its inventory, the cursor for it, and the ticks left to wait. */
+int PanelCursorPlayer = -1;
+int PanelCursor = CURSOR_HAND;
+int PanelCursorTicks = 0;
 
 /** Buttons held at the previous tick, per controller port, to see presses. */
 uint32_t LastButtons[MAX_PLRS];
@@ -452,6 +456,15 @@ void LocalCoopRequestPanel(const Player &player)
 		PanelRequest = player.getId();
 }
 
+void LocalCoopRequestPanelCursor(const Player &player, int cursor)
+{
+	if (JoinedCount == 0 || !IsLocalPlayer(player))
+		return;
+	PanelCursorPlayer = player.getId();
+	PanelCursor = cursor;
+	PanelCursorTicks = 40;
+}
+
 bool LocalCoopSaveNumber(const Player &player, uint32_t &saveNumber)
 {
 	const size_t pnum = static_cast<size_t>(&player - Players.data());
@@ -515,6 +528,7 @@ bool LocalCoopAllDead()
 void LocalCoopTestDump()
 {
 	std::printf("COOP inspect==my %d my %d\n", InspectPlayer == MyPlayer ? 1 : 0, static_cast<int>(MyPlayerId));
+	std::printf("COOPUI holder %d inventory %d cursor %d\n", static_cast<int>(MyPlayerId) + 1, invflag ? 1 : 0, pcurs);
 	for (size_t i = 0; i < Players.size(); i++) {
 		const Player &player = Players[i];
 		if (player.plractive)
@@ -554,6 +568,7 @@ void LocalCoopReset()
 {
 	CameraValid = false;
 	PanelRequest = -1;
+	PanelCursorPlayer = -1;
 	SDL_DC_SetPrimaryPad(0);
 	for (bool &hasSave : HasSave)
 		hasSave = false;
@@ -645,6 +660,27 @@ void LocalCoopProcessInput()
 			CoopPerform(CoopAction::Heal);
 		if (rightTriggerPressed && !startHeld)
 			CoopPerform(CoopAction::Mana);
+	}
+
+	if (PanelCursorPlayer >= 0) {
+		Player &player = Players[PanelCursorPlayer];
+		if (!player.plractive || !player.isOnActiveLevel() || player._pLvlChanging || player.hasNoLife()) {
+			PanelCursorPlayer = -1;
+		} else if (PanelIsFree()) {
+			PanelCursorPlayer = -1;
+			PanelRequest = -1;
+			if (&player != MyPlayer)
+				GivePanelTo(player);
+			SpellbookFlag = false;
+			invflag = true;
+			FocusOnInventory();
+			NewCursor(PanelCursor);
+			std::printf("COOP inventory for player %d with cursor %d\n", MyPlayerId + 1, PanelCursor);
+		} else if (--PanelCursorTicks <= 0) {
+			PanelCursorPlayer = -1;
+			EventPlrMsg(StrCat(player._pName, ": the panel is in use"), UiFlags::ColorWhite);
+			std::printf("COOP inventory for player %d refused: panel in use\n", static_cast<int>(player.getId()) + 1);
+		}
 	}
 
 	if (PanelRequest >= 0) {

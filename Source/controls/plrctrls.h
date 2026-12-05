@@ -61,6 +61,11 @@ enum class CoopAction : uint8_t {
 	Spell,     // cast the readied spell
 	Heal,      // drink from the belt
 	Mana,
+	// The second half of a spell that asks what it is for: sent to whatever the hero faces.
+	HealOther,
+	Resurrect,
+	Telekinesis,
+	Disarm,
 };
 
 /**

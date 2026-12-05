@@ -87,6 +87,15 @@ void LocalCoopArrive();
 void LocalCoopRequestPanel(const Player &player);
 
 /**
+ * A local hero who does not hold the main panel cast a spell that is finished in the
+ * inventory (repair, recharge, identify). The inventory and the cursor on screen are the
+ * holder's, so the hero is handed the panel first, as with Start, and then its own inventory
+ * opens with that cursor. If the holder has something open for the next two seconds the
+ * spell comes to nothing and a message says so.
+ */
+void LocalCoopRequestPanelCursor(const Player &player, int cursor);
+
+/**
  * Where a local hero is saved: false if it has no slot on the card (and is not saved).
  */
 bool LocalCoopSaveNumber(const Player &player, uint32_t &saveNumber);
@@ -116,6 +125,7 @@ inline bool LocalCoopMayStep(const Player &, Point) { return true; }
 inline void LocalCoopFollow(const Player &) { }
 inline void LocalCoopArrive() { }
 inline void LocalCoopRequestPanel(const Player &) { }
+inline void LocalCoopRequestPanelCursor(const Player &, int) { }
 inline void LocalCoopDrawHud(const Surface &) { }
 inline bool LocalCoopSaveNumber(const Player &, uint32_t &) { return false; }
 class LocalPlayerScope {
