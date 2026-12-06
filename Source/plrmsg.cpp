@@ -18,6 +18,7 @@
 #include <fmt/format.h>
 
 #include "control/control.hpp"
+#include "controls/local_coop.hpp"
 #include "engine/render/primitive_render.hpp"
 #include "engine/render/text_render.hpp"
 #include "inv.h"
@@ -104,6 +105,9 @@ void DrawPlrMsg(const Surface &out)
 
 	int x = 10;
 	int y = GetMainPanel().position.y - 13;
+	// with co-op strips in the bottom corners the messages start above them
+	if (const int stripTop = LocalCoopStripTop(); stripTop >= 0)
+		y = stripTop - 2;
 	int width = gnScreenWidth - 20;
 
 	if (!ChatFlag && IsLeftPanelOpen()) {

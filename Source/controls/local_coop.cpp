@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 
 #include <dc/maple.h>
 #include <dc/maple/controller.h>
@@ -23,18 +24,21 @@
 #include "cursor.h"
 #include "engine/backbuffer_state.hpp"
 #include "engine/palette.h"
+#include "engine/render/clx_render.hpp"
 #include "engine/render/primitive_render.hpp"
 #include "engine/render/text_render.hpp"
 #include "engine/surface.hpp"
 #include "lighting.h"
 #include "menu.h"
 #include "options.h"
+#include "panels/spell_icons.hpp"
 #include "pfile.h"
 #include "tables/playerdat.hpp"
 #include "msg.h"
 #include "multi.h"
 #include "platform/dreamcast/dc_input_script.hpp"
 #include "plrmsg.h"
+#include "spells.h"
 #include "utils/str_cat.hpp"
 #include "utils/utf8.hpp"
 
@@ -94,6 +98,9 @@ bool LastRightTrigger[MAX_PLRS];
  * does letting Start go ask for the main panel.
  */
 bool StartAlone[MAX_PLRS];
+
+/** Heroes who put their own strip away with Start + Y. */
+bool StripHidden[MAX_PLRS];
 
 PadState ReadPad(int index)
 {
@@ -474,45 +481,137 @@ bool LocalCoopSaveNumber(const Player &player, uint32_t &saveNumber)
 	return true;
 }
 
-void LocalCoopDrawHud(const Surface &out)
+namespace {
+
+constexpr int ScratchSize = 56;
+std::optional<OwnedSurface> Scratch;
+
+/** Copies the top left `from` square of the scratch surface to `out`, shrunk to a `to` square at x, y. */
+void DrawScratchShrunk(const Surface &out, int x, int y, int from, int to)
 {
-	constexpr int BoxWidth = 124;
-	constexpr int BoxHeight = 30;
-	constexpr int BarWidth = BoxWidth - 8;
-	int y = 6;
+	if (x < 0 || y < 0 || x + to > out.w() || y + to > out.h())
+		return;
+	for (int dy = 0; dy < to; dy++) {
+		const uint8_t *src = Scratch->at(0, dy * from / to);
+		uint8_t *dst = out.at(x, y + dy);
+		for (int dx = 0; dx < to; dx++)
+			dst[dx] = src[dx * from / to];
+	}
+}
+
+/** The spell a hero has ready, as the main panel would show it, at half size. */
+void DrawStripSpell(const Surface &out, const Player &player, int x, int y)
+{
+	SpellID spell = player._pRSpell;
+	SpellType type = player._pRSplType;
+	if (!IsValidSpell(spell)) {
+		type = SpellType::Invalid;
+		spell = SpellID::Null;
+	} else if (type == SpellType::Spell && (player.GetSpellLevel(spell) <= 0 || CheckSpell(player, spell, type, true) != SpellCheckResult::Success)) {
+		type = SpellType::Invalid;
+	}
+	if (leveltype == DTYPE_TOWN && type != SpellType::Invalid && !GetSpellData(spell).isAllowedInTown())
+		type = SpellType::Invalid;
+	SetSpellTrans(type);
+	DrawLargeSpellIcon(*Scratch, { 0, ScratchSize - 1 }, spell);
+	DrawScratchShrunk(out, x, y, ScratchSize, ScratchSize / 2);
+}
+
+/** A hero's belt, each slot two thirds of its size on the main panel. */
+void DrawStripBelt(const Surface &out, const Player &player, int x, int y)
+{
+	constexpr int Slot = 19;
+	constexpr int ItemSize = 28;
+	for (int i = 0; i < MaxBeltItems; i++) {
+		const int sx = x + i * (Slot + 1);
+		FillRect(out, sx, y, Slot, Slot, PAL16_GRAY + 12);
+		const Item &item = player.SpdList[i];
+		if (item.isEmpty()) {
+			FillRect(out, sx + 1, y + 1, Slot - 2, Slot - 2, 0);
+			continue;
+		}
+		const ClxSprite sprite = GetInvItemSprite(item._iCurs + CURSOR_FIRSTITEM);
+		if (sprite.width() != ItemSize || sprite.height() != ItemSize)
+			continue;
+		SDL_FillRect(Scratch->surface, nullptr, 0);
+		ClxDraw(*Scratch, { 0, ItemSize - 1 }, sprite);
+		DrawScratchShrunk(out, sx, y, ItemSize, Slot);
+	}
+}
+
+} // namespace
+
+namespace {
+constexpr int BoxWidth = 164;
+constexpr int BoxHeight = 55;
+// The strips sit in the bottom corners, clear of the main panel and of its two orbs,
+// which rise 16 pixels above the panel's edge.
+constexpr int GapAbovePanel = 16 + 8;
+} // namespace
+
+int LocalCoopStripTop()
+{
+	if (JoinedCount == 0)
+		return -1;
 	for (size_t pnum = 0; pnum < Players.size() && pnum < MAX_PLRS; pnum++) {
 		const Player &player = Players[pnum];
-		const int x = out.w() - BoxWidth - 6;
+		if (player.plractive && &player != MyPlayer && IsLocalPlayer(player) && !StripHidden[pnum])
+			return GetMainPanel().position.y - GapAbovePanel - BoxHeight;
+	}
+	return -1;
+}
+
+void LocalCoopDrawHud(const Surface &out)
+{
+	constexpr int BarWidth = BoxWidth - 39;
+	const int stripY = GetMainPanel().position.y - GapAbovePanel - BoxHeight;
+	int strips = 0;
+	int choiceY = 6;
+	for (size_t pnum = 0; pnum < Players.size() && pnum < MAX_PLRS; pnum++) {
+		const Player &player = Players[pnum];
 		if (Choosing[pnum] >= 0 && !Joined[pnum]) {
 			constexpr int ChoiceWidth = 196;
 			constexpr int ChoiceHeight = 44;
 			const int cx = out.w() - ChoiceWidth - 6;
 			const HeroChoice &choice = Choices[Choosing[pnum]];
 			const std::string_view className = GetPlayerDataForClass(choice.hero.heroClass).className;
-			DrawHalfTransparentRectTo(out, cx, y, ChoiceWidth, ChoiceHeight);
-			DrawString(out, StrCat(pnum + 1, "  < ", choice.isNew ? "New hero" : choice.hero.name, " >"), Rectangle { { cx + 4, y + 2 }, { ChoiceWidth - 8, 14 } },
+			DrawHalfTransparentRectTo(out, cx, choiceY, ChoiceWidth, ChoiceHeight);
+			DrawString(out, StrCat(pnum + 1, "  < ", choice.isNew ? "New hero" : choice.hero.name, " >"), Rectangle { { cx + 4, choiceY + 2 }, { ChoiceWidth - 8, 14 } },
 			    { .flags = UiFlags::ColorWhitegold });
 			DrawString(out, choice.isNew ? std::string(className) : StrCat(className, ", level ", static_cast<int>(choice.hero.level)),
-			    Rectangle { { cx + 4, y + 15 }, { ChoiceWidth - 8, 14 } }, { .flags = UiFlags::ColorWhite });
-			DrawString(out, "A join   B back", Rectangle { { cx + 4, y + 28 }, { ChoiceWidth - 8, 14 } }, { .flags = UiFlags::ColorWhite });
-			y += ChoiceHeight + 4;
+			    Rectangle { { cx + 4, choiceY + 15 }, { ChoiceWidth - 8, 14 } }, { .flags = UiFlags::ColorWhite });
+			DrawString(out, "A join   B back", Rectangle { { cx + 4, choiceY + 28 }, { ChoiceWidth - 8, 14 } }, { .flags = UiFlags::ColorWhite });
+			choiceY += ChoiceHeight + 4;
 			continue;
 		}
 		if (JoinedCount == 0 || !player.plractive || &player == MyPlayer || !IsLocalPlayer(player))
 			continue;
+		// The first hero without the main panel has the left corner, the next one the right;
+		// a hidden strip keeps its corner.
+		const bool left = strips++ == 0;
+		const int x = left ? 6 : out.w() - BoxWidth - 6;
+		if (StripHidden[pnum] || stripY < 0)
+			continue;
+		// An open character sheet or inventory covers that corner: the strip waits behind it.
+		if (left ? IsLeftPanelOpen() : IsRightPanelOpen())
+			continue;
+		if (!Scratch)
+			Scratch.emplace(ScratchSize, ScratchSize);
+		const int y = stripY;
 		DrawHalfTransparentRectTo(out, x, y, BoxWidth, BoxHeight);
+		DrawStripSpell(out, player, x + 3, y + 3);
 		const bool dead = player.hasNoLife();
-		DrawString(out, StrCat(player.getId() + 1, " ", player._pName), Rectangle { { x + 4, y + 2 }, { BoxWidth - 8, 14 } },
+		DrawString(out, StrCat(player.getId() + 1, " ", player._pName), Rectangle { { x + 35, y + 2 }, { BoxWidth - 39, 14 } },
 		    { .flags = dead ? UiFlags::ColorRed : UiFlags::ColorWhite });
 		const int life = player._pMaxHP > 0 ? std::clamp(BarWidth * std::max(player._pHitPoints, 0) / player._pMaxHP, 0, BarWidth) : 0;
 		const int mana = player._pMaxMana > 0 ? std::clamp(BarWidth * std::max(player._pMana, 0) / player._pMaxMana, 0, BarWidth) : 0;
-		FillRect(out, x + 4, y + 17, BarWidth, 4, PAL16_GRAY + 13);
-		FillRect(out, x + 4, y + 23, BarWidth, 4, PAL16_GRAY + 13);
+		FillRect(out, x + 35, y + 17, BarWidth, 4, PAL16_GRAY + 13);
+		FillRect(out, x + 35, y + 23, BarWidth, 4, PAL16_GRAY + 13);
 		if (life > 0)
-			FillRect(out, x + 4, y + 17, life, 4, PAL8_RED + 2);
+			FillRect(out, x + 35, y + 17, life, 4, PAL8_RED + 2);
 		if (mana > 0)
-			FillRect(out, x + 4, y + 23, mana, 4, PAL8_BLUE + 2);
-		y += BoxHeight + 4;
+			FillRect(out, x + 35, y + 23, mana, 4, PAL8_BLUE + 2);
+		DrawStripBelt(out, player, x + 2, y + 34);
 	}
 }
 
@@ -581,6 +680,8 @@ void LocalCoopReset()
 		buttons = 0;
 	for (bool &startAlone : StartAlone)
 		startAlone = false;
+	for (bool &hidden : StripHidden)
+		hidden = false;
 }
 
 void LocalCoopProcessInput()
@@ -632,6 +733,12 @@ void LocalCoopProcessInput()
 			StartAlone[pnum] = true;
 		if (pad.leftTrigger || pad.rightTrigger)
 			StartAlone[pnum] = false;
+		// Start + Y puts this hero's strip away, and brings it back.
+		if (startHeld && (pressed & CONT_Y) != 0) {
+			StartAlone[pnum] = false;
+			StripHidden[pnum] = !StripHidden[pnum];
+			std::printf("COOP strip of player %d %s\n", pnum + 1, StripHidden[pnum] ? "hidden" : "shown");
+		}
 		if (!startHeld && StartAlone[pnum]) {
 			StartAlone[pnum] = false;
 			LocalCoopRequestPanel(player);
@@ -650,7 +757,7 @@ void LocalCoopProcessInput()
 		if ((pad.buttons & CONT_B) != 0) {
 			if ((pressed & CONT_B) != 0 || (player._pmode == PM_STAND && player.destAction == ACTION_NONE))
 				CoopPerform(CoopAction::Primary);
-		} else if ((pressed & CONT_Y) != 0) {
+		} else if ((pressed & CONT_Y) != 0 && !startHeld) {
 			CoopPerform(CoopAction::Secondary);
 		} else if ((pressed & CONT_X) != 0) {
 			CoopPerform(CoopAction::Spell);

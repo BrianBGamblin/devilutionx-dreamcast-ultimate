@@ -106,6 +106,9 @@ bool LocalCoopSaveNumber(const Player &player, uint32_t &saveNumber);
  */
 void LocalCoopDrawHud(const Surface &out);
 
+/** The top edge of the strips of the heroes without the main panel, or -1 when none is on the screen. */
+int LocalCoopStripTop();
+
 /** Call when a session starts or ends: nobody but MyPlayer is local. */
 void LocalCoopReset();
 
@@ -127,6 +130,7 @@ inline void LocalCoopArrive() { }
 inline void LocalCoopRequestPanel(const Player &) { }
 inline void LocalCoopRequestPanelCursor(const Player &, int) { }
 inline void LocalCoopDrawHud(const Surface &) { }
+inline int LocalCoopStripTop() { return -1; }
 inline bool LocalCoopSaveNumber(const Player &, uint32_t &) { return false; }
 class LocalPlayerScope {
 public:
