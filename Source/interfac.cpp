@@ -25,6 +25,12 @@
 #include "control/control.hpp"
 #include "controls/input.h"
 #include "controls/local_coop.hpp"
+#include "gamemenu.h"
+#include "gmenu.h"
+#include "help.h"
+#include "minitext.h"
+#include "panels/spell_list.hpp"
+#include "stores.h"
 #ifdef __DREAMCAST__
 #include <kos/thread.h>
 #include "platform/dreamcast/dc_init.hpp"
@@ -915,6 +921,49 @@ void TestToughHero(int spellSet)
 	}
 	// (5 to 8: every hero on this console gets a skill that asks for something to be pointed at on the
 	// spell button: repair, recharge, identify, telekinesis)
+	// (20 to 26: things that share the bottom corners with the co-op strips. 20: points to spend
+	// and worn-out gear, for the level-up button and the durability icons; 21 the smith's
+	// menu; 22 a quest text; 23 the quick spell list; 24 the help screen; 25 the game menu;
+	// 26 puts all of them away)
+	if (spellSet >= 20 && spellSet <= 26) {
+		Player &player = *MyPlayer;
+		switch (spellSet) {
+		case 20:
+			player._pStatPts = 5;
+			for (Item &item : player.InvBody) {
+				if (!item.isEmpty() && item._iMaxDur > 0 && item._iMaxDur != DUR_INDESTRUCTIBLE)
+					item._iDurability = 1;
+			}
+			break;
+		case 21:
+			StartStore(TalkID::Smith);
+			break;
+		case 22:
+			InitQTextMsg(TEXT_INTRO);
+			break;
+		case 23:
+			DoSpeedBook();
+			break;
+		case 24:
+			DisplayHelp();
+			break;
+		case 25:
+			gamemenu_on();
+			break;
+		default:
+			if (IsPlayerInStore())
+				ActiveStore = TalkID::None;
+			qtextflag = false;
+			SpellSelectFlag = false;
+			HelpFlag = false;
+			if (gmenu_is_active())
+				gamemenu_off();
+			break;
+		}
+		std::printf("CORNERS case %d: store %d text %d spells %d help %d menu %d strips at %d\n", spellSet, IsPlayerInStore() ? 1 : 0, qtextflag ? 1 : 0,
+		    SpellSelectFlag ? 1 : 0, HelpFlag ? 1 : 0, gmenu_is_active() ? 1 : 0, LocalCoopStripTop());
+		return;
+	}
 	if (spellSet >= 5 && spellSet <= 8) {
 		static const SpellID Pointed[4] = { SpellID::ItemRepair, SpellID::StaffRecharge, SpellID::Identify, SpellID::Telekinesis };
 		const SpellID spell = Pointed[spellSet - 5];

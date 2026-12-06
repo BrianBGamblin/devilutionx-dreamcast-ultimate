@@ -138,6 +138,11 @@ void DrawFloatingInfoBox(const Surface &out);
 void CheckLevelButton();
 void CheckLevelButtonUp();
 void DrawLevelButton(const Surface &out);
+/**
+ * Whether a menu, a text or the controller's button hints lie over the bottom corners of the view,
+ * where the level-up button, the durability icons and the co-op strips are: those wait until it is gone.
+ */
+bool BottomCornersCovered();
 void CheckChrBtns();
 void ReleaseChrBtns(bool addAllStatPoints);
 void DrawDurIcon(const Surface &out);

@@ -5,6 +5,8 @@
 
 #include "automap.h"
 #include "controls/control_mode.hpp"
+#include "controls/game_controls.h"
+#include "controls/local_coop.hpp"
 #include "controls/modifier_hints.h"
 #include "diablo_msg.hpp"
 #include "engine/backbuffer_state.hpp"
@@ -12,6 +14,9 @@
 #include "engine/render/clx_render.hpp"
 #include "engine/trn.hpp"
 #include "gamemenu.h"
+#include "gmenu.h"
+#include "help.h"
+#include "qol/chatlog.h"
 #include "headless_mode.hpp"
 #include "minitext.h"
 #include "options.h"
@@ -205,7 +210,10 @@ int DrawDurIcon4Item(const Surface &out, Item &pItem, int x, int c)
 	}
 
 	// Draw icon
-	const int y = -17 + GetMainPanel().position.y;
+	int y = -17 + GetMainPanel().position.y;
+	// with co-op strips in the bottom corners the icons sit above them
+	if (const int stripTop = LocalCoopStripTop(); stripTop >= 0)
+		y = stripTop - 4;
 	if (partition > 0) {
 		const Surface stenciledBuffer = out.subregionY(y - partition, partition);
 		ClxDraw(stenciledBuffer, { x, partition }, (*pDurIcons)[c + 8]); // Gold icon
@@ -220,6 +228,8 @@ int DrawDurIcon4Item(const Surface &out, Item &pItem, int x, int c)
 
 bool IsLevelUpButtonVisible()
 {
+	if (BottomCornersCovered())
+		return false;
 	if (SpellSelectFlag || CharFlag || MyPlayer->_pStatPts == 0) {
 		return false;
 	}
@@ -237,6 +247,12 @@ bool IsLevelUpButtonVisible()
 }
 
 } // namespace
+
+bool BottomCornersCovered()
+{
+	return IsPlayerInStore() || qtextflag || HelpFlag || ChatLogFlag || gmenu_is_active() || SpellSelectFlag
+	    || PadMenuNavigatorActive || PadHotspellMenuActive;
+}
 
 void CalculatePanelAreas()
 {
@@ -648,15 +664,23 @@ void FreeControlPan()
 	FreeModifierHints();
 }
 
+/** The level-up button with its place on the screen: above the co-op strips when they are in the bottom corners. */
+Rectangle LevelButtonOnScreen()
+{
+	Rectangle button = LevelButtonRect;
+	SetPanelObjectPosition(UiPanels::Main, button);
+	if (const int stripTop = LocalCoopStripTop(); stripTop >= 0)
+		button.position.y = stripTop - 4 - button.size.height;
+	return button;
+}
+
 void CheckLevelButton()
 {
 	if (!IsLevelUpButtonVisible()) {
 		return;
 	}
 
-	Rectangle button = LevelButtonRect;
-
-	SetPanelObjectPosition(UiPanels::Main, button);
+	const Rectangle button = LevelButtonOnScreen();
 
 	if (!LevelButtonDown && button.contains(MousePosition))
 		LevelButtonDown = true;
@@ -664,9 +688,7 @@ void CheckLevelButton()
 
 void CheckLevelButtonUp()
 {
-	Rectangle button = LevelButtonRect;
-
-	SetPanelObjectPosition(UiPanels::Main, button);
+	const Rectangle button = LevelButtonOnScreen();
 
 	if (button.contains(MousePosition)) {
 		OpenCharPanel();
@@ -678,9 +700,10 @@ void DrawLevelButton(const Surface &out)
 {
 	if (IsLevelUpButtonVisible()) {
 		const int nCel = LevelButtonDown ? 2 : 1;
-		DrawString(out, _("Level Up"), { GetMainPanel().position + Displacement { 0, LevelButtonRect.position.y - 23 }, { 120, 0 } },
+		const Rectangle button = LevelButtonOnScreen();
+		DrawString(out, _("Level Up"), { Point { GetMainPanel().position.x, button.position.y - 23 }, { 120, 0 } },
 		    { .flags = UiFlags::ColorWhite | UiFlags::AlignCenter | UiFlags::KerningFitSpacing });
-		RenderClxSprite(out, (*pChrButtons)[nCel], GetMainPanel().position + Displacement { LevelButtonRect.position.x, LevelButtonRect.position.y });
+		RenderClxSprite(out, (*pChrButtons)[nCel], button.position);
 	}
 }
 
@@ -752,6 +775,8 @@ void ReleaseChrBtns(bool addAllStatPoints)
 
 void DrawDurIcon(const Surface &out)
 {
+	if (BottomCornersCovered())
+		return;
 	const bool hasRoomBetweenPanels = RightPanel.position.x - (LeftPanel.position.x + LeftPanel.size.width) >= 16 + (32 + 8 + 32 + 8 + 32 + 8 + 32) + 16;
 	const bool hasRoomUnderPanels = MainPanel.position.y - (RightPanel.position.y + RightPanel.size.height) >= 16 + 32 + 16;
 

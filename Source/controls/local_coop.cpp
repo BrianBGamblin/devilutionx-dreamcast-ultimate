@@ -17,6 +17,7 @@
 #include <dc/maple/controller.h>
 
 #include "controls/axis_direction.h"
+#include "controls/game_controls.h"
 #include "controls/plrctrls.h"
 #include "engine/render/scrollrt.h"
 #include "levels/dun_tile.hpp"
@@ -28,7 +29,11 @@
 #include "engine/render/primitive_render.hpp"
 #include "engine/render/text_render.hpp"
 #include "engine/surface.hpp"
+#include "diablo.h"
+#include "gmenu.h"
+#include "help.h"
 #include "lighting.h"
+#include "minitext.h"
 #include "menu.h"
 #include "options.h"
 #include "panels/spell_icons.hpp"
@@ -38,6 +43,9 @@
 #include "multi.h"
 #include "platform/dreamcast/dc_input_script.hpp"
 #include "plrmsg.h"
+#include "qol/chatlog.h"
+#include "qol/stash.h"
+#include "stores.h"
 #include "spells.h"
 #include "utils/str_cat.hpp"
 #include "utils/utf8.hpp"
@@ -549,9 +557,15 @@ constexpr int BoxHeight = 55;
 constexpr int GapAbovePanel = 16 + 8;
 } // namespace
 
+/** Whether something is open that the strips would lie over: they are put away until it closes. */
+bool StripsGiveWay()
+{
+	return BottomCornersCovered() || DropGoldFlag || IsStashOpen || PauseMode != 0;
+}
+
 int LocalCoopStripTop()
 {
-	if (JoinedCount == 0)
+	if (JoinedCount == 0 || StripsGiveWay())
 		return -1;
 	for (size_t pnum = 0; pnum < Players.size() && pnum < MAX_PLRS; pnum++) {
 		const Player &player = Players[pnum];
@@ -564,7 +578,7 @@ int LocalCoopStripTop()
 void LocalCoopDrawHud(const Surface &out)
 {
 	constexpr int BarWidth = BoxWidth - 39;
-	const int stripY = GetMainPanel().position.y - GapAbovePanel - BoxHeight;
+	const int stripY = StripsGiveWay() ? -1 : GetMainPanel().position.y - GapAbovePanel - BoxHeight;
 	int strips = 0;
 	int choiceY = 6;
 	for (size_t pnum = 0; pnum < Players.size() && pnum < MAX_PLRS; pnum++) {
