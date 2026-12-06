@@ -168,6 +168,9 @@ int CapStatPointsToAdd(int remainingStatPoints, const Player &player, CharacterA
 	return std::min(remainingStatPoints, pointsToReachCap);
 }
 
+/** The top edge of the durability icons drawn in this frame, or -1 when there are none. */
+int DurIconsTop = -1;
+
 int DrawDurIcon4Item(const Surface &out, Item &pItem, int x, int c)
 {
 	const int durabilityThresholdGold = 5;
@@ -214,6 +217,7 @@ int DrawDurIcon4Item(const Surface &out, Item &pItem, int x, int c)
 	// with co-op strips in the bottom corners the icons sit above them
 	if (const int stripTop = LocalCoopStripTop(); stripTop >= 0)
 		y = stripTop - 4;
+	DurIconsTop = y - height;
 	if (partition > 0) {
 		const Surface stenciledBuffer = out.subregionY(y - partition, partition);
 		ClxDraw(stenciledBuffer, { x, partition }, (*pDurIcons)[c + 8]); // Gold icon
@@ -674,6 +678,18 @@ Rectangle LevelButtonOnScreen()
 	return button;
 }
 
+int BottomCornersTop()
+{
+	int top = GetMainPanel().position.y;
+	if (const int stripTop = LocalCoopStripTop(); stripTop >= 0)
+		top = stripTop;
+	if (IsLevelUpButtonVisible())
+		top = std::min(top, LevelButtonOnScreen().position.y - 23);
+	if (DurIconsTop >= 0)
+		top = std::min(top, DurIconsTop);
+	return top;
+}
+
 void CheckLevelButton()
 {
 	if (!IsLevelUpButtonVisible()) {
@@ -775,6 +791,7 @@ void ReleaseChrBtns(bool addAllStatPoints)
 
 void DrawDurIcon(const Surface &out)
 {
+	DurIconsTop = -1;
 	if (BottomCornersCovered())
 		return;
 	const bool hasRoomBetweenPanels = RightPanel.position.x - (LeftPanel.position.x + LeftPanel.size.width) >= 16 + (32 + 8 + 32 + 8 + 32 + 8 + 32) + 16;

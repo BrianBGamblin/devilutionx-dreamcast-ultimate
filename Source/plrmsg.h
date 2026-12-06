@@ -20,5 +20,7 @@ void EventPlrMsg(std::string_view text, UiFlags style = UiFlags::ColorWhitegold)
 void SendPlrMsg(Player &player, std::string_view text);
 void InitPlrMsg();
 void DrawPlrMsg(const Surface &out);
+/** The top edge of the messages as last drawn (where they would start when there are none). */
+int PlrMsgTop();
 
 } // namespace devilution

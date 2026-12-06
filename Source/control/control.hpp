@@ -143,6 +143,8 @@ void DrawLevelButton(const Surface &out);
  * where the level-up button, the durability icons and the co-op strips are: those wait until it is gone.
  */
 bool BottomCornersCovered();
+/** The top edge of what stands in the bottom corners above the main panel (co-op strips, level-up button, durability icons); the panel's own edge when nothing does. */
+int BottomCornersTop();
 void CheckChrBtns();
 void ReleaseChrBtns(bool addAllStatPoints);
 void DrawDurIcon(const Surface &out);

@@ -18,7 +18,7 @@
 #include <fmt/format.h>
 
 #include "control/control.hpp"
-#include "controls/local_coop.hpp"
+#include "controls/game_controls.h"
 #include "engine/render/primitive_render.hpp"
 #include "engine/render/text_render.hpp"
 #include "inv.h"
@@ -46,6 +46,9 @@ struct PlayerMessage {
 };
 
 std::array<PlayerMessage, 8> Messages;
+
+/** The top edge of the messages as last drawn. */
+int MessagesTop = 0;
 
 int CountLinesOfText(std::string_view text)
 {
@@ -98,16 +101,23 @@ void InitPlrMsg()
 	Messages = {};
 }
 
+int PlrMsgTop()
+{
+	return MessagesTop;
+}
+
 void DrawPlrMsg(const Surface &out)
 {
 	if (ChatLogFlag)
 		return;
 
 	int x = 10;
-	int y = GetMainPanel().position.y - 13;
-	// with co-op strips in the bottom corners the messages start above them
-	if (const int stripTop = LocalCoopStripTop(); stripTop >= 0)
-		y = stripTop - 2;
+	// above the main panel, and above whatever stands in the bottom corners (co-op strips, the level-up button, durability icons)
+	int y = std::min(GetMainPanel().position.y - 13, BottomCornersTop() - 2);
+	MessagesTop = y;
+	// the controller's button hints and the quick spell list use the same part of the screen
+	if (PadMenuNavigatorActive || PadHotspellMenuActive || SpellSelectFlag)
+		return;
 	int width = gnScreenWidth - 20;
 
 	if (!ChatFlag && IsLeftPanelOpen()) {
@@ -131,6 +141,7 @@ void DrawPlrMsg(const Surface &out)
 		std::string text = WordWrapString(message.text, width);
 		const int chatlines = CountLinesOfText(text);
 		y -= message.lineHeight * chatlines;
+		MessagesTop = y;
 
 		DrawHalfTransparentRectTo(out, x - 3, y, width + 6, message.lineHeight * chatlines);
 
