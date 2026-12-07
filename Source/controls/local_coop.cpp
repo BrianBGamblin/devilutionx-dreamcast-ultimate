@@ -602,9 +602,22 @@ bool CameraSteady = false;
 std::string TargetText[MAX_PLRS];
 UiFlags TargetColor[MAX_PLRS] {};
 
+/** A line of text drawn once and then only copied each frame (drawing text costs far more than copying it). */
+struct LineCache {
+	std::string text;
+	UiFlags color {};
+	std::optional<OwnedSurface> pixels;
+	/** 1 where the text has a pixel: kept only for a line over a see-through background. */
+	std::optional<OwnedSurface> drawn;
+};
+LineCache PanelLines[PanelSlots];
+LineCache StripLines[MAX_PLRS];
+
 /** What a panel shows; it is drawn again only when this changes. */
 struct PanelLook {
 	int pnum = -1;
+	int level = 0;
+	bool dead = false;
 	int life = 0;
 	int mana = 0;
 	int spell = 0;
@@ -612,7 +625,7 @@ struct PanelLook {
 	uint32_t belt = 0;
 	bool operator==(const PanelLook &other) const
 	{
-		return pnum == other.pnum && life == other.life && mana == other.mana && spell == other.spell && spellType == other.spellType && belt == other.belt;
+		return pnum == other.pnum && level == other.level && dead == other.dead && life == other.life && mana == other.mana && spell == other.spell && spellType == other.spellType && belt == other.belt;
 	}
 };
 /** The empty panel and each hero's finished picture, at two thirds; the full-size patch things are drawn on. */
@@ -754,6 +767,8 @@ PanelLook LookOf(const Player &player)
 	constexpr int Inner = PanelBarW - 6;
 	PanelLook look;
 	look.pnum = player.getId();
+	look.level = player.getCharacterLevel();
+	look.dead = player.hasNoLife();
 	look.life = player._pMaxHP > 0 ? std::clamp(Inner * std::max(player._pHitPoints, 0) / player._pMaxHP, 0, Inner) : 0;
 	look.mana = player._pMaxMana > 0 ? std::clamp(Inner * std::max(player._pMana, 0) / player._pMaxMana, 0, Inner) : 0;
 	SpellID spell;
@@ -805,6 +820,11 @@ void BuildPanelPicture(int slot, const Player &player, const PanelLook &look)
 	SetSpellTrans(static_cast<SpellType>(look.spellType));
 	DrawLargeSpellIcon(iconPatch, { 0, PanelPatchSize - 1 }, static_cast<SpellID>(look.spell));
 	PatchCopy(picture, iconPatch, PanelIconX, PanelIconY, false);
+	// the hero's number and level go in the picture too, so nothing is written on it each frame
+	DrawString(picture, StrCat("P", look.pnum + 1), Rectangle { { PanelContentX * 2 / 3, PanelRowY * 2 / 3 }, { 18, 13 } },
+	    { .flags = UiFlags::AlignCenter | UiFlags::VerticalCenter | (look.dead ? UiFlags::ColorRed : UiFlags::ColorWhite), .spacing = 0 });
+	DrawString(picture, StrCat(look.level), Rectangle { { (PanelContentX + 238 - PanelFieldW) * 2 / 3, PanelRowY * 2 / 3 }, { 19, 13 } },
+	    { .flags = UiFlags::AlignCenter | UiFlags::VerticalCenter | UiFlags::ColorWhite, .spacing = 0 });
 	PanelLooks[slot] = look;
 }
 
@@ -862,6 +882,59 @@ std::string_view FitLine(std::string_view text, int width, std::string &buffer)
 	return buffer;
 }
 
+/**
+ * Text in a w x h box at (x, y), cut to `fitWidth` with "...": drawn into `cache` only when it changes, copied each frame.
+ * Over a see-through background only the text's own pixels are copied.
+ */
+void DrawCachedLine(const Surface &out, int x, int y, int w, int h, int fitWidth, UiFlags align, bool seeThrough,
+    const std::string &text, UiFlags color, LineCache &cache)
+{
+	if (text.empty())
+		return;
+	if (!cache.pixels || cache.text != text || cache.color != color) {
+		cache.text = text;
+		cache.color = color;
+		std::string cut;
+		const std::string_view fitted = FitLine(text, fitWidth, cut);
+		const auto draw = [&](const Surface &s, uint8_t background) {
+			FillRect(s, 0, 0, w, h, background);
+			DrawString(s, fitted, Rectangle { { 0, 0 }, { w, h } }, { .flags = color | align, .spacing = 1 });
+		};
+		if (!cache.pixels)
+			cache.pixels.emplace(w, h);
+		draw(*cache.pixels, 0);
+		if (seeThrough) {
+			// drawn a second time over another colour: where the two differ, the text left the background alone
+			if (!cache.drawn)
+				cache.drawn.emplace(w, h);
+			const Surface drawn = *cache.drawn;
+			draw(drawn, 1);
+			for (int dy = 0; dy < h; dy++) {
+				const uint8_t *a = cache.pixels->at(0, dy);
+				uint8_t *b = drawn.at(0, dy);
+				for (int dx = 0; dx < w; dx++)
+					b[dx] = a[dx] == b[dx] ? 1 : 0;
+			}
+		}
+	}
+	const int cw = std::min(w, out.w() - x);
+	if (x < 0 || cw <= 0)
+		return;
+	for (int dy = std::max(0, -y); dy < h && y + dy < out.h(); dy++) {
+		const uint8_t *src = cache.pixels->at(0, dy);
+		uint8_t *dst = out.at(x, y + dy);
+		if (!seeThrough) {
+			std::memcpy(dst, src, cw);
+			continue;
+		}
+		const uint8_t *mask = cache.drawn->at(0, dy);
+		for (int dx = 0; dx < cw; dx++) {
+			if (mask[dx] != 0)
+				dst[dx] = src[dx];
+		}
+	}
+}
+
 void FreePanelPictures()
 {
 	PanelTemplate = std::nullopt;
@@ -869,6 +942,7 @@ void FreePanelPictures()
 	for (int i = 0; i < PanelSlots; i++) {
 		PanelPictures[i] = std::nullopt;
 		PanelLooks[i] = {};
+		PanelLines[i] = {};
 	}
 }
 } // namespace
@@ -925,6 +999,7 @@ void LocalCoopDrawPanels(const Surface &out)
 		if (player == nullptr) {
 			PanelPictures[slot] = std::nullopt; // an empty place stays blank
 			PanelLooks[slot] = {};
+			PanelLines[slot] = {};
 			continue;
 		}
 		if (const PanelLook look = LookOf(*player); !PanelPictures[slot] || !(look == PanelLooks[slot]))
@@ -933,18 +1008,9 @@ void LocalCoopDrawPanels(const Surface &out)
 		const Surface picture = *PanelPictures[slot];
 		for (int dy = 0; dy < PanelOutH; dy++)
 			std::memcpy(out.at(x, y + dy), picture.at(0, dy), PanelOutW);
-		DrawString(out, StrCat("P", player->getId() + 1), Rectangle { { x + PanelContentX * 2 / 3, y + PanelRowY * 2 / 3 }, { 18, 13 } },
-		    { .flags = UiFlags::AlignCenter | UiFlags::VerticalCenter | (player->hasNoLife() ? UiFlags::ColorRed : UiFlags::ColorWhite), .spacing = 0 });
-		DrawString(out, StrCat(static_cast<int>(player->getCharacterLevel())), Rectangle { { x + (PanelContentX + 238 - PanelFieldW) * 2 / 3, y + PanelRowY * 2 / 3 }, { 19, 13 } },
-		    { .flags = UiFlags::AlignCenter | UiFlags::VerticalCenter | UiFlags::ColorWhite, .spacing = 0 });
 		// what the hero is aiming at, in the line over its panel and never past its edges
-		const std::string &target = TargetText[player->getId()];
-		if (!target.empty()) {
-			std::string cut;
-			const Surface line = out.subregion(x, rowY, PanelOutW, NameLineH);
-			DrawString(line, FitLine(target, PanelOutW - 4, cut), Rectangle { { 0, 0 }, { PanelOutW, NameLineH } },
-			    { .flags = TargetColor[player->getId()] | UiFlags::AlignCenter | UiFlags::VerticalCenter, .spacing = 1 });
-		}
+		DrawCachedLine(out, x, rowY, PanelOutW, NameLineH, PanelOutW - 4, UiFlags::AlignCenter | UiFlags::VerticalCenter, false,
+		    TargetText[player->getId()], TargetColor[player->getId()], PanelLines[slot]);
 	}
 }
 // ---- end of the small panels
@@ -1056,13 +1122,8 @@ void LocalCoopDrawHud(const Surface &out)
 		if (mana > 0)
 			FillRect(out, x + 35, y + 23, mana, 4, PAL8_BLUE + 2);
 		DrawStripBelt(out, player, x + 2, y + 34);
-		const std::string &target = TargetText[pnum];
-		if (!target.empty()) {
-			std::string cut;
-			const Surface line = out.subregion(x + 4, y + BoxHeight - StripTargetH - 1, BoxWidth - 8, StripTargetH);
-			DrawString(line, FitLine(target, BoxWidth - 8, cut), Rectangle { { 0, 0 }, { BoxWidth - 8, StripTargetH } },
-			    { .flags = TargetColor[pnum] | UiFlags::VerticalCenter, .spacing = 1 });
-		}
+		DrawCachedLine(out, x + 4, y + BoxHeight - StripTargetH - 1, BoxWidth - 8, StripTargetH, BoxWidth - 8, UiFlags::VerticalCenter, true,
+		    TargetText[pnum], TargetColor[pnum], StripLines[pnum]);
 	}
 }
 
@@ -1136,6 +1197,8 @@ void LocalCoopReset()
 	FreePanelPictures();
 	for (std::string &text : TargetText)
 		text.clear();
+	for (LineCache &line : StripLines)
+		line = {};
 	if (SmallPanelsUp || CameraSteady) {
 		SmallPanelsUp = false;
 		CameraSteady = false;
