@@ -7,7 +7,8 @@ Diablo and Hellfire on the Sega Dreamcast. An unofficial, free Dreamcast edition
 
 - drawn and lit by the Dreamcast's video chip (Smooth Lighting, coloured spell light)
 - sound and music on the sound chip, speech streamed from the disc
-- **local co-op for up to three players** on one console
+- **local co-op for up to three players** on one console, each with a panel of their own
+  (Yuri Pourre's design)
 - saves on the VMU / memory card
 - **LAN and online play over the Broadband Adapter** (experimental, see below)
 
@@ -20,8 +21,11 @@ you make the disc from your own copy of Diablo.
   <img src="Packaging/dreamcast/screenshots/2-three-heroes-in-town.jpg" width="49%" alt="Three heroes together in Tristram">
   <img src="Packaging/dreamcast/screenshots/1-coop-join.jpg" width="49%" alt="A second player picking a hero to join">
 </p>
-<p align="center"><sub>Local co-op in the Flycast emulator (current build). Below: the Dreamcast settings page on a real
-console and a Sony PVM.</sub></p>
+<p align="center">
+  <img src="Packaging/dreamcast/screenshots/7-yuri-panels.jpg" width="70%" alt="Three heroes in town, each with a small panel of their own along the bottom">
+</p>
+<p align="center"><sub>Local co-op in the Flycast emulator; the panels along the bottom came in 1.4. Below: the Dreamcast
+settings page on a real console and a Sony PVM.</sub></p>
 <p align="center">
   <img src="Packaging/dreamcast/screenshots/0-real-dreamcast-pvm.jpg" width="40%" alt="The Dreamcast settings page on a real Dreamcast, shown on a Sony PVM monitor">
 </p>

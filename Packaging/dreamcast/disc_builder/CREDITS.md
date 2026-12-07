@@ -22,7 +22,8 @@ Made by **Brian Gamblin** (GamblinGames, creator of My Mysterious Creature) with
   studied as a reference.
 - **Local co-op engine changes** by **Yuri Pourre** (diasurgical/devilutionX pull request #8354):
   about 600 lines of its engine changes are in the co-op mode here; the pads, camera and screen
-  parts were written fresh for the Dreamcast.
+  parts were written fresh for the Dreamcast. The co-op panels along the bottom of the screen
+  (1.4) follow his design (diasurgical/DevilutionX issue #1237), shown at two thirds.
 - **KallistiOS** (KOS), the Dreamcast development kit: https://github.com/KallistiOS/KallistiOS.
   Its ISO 9660 file system (Rock Ridge by Andrew Kieschnick, Joliet by Bero), Broadband Adapter
   driver and TCP code are carried here with changes, under the KOS license.
