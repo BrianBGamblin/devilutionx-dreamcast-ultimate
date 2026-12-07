@@ -1049,15 +1049,30 @@ namespace {
 void UpdateTargetText()
 {
 	const bool strips = !SmallPanelsUp && JoinedCount > 0 && !StripsGiveWay();
-	for (size_t pnum = 0; pnum < Players.size() && pnum < MAX_PLRS; pnum++) {
+	const size_t count = std::min<size_t>(Players.size(), MAX_PLRS);
+	bool due[MAX_PLRS] = {};
+	for (size_t pnum = 0; pnum < count; pnum++) {
 		Player &player = Players[pnum];
 		const bool shown = SmallPanelsUp || (strips && &player != MyPlayer && !StripHidden[pnum]);
-		if (!shown || !OnSharedScreen(player)) {
+		if (!shown || !OnSharedScreen(player))
 			TargetText[pnum].clear();
+		else if (&player == MyPlayer)
+			CoopTargetLabel(TargetText[pnum], TargetColor[pnum], false); // its controller searched this frame already
+		else
+			due[pnum] = true;
+	}
+	// The others search in turn, one a game tick: each search walks the floor around its hero.
+	static size_t next = 0;
+	for (size_t k = 0; k < count; k++) {
+		const size_t pnum = (next + k) % count;
+		if (!due[pnum])
 			continue;
-		}
-		const LocalPlayerScope scope(player);
-		CoopTargetLabel(TargetText[pnum], TargetColor[pnum]);
+		const LocalPlayerScope scope(Players[pnum]);
+		CoopTargetLabel(TargetText[pnum], TargetColor[pnum], true);
+		next = pnum + 1;
+		break;
+	}
+	for (size_t pnum = 0; pnum < count; pnum++) {
 		if (dc::TestScriptOnDisc()) {
 			static std::string printed[MAX_PLRS];
 			if (printed[pnum] != TargetText[pnum]) {

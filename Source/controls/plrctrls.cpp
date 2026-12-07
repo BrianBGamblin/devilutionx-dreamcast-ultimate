@@ -1851,10 +1851,11 @@ void CoopPerform(CoopAction action)
 	QuestLogIsOpen = savedQuestLog;
 }
 
-void CoopTargetLabel(std::string &text, UiFlags &color)
+void CoopTargetLabel(std::string &text, UiFlags &color, bool search)
 {
 	// The search player 1's controller makes every frame (and CoopPerform for the others), with
-	// everything it touches put aside first and put back after.
+	// everything it touches put aside first and put back after; without `search`, what player 1's
+	// controller found this frame is read as it is.
 	const int savedMonster = pcursmonst;
 	const int8_t savedItem = pcursitem;
 	Object *const savedObject = ObjectUnderCursor;
@@ -1867,24 +1868,30 @@ void CoopTargetLabel(std::string &text, UiFlags &color)
 	StringOrView savedInfo = std::move(InfoString);
 	const UiFlags savedColor = InfoColor;
 
-	pcursmonst = -1;
-	pcursitem = -1;
-	ObjectUnderCursor = nullptr;
-	PlayerUnderCursor = nullptr;
-	pcurstrig = -1;
-	pcursmissile = nullptr;
-	pcursquest = Q_INVALID;
-	cursPosition = { -1, -1 };
-	trigflag = false;
-	InfoString = StringOrView {};
-	InfoColor = UiFlags::ColorWhite;
-
 	const Player &myPlayer = *MyPlayer;
-	if (!myPlayer._pInvincible && !DoomFlag) {
-		FindActor();
-		FindItemOrObject();
-		FindTrigger();
+	if (search) {
+		pcursmonst = -1;
+		pcursitem = -1;
+		ObjectUnderCursor = nullptr;
+		PlayerUnderCursor = nullptr;
+		pcurstrig = -1;
+		pcursmissile = nullptr;
+		pcursquest = Q_INVALID;
+		cursPosition = { -1, -1 };
+		trigflag = false;
+		InfoString = StringOrView {};
+		if (!myPlayer._pInvincible && !DoomFlag) {
+			FindActor();
+			FindItemOrObject();
+			FindTrigger();
+		}
+	} else {
+		InfoString = savedInfo.str();
+		// (the controller searches nothing then, and what text it left is not this frame's)
+		if (myPlayer._pInvincible || DoomFlag)
+			trigflag = false;
 	}
+	InfoColor = UiFlags::ColorWhite;
 	// What the main panel's text box says first (DrawInfoBox), without the lines under it.
 	if (!trigflag)
 		InfoString = StringOrView {};

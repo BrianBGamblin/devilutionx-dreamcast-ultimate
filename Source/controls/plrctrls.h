@@ -81,8 +81,9 @@ void CoopPerform(CoopAction action);
  * What a local co-op hero's B button would act on now, aimed as CoopPerform aims: the first line the
  * main panel's text box would show about it, and its colour (empty when there is nothing). The
  * caller has made that hero MyPlayer (LocalPlayerScope). Nothing of player 1's is disturbed.
+ * search false: for the hero whose controller already searched this frame (player 1), its result is read.
  */
-void CoopTargetLabel(std::string &text, UiFlags &color);
+void CoopTargetLabel(std::string &text, UiFlags &color, bool search);
 
 // Talk to towners, click on inv items, attack, etc.
 void PerformPrimaryAction();
