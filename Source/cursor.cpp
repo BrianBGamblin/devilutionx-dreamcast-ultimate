@@ -23,6 +23,7 @@
 #include "DiabloUI/diabloui.h"
 #include "control/control.hpp"
 #include "controls/control_mode.hpp"
+#include "controls/local_coop.hpp"
 #include "controls/plrctrls.h"
 #include "doom.h"
 #include "engine/backbuffer_state.hpp"

@@ -960,8 +960,9 @@ void TestToughHero(int spellSet)
 				gamemenu_off();
 			break;
 		}
-		std::printf("CORNERS case %d: store %d text %d spells %d help %d menu %d strips at %d\n", spellSet, IsPlayerInStore() ? 1 : 0, qtextflag ? 1 : 0,
-		    SpellSelectFlag ? 1 : 0, HelpFlag ? 1 : 0, gmenu_is_active() ? 1 : 0, LocalCoopStripTop());
+		LocalCoopUpdateLayout(); // (as the next frame would)
+		std::printf("CORNERS case %d: store %d text %d spells %d help %d menu %d strips at %d small panels %d\n", spellSet, IsPlayerInStore() ? 1 : 0, qtextflag ? 1 : 0,
+		    SpellSelectFlag ? 1 : 0, HelpFlag ? 1 : 0, gmenu_is_active() ? 1 : 0, LocalCoopStripTop(), LocalCoopSmallPanels() ? 1 : 0);
 		return;
 	}
 	if (spellSet >= 5 && spellSet <= 8) {

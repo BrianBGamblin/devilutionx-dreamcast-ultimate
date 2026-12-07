@@ -840,16 +840,24 @@ bool StripsGiveWay()
 	return BottomCornersCovered() || DropGoldFlag || IsStashOpen || PauseMode != 0;
 }
 
+/** A third strip (four heroes here) stands above the second, in the right corner. */
+constexpr int StripStackStep = BoxHeight + 4;
+
 int LocalCoopStripTop()
 {
 	if (JoinedCount == 0 || SmallPanelsUp || StripsGiveWay())
 		return -1;
+	int top = -1;
+	int strips = 0;
 	for (size_t pnum = 0; pnum < Players.size() && pnum < MAX_PLRS; pnum++) {
 		const Player &player = Players[pnum];
-		if (player.plractive && &player != MyPlayer && IsLocalPlayer(player) && !StripHidden[pnum])
-			return GetMainPanel().position.y - GapAbovePanel - BoxHeight;
+		if (!player.plractive || &player == MyPlayer || !IsLocalPlayer(player))
+			continue;
+		const int place = strips++;
+		if (!StripHidden[pnum])
+			top = GetMainPanel().position.y - GapAbovePanel - BoxHeight - (place >= 2 ? StripStackStep : 0);
 	}
-	return -1;
+	return top;
 }
 
 void LocalCoopDrawHud(const Surface &out)
@@ -878,9 +886,10 @@ void LocalCoopDrawHud(const Surface &out)
 		}
 		if (JoinedCount == 0 || !player.plractive || &player == MyPlayer || !IsLocalPlayer(player))
 			continue;
-		// The first hero without the main panel has the left corner, the next one the right;
-		// a hidden strip keeps its corner.
-		const bool left = strips++ == 0;
+		// The first hero without the main panel has the left corner, the next one the right,
+		// a third one the right corner above the second; a hidden strip keeps its place.
+		const int place = strips++;
+		const bool left = place == 0;
 		const int x = left ? 6 : out.w() - BoxWidth - 6;
 		if (StripHidden[pnum] || stripY < 0)
 			continue;
@@ -889,7 +898,7 @@ void LocalCoopDrawHud(const Surface &out)
 			continue;
 		if (!Scratch)
 			Scratch.emplace(ScratchSize, ScratchSize);
-		const int y = stripY;
+		const int y = stripY - (place >= 2 ? StripStackStep : 0);
 		DrawHalfTransparentRectTo(out, x, y, BoxWidth, BoxHeight);
 		DrawStripSpell(out, player, x + 3, y + 3);
 		const bool dead = player.hasNoLife();

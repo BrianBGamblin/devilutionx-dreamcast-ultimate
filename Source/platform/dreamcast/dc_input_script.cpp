@@ -505,9 +505,9 @@ extern "C" int dc_test_script_on_disc(void)
 
 bool TestPadState(int pad, uint32_t &buttons, int &stickX, int &stickY, bool &leftTrigger, bool &rightTrigger)
 {
-	// `Q` and `U` are `P` and `T` for the second controller, `W` and `V` for the third.
-	const char buttonsType = pad == 0 ? 'P' : (pad == 1 ? 'Q' : (pad == 2 ? 'W' : '\0'));
-	const char analogType = pad == 0 ? 'T' : (pad == 1 ? 'U' : (pad == 2 ? 'V' : '\0'));
+	// `Q` and `U` are `P` and `T` for the second controller, `W` and `V` for the third, `O` and `o` for the fourth.
+	const char buttonsType = pad == 0 ? 'P' : (pad == 1 ? 'Q' : (pad == 2 ? 'W' : (pad == 3 ? 'O' : '\0')));
+	const char analogType = pad == 0 ? 'T' : (pad == 1 ? 'U' : (pad == 2 ? 'V' : (pad == 3 ? 'o' : '\0')));
 	bool any = false;
 	for (const ScriptEntry &entry : Script) {
 		if (buttonsType == '\0' || (entry.type != buttonsType && entry.type != analogType))
