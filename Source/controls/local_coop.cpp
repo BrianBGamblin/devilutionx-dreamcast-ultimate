@@ -566,8 +566,12 @@ constexpr int GapAbovePanel = 16 + 8;
 // main panel, while two or three heroes play here and nothing is open that needs the main panel.
 // The design is Yuri Pourre's (DevilutionX pull request 8354): the character sheet's rock, golden
 // boxes, the hero's number, life and mana, level, belt and spell. His panel is 314 by 87; three do
-// not fit side by side on 640 pixels, so each is drawn at full size on a surface of its own and
-// shown at two thirds. The texts are written afterwards at their own size.
+// not fit side by side on 640 pixels, so it is shown at two thirds: picture pixel (dx, dy) shows
+// full-size pixel (dx * 3 / 2, dy * 3 / 2). Only the two-thirds pictures are kept (memory is
+// tight in deep Hellfire with three heroes): what changes (belt items, spell icon) is drawn at full
+// size on a small patch, over the pixels the picture shows there, and the shown pixels copied back,
+// the same picture to the pixel as drawing the whole panel at full size. The texts are written
+// afterwards at their own size.
 namespace {
 constexpr int PanelW = 314;
 constexpr int PanelH = 87;
@@ -601,11 +605,47 @@ struct PanelLook {
 		return pnum == other.pnum && life == other.life && mana == other.mana && spell == other.spell && spellType == other.spellType && belt == other.belt;
 	}
 };
-/** The empty panel at full size, the surface a panel is put together on, and each place's finished picture at two thirds. */
+/** The empty panel and each hero's finished picture, at two thirds; the full-size patch things are drawn on. */
 std::optional<OwnedSurface> PanelTemplate;
-std::optional<OwnedSurface> PanelWork;
 std::optional<OwnedSurface> PanelPictures[PanelSlots];
+std::optional<OwnedSurface> PanelPatch;
+constexpr int PanelPatchSize = 56; // the large spell icon, the largest thing drawn on it
 PanelLook PanelLooks[PanelSlots];
+
+/** The full-size column (or row) that column (or row) d of a two-thirds picture shows. */
+constexpr int FullOf(int d)
+{
+	return d * 3 / 2;
+}
+/** The first column (or row) of a two-thirds picture that shows full-size column (or row) x or one after it. */
+constexpr int OutFrom(int x)
+{
+	return (2 * x + 2) / 3;
+}
+
+/** Copies between a full-size patch standing at (x, y) on the panel and the pixels of the picture that show it. */
+void PatchCopy(const Surface &picture, const Surface &patch, int x, int y, bool toPatch)
+{
+	for (int dy = OutFrom(y); dy < PanelOutH && FullOf(dy) < y + patch.h(); dy++) {
+		uint8_t *row = picture.at(0, dy);
+		uint8_t *patchRow = patch.at(0, FullOf(dy) - y);
+		for (int dx = OutFrom(x); dx < PanelOutW && FullOf(dx) < x + patch.w(); dx++) {
+			if (toPatch)
+				patchRow[FullOf(dx) - x] = row[dx];
+			else
+				row[dx] = patchRow[FullOf(dx) - x];
+		}
+	}
+}
+
+/** A rectangle filled at full size, as the picture shows it. */
+void PictureFill(const Surface &picture, int x, int y, int w, int h, uint8_t colour)
+{
+	for (int dy = OutFrom(y); dy < PanelOutH && FullOf(dy) < y + h; dy++) {
+		for (int dx = OutFrom(x); dx < PanelOutW && FullOf(dx) < x + w; dx++)
+			*picture.at(dx, dy) = colour;
+	}
+}
 
 void PanelTile(const Surface &out, int x, int y, int w, int h, ClxSprite sprite, int srcX = 0, int srcY = 0)
 {
@@ -632,12 +672,17 @@ void PanelGoldenBox(const Surface &out, ClxSprite left, ClxSprite middle, ClxSpr
 	rows(y + h - bottom, bottom, sh - bottom);
 }
 
-/** The empty panel is put together once; the art it is made of is let go again (the rock alone is 100 KB). */
+/**
+ * The empty panel is put together once at full size and kept at two thirds; the full-size surface
+ * and the art it is made of are let go again (the rock alone is 100 KB).
+ */
 void BuildPanelTemplate()
 {
-	PanelTemplate.emplace(PanelW, PanelH);
-	PanelWork.emplace(PanelW, PanelH);
-	const Surface s = *PanelTemplate;
+	// (what stays first, so what is let go again leaves no hole under it)
+	PanelTemplate.emplace(PanelOutW, PanelOutH);
+	PanelPatch.emplace(PanelPatchSize, PanelPatchSize);
+	const OwnedSurface full(PanelW, PanelH);
+	const Surface s = full;
 	FillRect(s, 0, 0, PanelW, PanelH, PAL16_GRAY + 1);
 	const OptionalOwnedClxSpriteList rock = LoadOptionalClx("data\\charbg.clx");
 	const OptionalOwnedClxSpriteList boxLeft = LoadOptionalClx("data\\boxleftend.clx");
@@ -671,6 +716,13 @@ void BuildPanelTemplate()
 	FillRect(s, PanelBarX + 3, PanelRowY + PanelBarH + 2, PanelBarW - 6, PanelBarH - 6, 0);
 	DrawPanelBox(s, { 205, 21, 232, 28 }, { PanelContentX + 3, PanelBeltY + 3 });
 	FillRect(s, PanelIconX, PanelIconY, 56, 56, 0);
+	const Surface picture = *PanelTemplate;
+	for (int dy = 0; dy < PanelOutH; dy++) {
+		const uint8_t *src = s.at(0, FullOf(dy));
+		uint8_t *dst = picture.at(0, dy);
+		for (int dx = 0; dx < PanelOutW; dx++)
+			dst[dx] = src[FullOf(dx)];
+	}
 }
 
 void PanelSpell(const Player &player, SpellID &spell, SpellType &type)
@@ -707,41 +759,42 @@ PanelLook LookOf(const Player &player)
 	return look;
 }
 
-/** Puts a place's picture together: the empty panel, then (for a hero) what changes, then down to two thirds. */
-void BuildPanelPicture(int slot, const Player *player, const PanelLook &look)
+/** Puts a hero's picture together: the empty panel, then what changes. */
+void BuildPanelPicture(int slot, const Player &player, const PanelLook &look)
 {
-	const Surface s = *PanelWork;
-	std::memcpy(s.at(0, 0), PanelTemplate->at(0, 0), static_cast<size_t>(s.pitch()) * PanelH);
-	if (player != nullptr) {
-		const int barY[2] = { PanelRowY + 3, PanelRowY + PanelBarH + 2 };
-		const int fill[2] = { look.life, look.mana };
-		const uint8_t colour[2] = { PAL8_RED + 2, PAL8_BLUE + 2 };
-		for (int i = 0; i < 2; i++) {
-			if (fill[i] <= 0)
-				continue;
-			FillRect(s, PanelBarX + 3, barY[i], fill[i], PanelBarH - 6, colour[i]);
-			FillRect(s, PanelBarX + 3, barY[i], fill[i], 1, colour[i] + 2);
-		}
-		for (int i = 0; i < MaxBeltItems; i++) {
-			const Item &item = player->SpdList[i];
-			if (item.isEmpty())
-				continue;
-			const Point position { PanelContentX + i * 29 + 3, PanelBeltY + 3 + InventorySlotSizeInPixels.height };
-			InvDrawSlotBack(s, position, InventorySlotSizeInPixels, item._iMagical);
-			DrawItem(item, s, position, GetInvItemSprite(item._iCurs + CURSOR_FIRSTITEM));
-		}
-		SetSpellTrans(static_cast<SpellType>(look.spellType));
-		DrawLargeSpellIcon(s, { PanelIconX, PanelIconY + 55 }, static_cast<SpellID>(look.spell));
-	}
 	if (!PanelPictures[slot])
 		PanelPictures[slot].emplace(PanelOutW, PanelOutH);
 	const Surface picture = *PanelPictures[slot];
-	for (int dy = 0; dy < PanelOutH; dy++) {
-		const uint8_t *src = s.at(0, dy * 3 / 2);
-		uint8_t *dst = picture.at(0, dy);
-		for (int dx = 0; dx < PanelOutW; dx++)
-			dst[dx] = src[dx * 3 / 2];
+	for (int dy = 0; dy < PanelOutH; dy++)
+		std::memcpy(picture.at(0, dy), PanelTemplate->at(0, dy), PanelOutW);
+	const int barY[2] = { PanelRowY + 3, PanelRowY + PanelBarH + 2 };
+	const int fill[2] = { look.life, look.mana };
+	const uint8_t colour[2] = { PAL8_RED + 2, PAL8_BLUE + 2 };
+	for (int i = 0; i < 2; i++) {
+		if (fill[i] <= 0)
+			continue;
+		PictureFill(picture, PanelBarX + 3, barY[i], fill[i], PanelBarH - 6, colour[i]);
+		PictureFill(picture, PanelBarX + 3, barY[i], fill[i], 1, colour[i] + 2);
 	}
+	// a belt item: the slot's shading and the item over it, both drawn upwards from the bottom row
+	const Surface slotPatch = PanelPatch->subregion(0, 0, InventorySlotSizeInPixels.width, InventorySlotSizeInPixels.height);
+	for (int i = 0; i < MaxBeltItems; i++) {
+		const Item &item = player.SpdList[i];
+		if (item.isEmpty())
+			continue;
+		const int x = PanelContentX + i * 29 + 3;
+		const int y = PanelBeltY + 4;
+		const Point bottomLeft { 0, InventorySlotSizeInPixels.height - 1 };
+		PatchCopy(picture, slotPatch, x, y, true);
+		InvDrawSlotBack(slotPatch, bottomLeft, InventorySlotSizeInPixels, item._iMagical);
+		DrawItem(item, slotPatch, bottomLeft, GetInvItemSprite(item._iCurs + CURSOR_FIRSTITEM));
+		PatchCopy(picture, slotPatch, x, y, false);
+	}
+	const Surface iconPatch = *PanelPatch;
+	PatchCopy(picture, iconPatch, PanelIconX, PanelIconY, true);
+	SetSpellTrans(static_cast<SpellType>(look.spellType));
+	DrawLargeSpellIcon(iconPatch, { 0, PanelPatchSize - 1 }, static_cast<SpellID>(look.spell));
+	PatchCopy(picture, iconPatch, PanelIconX, PanelIconY, false);
 	PanelLooks[slot] = look;
 }
 
@@ -773,7 +826,7 @@ bool WantSmallPanels()
 void FreePanelPictures()
 {
 	PanelTemplate = std::nullopt;
-	PanelWork = std::nullopt;
+	PanelPatch = std::nullopt;
 	for (int i = 0; i < PanelSlots; i++) {
 		PanelPictures[i] = std::nullopt;
 		PanelLooks[i] = {};
@@ -795,6 +848,13 @@ void LocalCoopUpdateLayout()
 	CalculatePanelAreas();
 	CalcViewportGeometry();
 	RedrawEverything();
+	if (!want) {
+		// no longer two or three heroes here (not just a menu open): the pictures' memory goes back
+		const Player *heroes[MAX_PLRS];
+		const int n = LocalHeroes(heroes);
+		if (n < 2 || n > PanelSlots)
+			FreePanelPictures();
+	}
 	std::printf("COOPUI layout: %s, view height %d\n", want ? "small panels" : "main panel", static_cast<int>(gnViewportHeight));
 }
 
@@ -815,13 +875,14 @@ void LocalCoopDrawPanels(const Surface &out)
 			player = heroes[slot];
 		else if (slot != 1)
 			player = heroes[slot == 0 ? 0 : 1];
-		PanelLook look;
-		if (player != nullptr)
-			look = LookOf(*player);
-		if (!PanelPictures[slot] || !(look == PanelLooks[slot]))
-			BuildPanelPicture(slot, player, look);
+		if (player == nullptr) {
+			PanelPictures[slot] = std::nullopt; // (an empty place shows the empty panel itself)
+			PanelLooks[slot] = {};
+		} else if (const PanelLook look = LookOf(*player); !PanelPictures[slot] || !(look == PanelLooks[slot])) {
+			BuildPanelPicture(slot, *player, look);
+		}
 		const int x = 4 + slot * (PanelOutW + 3);
-		const Surface picture = *PanelPictures[slot];
+		const Surface picture = player != nullptr ? *PanelPictures[slot] : *PanelTemplate;
 		for (int dy = 0; dy < PanelOutH; dy++)
 			std::memcpy(out.at(x, y + dy), picture.at(0, dy), PanelOutW);
 		if (player == nullptr)

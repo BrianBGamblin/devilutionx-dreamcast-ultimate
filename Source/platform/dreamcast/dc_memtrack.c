@@ -161,10 +161,19 @@ static void Remove(void *p)
 	irq_restore(irq);
 }
 
+/* A refused request: how much, and who asked (tools/memtrack.py or addr2line names the address). */
+static void Refused(size_t size, uint32_t from)
+{
+	if (size != 0)
+		printf("MEMTRACK refused %u bytes, asked from %08lx\n", (unsigned)size, (unsigned long)from);
+}
+
 void *__wrap_malloc(size_t size)
 {
 	void *p = __real_malloc(size);
 	Add(p, (uint32_t)(uintptr_t)__builtin_return_address(0));
+	if (p == NULL)
+		Refused(size, (uint32_t)(uintptr_t)__builtin_return_address(0));
 	return p;
 }
 
@@ -172,6 +181,8 @@ void *__wrap_calloc(size_t n, size_t size)
 {
 	void *p = __real_calloc(n, size);
 	Add(p, (uint32_t)(uintptr_t)__builtin_return_address(0));
+	if (p == NULL)
+		Refused(n * size, (uint32_t)(uintptr_t)__builtin_return_address(0));
 	return p;
 }
 
@@ -179,6 +190,8 @@ void *__wrap_memalign(size_t align, size_t size)
 {
 	void *p = __real_memalign(align, size);
 	Add(p, (uint32_t)(uintptr_t)__builtin_return_address(0));
+	if (p == NULL)
+		Refused(size, (uint32_t)(uintptr_t)__builtin_return_address(0));
 	return p;
 }
 
