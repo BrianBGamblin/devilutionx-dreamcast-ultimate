@@ -876,17 +876,16 @@ void LocalCoopDrawPanels(const Surface &out)
 		else if (slot != 1)
 			player = heroes[slot == 0 ? 0 : 1];
 		if (player == nullptr) {
-			PanelPictures[slot] = std::nullopt; // (an empty place shows the empty panel itself)
+			PanelPictures[slot] = std::nullopt; // an empty place stays blank
 			PanelLooks[slot] = {};
-		} else if (const PanelLook look = LookOf(*player); !PanelPictures[slot] || !(look == PanelLooks[slot])) {
-			BuildPanelPicture(slot, *player, look);
+			continue;
 		}
+		if (const PanelLook look = LookOf(*player); !PanelPictures[slot] || !(look == PanelLooks[slot]))
+			BuildPanelPicture(slot, *player, look);
 		const int x = 4 + slot * (PanelOutW + 3);
-		const Surface picture = player != nullptr ? *PanelPictures[slot] : *PanelTemplate;
+		const Surface picture = *PanelPictures[slot];
 		for (int dy = 0; dy < PanelOutH; dy++)
 			std::memcpy(out.at(x, y + dy), picture.at(0, dy), PanelOutW);
-		if (player == nullptr)
-			continue;
 		DrawString(out, StrCat("P", player->getId() + 1), Rectangle { { x + PanelContentX * 2 / 3, y + PanelRowY * 2 / 3 }, { 18, 13 } },
 		    { .flags = UiFlags::AlignCenter | UiFlags::VerticalCenter | (player->hasNoLife() ? UiFlags::ColorRed : UiFlags::ColorWhite), .spacing = 0 });
 		DrawString(out, StrCat(static_cast<int>(player->getCharacterLevel())), Rectangle { { x + (PanelContentX + 238 - PanelFieldW) * 2 / 3, y + PanelRowY * 2 / 3 }, { 19, 13 } },
