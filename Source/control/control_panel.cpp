@@ -260,7 +260,9 @@ bool BottomCornersCovered()
 
 void CalculatePanelAreas()
 {
-	constexpr Size MainPanelSize { 640, 128 };
+	// With the co-op small panels up, the "main panel" is the row they stand in: the view of the
+	// dungeon ends above it, and everything that keeps clear of the main panel keeps clear of them.
+	const Size MainPanelSize { 640, LocalCoopSmallPanels() ? LocalCoopPanelRowHeight : 128 };
 
 	MainPanel = {
 		{ (gnScreenWidth - MainPanelSize.width) / 2, gnScreenHeight - MainPanelSize.height },

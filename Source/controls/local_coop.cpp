@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <optional>
 
 #include <dc/maple.h>
@@ -24,7 +25,11 @@
 #include "control/control.hpp"
 #include "cursor.h"
 #include "engine/backbuffer_state.hpp"
+#include "engine/load_clx.hpp"
 #include "engine/palette.h"
+#include "inv.h"
+#include "items.h"
+#include "utils/display.h"
 #include "engine/render/clx_render.hpp"
 #include "engine/render/primitive_render.hpp"
 #include "engine/render/text_render.hpp"
@@ -557,6 +562,278 @@ constexpr int BoxHeight = 55;
 constexpr int GapAbovePanel = 16 + 8;
 } // namespace
 
+// ---- The small panels: one for every local hero along the bottom of the screen, in place of the
+// main panel, while two or three heroes play here and nothing is open that needs the main panel.
+// The design is Yuri Pourre's (DevilutionX pull request 8354): the character sheet's rock, golden
+// boxes, the hero's number, life and mana, level, belt and spell. His panel is 314 by 87; three do
+// not fit side by side on 640 pixels, so each is drawn at full size on a surface of its own and
+// shown at two thirds. The texts are written afterwards at their own size.
+namespace {
+constexpr int PanelW = 314;
+constexpr int PanelH = 87;
+constexpr int PanelOutW = PanelW * 2 / 3;
+constexpr int PanelOutH = PanelH * 2 / 3;
+static_assert(PanelOutH == LocalCoopPanelRowHeight);
+constexpr int PanelSlots = 3;
+constexpr int PanelContentX = 7;
+constexpr int PanelRowY = 13;
+constexpr int PanelFieldW = 28;
+constexpr int PanelBarX = PanelContentX + PanelFieldW - 1;
+constexpr int PanelBarW = 238 - 2 * PanelFieldW + 1;
+constexpr int PanelBarH = 11;
+constexpr int PanelBeltY = PanelRowY + 2 * PanelBarH + 5;
+constexpr int PanelIconX = PanelContentX + 237 + 1 + 3;
+constexpr int PanelIconY = (PanelH - 56) / 2 + 1;
+
+/** Whether the small panels are up (the main panel's rectangle is then the row they stand in). */
+bool SmallPanelsUp = false;
+
+/** What a panel shows; it is drawn again only when this changes. */
+struct PanelLook {
+	int pnum = -1;
+	int life = 0;
+	int mana = 0;
+	int spell = 0;
+	int spellType = 0;
+	uint32_t belt = 0;
+	bool operator==(const PanelLook &other) const
+	{
+		return pnum == other.pnum && life == other.life && mana == other.mana && spell == other.spell && spellType == other.spellType && belt == other.belt;
+	}
+};
+/** The empty panel at full size, the surface a panel is put together on, and each place's finished picture at two thirds. */
+std::optional<OwnedSurface> PanelTemplate;
+std::optional<OwnedSurface> PanelWork;
+std::optional<OwnedSurface> PanelPictures[PanelSlots];
+PanelLook PanelLooks[PanelSlots];
+
+void PanelTile(const Surface &out, int x, int y, int w, int h, ClxSprite sprite, int srcX = 0, int srcY = 0)
+{
+	if (w > 0 && h > 0)
+		RenderClxSprite(out.subregion(x, y, w, h), sprite, { -srcX, -srcY });
+}
+
+/** A golden box of any size from the three box pieces: the top half, the bottom half, and the middle row repeated between them. */
+void PanelGoldenBox(const Surface &out, ClxSprite left, ClxSprite middle, ClxSprite right, int x, int y, int w, int h)
+{
+	const int sh = left.height();
+	const int top = std::min(h / 2, sh / 2);
+	const int bottom = std::min(h - top, sh - sh / 2);
+	const int midW = w - left.width() - right.width();
+	const auto rows = [&](int ry, int count, int spriteRow) {
+		PanelTile(out, x, ry, left.width(), count, left, 0, spriteRow);
+		for (int mx = 0; mx < midW; mx += middle.width())
+			PanelTile(out, x + left.width() + mx, ry, std::min<int>(middle.width(), midW - mx), count, middle, 0, spriteRow);
+		PanelTile(out, x + w - right.width(), ry, right.width(), count, right, 0, spriteRow);
+	};
+	rows(y, top, 0);
+	for (int ry = y + top; ry < y + h - bottom; ry++)
+		rows(ry, 1, sh / 2);
+	rows(y + h - bottom, bottom, sh - bottom);
+}
+
+/** The empty panel is put together once; the art it is made of is let go again (the rock alone is 100 KB). */
+void BuildPanelTemplate()
+{
+	PanelTemplate.emplace(PanelW, PanelH);
+	PanelWork.emplace(PanelW, PanelH);
+	const Surface s = *PanelTemplate;
+	FillRect(s, 0, 0, PanelW, PanelH, PAL16_GRAY + 1);
+	const OptionalOwnedClxSpriteList rock = LoadOptionalClx("data\\charbg.clx");
+	const OptionalOwnedClxSpriteList boxLeft = LoadOptionalClx("data\\boxleftend.clx");
+	const OptionalOwnedClxSpriteList boxMiddle = LoadOptionalClx("data\\boxmiddle.clx");
+	const OptionalOwnedClxSpriteList boxRight = LoadOptionalClx("data\\boxrightend.clx");
+	std::printf("COOPUI panel art: rock %d boxes %d %d %d\n", rock ? 1 : 0, boxLeft ? 1 : 0, boxMiddle ? 1 : 0, boxRight ? 1 : 0);
+	if (rock) {
+		// the rock, with its own right and bottom edges as the panel's
+		const ClxSprite bg = (*rock)[0];
+		const int mainW = PanelW - 7;
+		const int mainH = PanelH - 11;
+		for (int x = 0; x < mainW; x += bg.width())
+			PanelTile(s, x, 0, std::min<int>(bg.width(), mainW - x), mainH, bg);
+		PanelTile(s, mainW, 0, 7, mainH, bg, bg.width() - 7, 0);
+		for (int x = 0; x < mainW; x += bg.width())
+			PanelTile(s, x, mainH, std::min<int>(bg.width(), mainW - x), 11, bg, 0, bg.height() - 11);
+		PanelTile(s, mainW, mainH, 7, 11, bg, bg.width() - 7, bg.height() - 11);
+	}
+	if (boxLeft && boxMiddle && boxRight) {
+		const ClxSprite l = (*boxLeft)[0];
+		const ClxSprite m = (*boxMiddle)[0];
+		const ClxSprite r = (*boxRight)[0];
+		PanelGoldenBox(s, l, m, r, PanelContentX, PanelRowY, PanelFieldW - 1, 20);
+		PanelGoldenBox(s, l, m, r, PanelContentX + 238 - PanelFieldW, PanelRowY, PanelFieldW, 20);
+		PanelGoldenBox(s, l, m, r, PanelBarX, PanelRowY, PanelBarW, PanelBarH);
+		PanelGoldenBox(s, l, m, r, PanelBarX, PanelRowY + PanelBarH - 1, PanelBarW, PanelBarH);
+		PanelGoldenBox(s, l, m, r, PanelContentX, PanelBeltY, 237, 34);
+		PanelGoldenBox(s, l, m, r, PanelIconX - 3, PanelIconY - 3, 56 + 5, 56 + 6);
+	}
+	FillRect(s, PanelBarX + 3, PanelRowY + 3, PanelBarW - 6, PanelBarH - 6, 0);
+	FillRect(s, PanelBarX + 3, PanelRowY + PanelBarH + 2, PanelBarW - 6, PanelBarH - 6, 0);
+	DrawPanelBox(s, { 205, 21, 232, 28 }, { PanelContentX + 3, PanelBeltY + 3 });
+	FillRect(s, PanelIconX, PanelIconY, 56, 56, 0);
+}
+
+void PanelSpell(const Player &player, SpellID &spell, SpellType &type)
+{
+	spell = player._pRSpell;
+	type = player._pRSplType;
+	if (!IsValidSpell(spell)) {
+		type = SpellType::Invalid;
+		spell = SpellID::Null;
+	} else if (type == SpellType::Spell && (player.GetSpellLevel(spell) <= 0 || CheckSpell(player, spell, type, true) != SpellCheckResult::Success)) {
+		type = SpellType::Invalid;
+	}
+	if (leveltype == DTYPE_TOWN && type != SpellType::Invalid && !GetSpellData(spell).isAllowedInTown())
+		type = SpellType::Invalid;
+}
+
+PanelLook LookOf(const Player &player)
+{
+	constexpr int Inner = PanelBarW - 6;
+	PanelLook look;
+	look.pnum = player.getId();
+	look.life = player._pMaxHP > 0 ? std::clamp(Inner * std::max(player._pHitPoints, 0) / player._pMaxHP, 0, Inner) : 0;
+	look.mana = player._pMaxMana > 0 ? std::clamp(Inner * std::max(player._pMana, 0) / player._pMaxMana, 0, Inner) : 0;
+	SpellID spell;
+	SpellType type;
+	PanelSpell(player, spell, type);
+	look.spell = static_cast<int>(spell);
+	look.spellType = static_cast<int>(type);
+	for (int i = 0; i < MaxBeltItems; i++) {
+		const Item &item = player.SpdList[i];
+		const uint32_t what = item.isEmpty() ? 0 : static_cast<uint32_t>(item._iCurs + 1) * 4 + static_cast<uint32_t>(item._iMagical) + (item._iStatFlag ? 0 : 3);
+		look.belt = look.belt * 131 + what;
+	}
+	return look;
+}
+
+/** Puts a place's picture together: the empty panel, then (for a hero) what changes, then down to two thirds. */
+void BuildPanelPicture(int slot, const Player *player, const PanelLook &look)
+{
+	const Surface s = *PanelWork;
+	std::memcpy(s.at(0, 0), PanelTemplate->at(0, 0), static_cast<size_t>(s.pitch()) * PanelH);
+	if (player != nullptr) {
+		const int barY[2] = { PanelRowY + 3, PanelRowY + PanelBarH + 2 };
+		const int fill[2] = { look.life, look.mana };
+		const uint8_t colour[2] = { PAL8_RED + 2, PAL8_BLUE + 2 };
+		for (int i = 0; i < 2; i++) {
+			if (fill[i] <= 0)
+				continue;
+			FillRect(s, PanelBarX + 3, barY[i], fill[i], PanelBarH - 6, colour[i]);
+			FillRect(s, PanelBarX + 3, barY[i], fill[i], 1, colour[i] + 2);
+		}
+		for (int i = 0; i < MaxBeltItems; i++) {
+			const Item &item = player->SpdList[i];
+			if (item.isEmpty())
+				continue;
+			const Point position { PanelContentX + i * 29 + 3, PanelBeltY + 3 + InventorySlotSizeInPixels.height };
+			InvDrawSlotBack(s, position, InventorySlotSizeInPixels, item._iMagical);
+			DrawItem(item, s, position, GetInvItemSprite(item._iCurs + CURSOR_FIRSTITEM));
+		}
+		SetSpellTrans(static_cast<SpellType>(look.spellType));
+		DrawLargeSpellIcon(s, { PanelIconX, PanelIconY + 55 }, static_cast<SpellID>(look.spell));
+	}
+	if (!PanelPictures[slot])
+		PanelPictures[slot].emplace(PanelOutW, PanelOutH);
+	const Surface picture = *PanelPictures[slot];
+	for (int dy = 0; dy < PanelOutH; dy++) {
+		const uint8_t *src = s.at(0, dy * 3 / 2);
+		uint8_t *dst = picture.at(0, dy);
+		for (int dx = 0; dx < PanelOutW; dx++)
+			dst[dx] = src[dx * 3 / 2];
+	}
+	PanelLooks[slot] = look;
+}
+
+/** The local heroes in the order of their numbers; returns how many. */
+int LocalHeroes(const Player *heroes[MAX_PLRS])
+{
+	int n = 0;
+	for (size_t pnum = 0; pnum < Players.size() && pnum < MAX_PLRS; pnum++) {
+		const Player &player = Players[pnum];
+		if (player.plractive && IsLocalPlayer(player))
+			heroes[n++] = &player;
+	}
+	return n;
+}
+
+bool WantSmallPanels()
+{
+	if (JoinedCount == 0 || MyPlayer == nullptr || !gbRunGame)
+		return false;
+	const Player *heroes[MAX_PLRS];
+	const int n = LocalHeroes(heroes);
+	if (n < 2 || n > PanelSlots)
+		return false;
+	// whatever needs the main panel, or was laid out around it, has it back for as long as it is open
+	return !(IsLeftPanelOpen() || IsRightPanelOpen() || IsPlayerInStore() || qtextflag || HelpFlag || ChatLogFlag || gmenu_is_active()
+	    || SpellSelectFlag || DropGoldFlag || IsStashOpen || ChatFlag);
+}
+
+void FreePanelPictures()
+{
+	PanelTemplate = std::nullopt;
+	PanelWork = std::nullopt;
+	for (int i = 0; i < PanelSlots; i++) {
+		PanelPictures[i] = std::nullopt;
+		PanelLooks[i] = {};
+	}
+}
+} // namespace
+
+bool LocalCoopSmallPanels()
+{
+	return SmallPanelsUp;
+}
+
+void LocalCoopUpdateLayout()
+{
+	const bool want = WantSmallPanels();
+	if (want == SmallPanelsUp)
+		return;
+	SmallPanelsUp = want;
+	CalculatePanelAreas();
+	CalcViewportGeometry();
+	RedrawEverything();
+	std::printf("COOPUI layout: %s, view height %d\n", want ? "small panels" : "main panel", static_cast<int>(gnViewportHeight));
+}
+
+void LocalCoopDrawPanels(const Surface &out)
+{
+	if (!SmallPanelsUp)
+		return;
+	const Player *heroes[MAX_PLRS];
+	const int n = LocalHeroes(heroes);
+	if (!PanelTemplate)
+		BuildPanelTemplate();
+	const int y = out.h() - PanelOutH;
+	FillRect(out, 0, y, out.w(), PanelOutH, 0);
+	for (int slot = 0; slot < PanelSlots; slot++) {
+		// two heroes: left and right, the middle place empty; three: the second in the middle
+		const Player *player = nullptr;
+		if (n >= PanelSlots)
+			player = heroes[slot];
+		else if (slot != 1)
+			player = heroes[slot == 0 ? 0 : 1];
+		PanelLook look;
+		if (player != nullptr)
+			look = LookOf(*player);
+		if (!PanelPictures[slot] || !(look == PanelLooks[slot]))
+			BuildPanelPicture(slot, player, look);
+		const int x = 4 + slot * (PanelOutW + 3);
+		const Surface picture = *PanelPictures[slot];
+		for (int dy = 0; dy < PanelOutH; dy++)
+			std::memcpy(out.at(x, y + dy), picture.at(0, dy), PanelOutW);
+		if (player == nullptr)
+			continue;
+		DrawString(out, StrCat("P", player->getId() + 1), Rectangle { { x + PanelContentX * 2 / 3, y + PanelRowY * 2 / 3 }, { 18, 13 } },
+		    { .flags = UiFlags::AlignCenter | UiFlags::VerticalCenter | (player->hasNoLife() ? UiFlags::ColorRed : UiFlags::ColorWhite), .spacing = 0 });
+		DrawString(out, StrCat(static_cast<int>(player->getCharacterLevel())), Rectangle { { x + (PanelContentX + 238 - PanelFieldW) * 2 / 3, y + PanelRowY * 2 / 3 }, { 19, 13 } },
+		    { .flags = UiFlags::AlignCenter | UiFlags::VerticalCenter | UiFlags::ColorWhite, .spacing = 0 });
+	}
+}
+// ---- end of the small panels
+
 /** Whether something is open that the strips would lie over: they are put away until it closes. */
 bool StripsGiveWay()
 {
@@ -565,7 +842,7 @@ bool StripsGiveWay()
 
 int LocalCoopStripTop()
 {
-	if (JoinedCount == 0 || StripsGiveWay())
+	if (JoinedCount == 0 || SmallPanelsUp || StripsGiveWay())
 		return -1;
 	for (size_t pnum = 0; pnum < Players.size() && pnum < MAX_PLRS; pnum++) {
 		const Player &player = Players[pnum];
@@ -578,7 +855,8 @@ int LocalCoopStripTop()
 void LocalCoopDrawHud(const Surface &out)
 {
 	constexpr int BarWidth = BoxWidth - 39;
-	const int stripY = StripsGiveWay() ? -1 : GetMainPanel().position.y - GapAbovePanel - BoxHeight;
+	// (with the small panels up every hero has a panel, and nobody a strip)
+	const int stripY = SmallPanelsUp || StripsGiveWay() ? -1 : GetMainPanel().position.y - GapAbovePanel - BoxHeight;
 	int strips = 0;
 	int choiceY = 6;
 	for (size_t pnum = 0; pnum < Players.size() && pnum < MAX_PLRS; pnum++) {
@@ -696,6 +974,11 @@ void LocalCoopReset()
 		startAlone = false;
 	for (bool &hidden : StripHidden)
 		hidden = false;
+	FreePanelPictures();
+	if (SmallPanelsUp) {
+		SmallPanelsUp = false;
+		CalculatePanelAreas();
+	}
 }
 
 void LocalCoopProcessInput()

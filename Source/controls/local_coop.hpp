@@ -109,6 +109,19 @@ void LocalCoopDrawHud(const Surface &out);
 /** The top edge of the strips of the heroes without the main panel, or -1 when none is on the screen. */
 int LocalCoopStripTop();
 
+/**
+ * True while every local hero has a small panel of its own along the bottom of the screen and the
+ * main panel is away: two or three heroes on this console and nothing open that needs the main
+ * panel. The design is Yuri Pourre's (DevilutionX pull request 8354), shown at two thirds.
+ */
+bool LocalCoopSmallPanels();
+/** The height of that row of panels on the screen. */
+constexpr int LocalCoopPanelRowHeight = 58;
+/** Call before a frame is drawn: changes between the main panel and the small panels when needed. */
+void LocalCoopUpdateLayout();
+/** Draws the row of small panels (only while LocalCoopSmallPanels). */
+void LocalCoopDrawPanels(const Surface &out);
+
 /** Call when a session starts or ends: nobody but MyPlayer is local. */
 void LocalCoopReset();
 
@@ -131,6 +144,10 @@ inline void LocalCoopRequestPanel(const Player &) { }
 inline void LocalCoopRequestPanelCursor(const Player &, int) { }
 inline void LocalCoopDrawHud(const Surface &) { }
 inline int LocalCoopStripTop() { return -1; }
+inline bool LocalCoopSmallPanels() { return false; }
+constexpr int LocalCoopPanelRowHeight = 58;
+inline void LocalCoopUpdateLayout() { }
+inline void LocalCoopDrawPanels(const Surface &) { }
 inline bool LocalCoopSaveNumber(const Player &, uint32_t &) { return false; }
 class LocalPlayerScope {
 public:

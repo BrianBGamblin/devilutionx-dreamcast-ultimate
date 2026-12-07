@@ -2130,6 +2130,8 @@ void DrawView(const Surface &out, Point startPosition)
 	DrawPlrMsg(out);
 	gmenu_draw(out);
 	doom_draw(out);
+	if (LocalCoopSmallPanels())
+		return; // no main panel on the screen: no text box in it, no globes
 	DrawInfoBox(out);
 	UpdateLifeManaPercent(); // Update life/mana totals before rendering any portion of the flask.
 	DrawLifeFlaskUpper(out);
@@ -2308,6 +2310,8 @@ void DrawMain(int dwHgt, bool drawDesc, bool drawHp, bool drawMana, bool drawSba
 	}
 	if (dwHgt < gnScreenHeight) {
 		const Point mainPanelPosition = GetMainPanel().position;
+		if (LocalCoopSmallPanels())
+			DoBlitScreen({ mainPanelPosition, { gnScreenWidth, LocalCoopPanelRowHeight } });
 		if (drawSbar) {
 			DoBlitScreen({ mainPanelPosition + Displacement { 204, 5 }, { 232, 28 } });
 		}
@@ -2620,6 +2624,9 @@ void DrawAndBlit()
 		return;
 	}
 
+	LocalCoopUpdateLayout();
+	const bool smallPanels = LocalCoopSmallPanels();
+
 	int hgt = 0;
 	bool drawHealth = IsRedrawComponent(PanelDrawComponent::Health);
 	bool drawMana = IsRedrawComponent(PanelDrawComponent::Mana);
@@ -2645,6 +2652,11 @@ void DrawAndBlit()
 		hgt = gnViewportHeight;
 	}
 
+	if (smallPanels) {
+		// every local hero has a small panel: nothing of the main panel is drawn
+		drawHealth = drawMana = drawControlButtons = drawBelt = drawInfoBox = drawCtrlPan = false;
+	}
+
 #ifdef __DREAMCAST__
 	const uint64_t perfDrawStart = dc::PerfNowUs();
 	DC_DRAW_PART(Panel);
@@ -2655,6 +2667,7 @@ void DrawAndBlit()
 	nthread_UpdateProgressToNextGameTick();
 
 	DrawView(out, ViewPosition);
+	LocalCoopDrawPanels(out);
 	if (drawCtrlPan) {
 		DrawMainPanel(out);
 	}
@@ -2675,10 +2688,11 @@ void DrawAndBlit()
 	if (drawChatInput) {
 		DrawChatBox(out);
 	}
-	DrawXPBar(out);
-	if (*GetOptions().Gameplay.showHealthValues)
+	if (!smallPanels)
+		DrawXPBar(out);
+	if (!smallPanels && *GetOptions().Gameplay.showHealthValues)
 		DrawFlaskValues(out, { mainPanel.position.x + 134, mainPanel.position.y + 28 }, MyPlayer->_pHitPoints >> 6, MyPlayer->_pMaxHP >> 6);
-	if (*GetOptions().Gameplay.showManaValues)
+	if (!smallPanels && *GetOptions().Gameplay.showManaValues)
 		DrawFlaskValues(out, { mainPanel.position.x + mainPanel.size.width - 138, mainPanel.position.y + 28 },
 		    (HasAnyOf(InspectPlayer->_pIFlags, ItemSpecialEffect::NoMana) || MyPlayer->hasNoMana()) ? 0 : MyPlayer->_pMana >> 6,
 		    HasAnyOf(InspectPlayer->_pIFlags, ItemSpecialEffect::NoMana) ? 0 : MyPlayer->_pMaxMana >> 6);

@@ -828,7 +828,8 @@ bool CheckPlayerState(const Point currentTile, const Player &myPlayer)
 bool CheckPanelsAndFlags(Rectangle mainPanel)
 {
 	if (mainPanel.contains(MousePosition)) {
-		CheckPanelInfo();
+		if (!LocalCoopSmallPanels())
+			CheckPanelInfo();
 		return true;
 	}
 	if (DoomFlag) {

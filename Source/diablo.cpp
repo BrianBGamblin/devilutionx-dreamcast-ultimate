@@ -422,7 +422,7 @@ void LeftMouseDown(uint16_t modState)
 					LeftMouseCmd(isShiftHeld);
 			}
 		}
-	} else {
+	} else if (!LocalCoopSmallPanels()) { // (the co-op small panels have nothing to click)
 		if (!ChatFlag && !DropGoldFlag && !IsWithdrawGoldOpen && !gmenu_is_active())
 			CheckInvScrn(isShiftHeld, isCtrlHeld);
 		CheckMainPanelButton();
