@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <optional>
+#include <string>
 
 #include <dc/maple.h>
 #include <dc/maple/controller.h>
@@ -556,7 +557,9 @@ void DrawStripBelt(const Surface &out, const Player &player, int x, int y)
 
 namespace {
 constexpr int BoxWidth = 164;
-constexpr int BoxHeight = 55;
+/** The line at the foot of a strip for what its hero is aiming at. */
+constexpr int StripTargetH = 13;
+constexpr int BoxHeight = 55 + StripTargetH;
 // The strips sit in the bottom corners, clear of the main panel and of its two orbs,
 // which rise 16 pixels above the panel's edge.
 constexpr int GapAbovePanel = 16 + 8;
@@ -577,7 +580,9 @@ constexpr int PanelW = 314;
 constexpr int PanelH = 87;
 constexpr int PanelOutW = PanelW * 2 / 3;
 constexpr int PanelOutH = PanelH * 2 / 3;
-static_assert(PanelOutH == LocalCoopPanelRowHeight);
+/** The line over each panel for what its hero is aiming at (the main panel's text box, in short). */
+constexpr int NameLineH = LocalCoopPanelRowHeight - PanelOutH;
+static_assert(NameLineH >= 13);
 constexpr int PanelSlots = 3;
 constexpr int PanelContentX = 7;
 constexpr int PanelRowY = 13;
@@ -591,6 +596,11 @@ constexpr int PanelIconY = (PanelH - 56) / 2 + 1;
 
 /** Whether the small panels are up (the main panel's rectangle is then the row they stand in). */
 bool SmallPanelsUp = false;
+/** Whether the camera keeps the row's height (two or more heroes here: LocalCoopCameraPanelHeight). */
+bool CameraSteady = false;
+/** What each local hero is aiming at, worked out once a game tick while the small panels are up. */
+std::string TargetText[MAX_PLRS];
+UiFlags TargetColor[MAX_PLRS] {};
 
 /** What a panel shows; it is drawn again only when this changes. */
 struct PanelLook {
@@ -823,6 +833,35 @@ bool WantSmallPanels()
 	    || SpellSelectFlag || DropGoldFlag || IsStashOpen || ChatFlag);
 }
 
+bool WantSteadyCamera()
+{
+	if (JoinedCount == 0 || MyPlayer == nullptr || !gbRunGame)
+		return false;
+	const Player *heroes[MAX_PLRS];
+	return LocalHeroes(heroes) >= 2;
+}
+
+/** The text as it fits in `width` pixels: cut short with "..." when it is too long. */
+std::string_view FitLine(std::string_view text, int width, std::string &buffer)
+{
+	if (GetLineWidth(text, GameFont12, 1) <= width)
+		return text;
+	buffer.assign(text.data(), text.size());
+	while (!buffer.empty()) {
+		// the last character, all of its bytes
+		while (!buffer.empty() && (static_cast<uint8_t>(buffer.back()) & 0xC0) == 0x80)
+			buffer.pop_back();
+		if (!buffer.empty())
+			buffer.pop_back();
+		while (!buffer.empty() && buffer.back() == ' ')
+			buffer.pop_back();
+		if (GetLineWidth(StrCat(buffer, "..."), GameFont12, 1) <= width)
+			break;
+	}
+	buffer += "...";
+	return buffer;
+}
+
 void FreePanelPictures()
 {
 	PanelTemplate = std::nullopt;
@@ -839,12 +878,19 @@ bool LocalCoopSmallPanels()
 	return SmallPanelsUp;
 }
 
+int LocalCoopCameraPanelHeight(int panelHeight)
+{
+	return CameraSteady ? LocalCoopPanelRowHeight : panelHeight;
+}
+
 void LocalCoopUpdateLayout()
 {
 	const bool want = WantSmallPanels();
-	if (want == SmallPanelsUp)
+	const bool steady = WantSteadyCamera();
+	if (want == SmallPanelsUp && steady == CameraSteady)
 		return;
 	SmallPanelsUp = want;
+	CameraSteady = steady;
 	CalculatePanelAreas();
 	CalcViewportGeometry();
 	RedrawEverything();
@@ -855,7 +901,7 @@ void LocalCoopUpdateLayout()
 		if (n < 2 || n > PanelSlots)
 			FreePanelPictures();
 	}
-	std::printf("COOPUI layout: %s, view height %d\n", want ? "small panels" : "main panel", static_cast<int>(gnViewportHeight));
+	std::printf("COOPUI layout: %s, view height %d, camera %s\n", want ? "small panels" : "main panel", static_cast<int>(gnViewportHeight), steady ? "steady" : "classic");
 }
 
 void LocalCoopDrawPanels(const Surface &out)
@@ -866,8 +912,9 @@ void LocalCoopDrawPanels(const Surface &out)
 	const int n = LocalHeroes(heroes);
 	if (!PanelTemplate)
 		BuildPanelTemplate();
+	const int rowY = out.h() - LocalCoopPanelRowHeight;
 	const int y = out.h() - PanelOutH;
-	FillRect(out, 0, y, out.w(), PanelOutH, 0);
+	FillRect(out, 0, rowY, out.w(), LocalCoopPanelRowHeight, 0);
 	for (int slot = 0; slot < PanelSlots; slot++) {
 		// two heroes: left and right, the middle place empty; three: the second in the middle
 		const Player *player = nullptr;
@@ -890,6 +937,14 @@ void LocalCoopDrawPanels(const Surface &out)
 		    { .flags = UiFlags::AlignCenter | UiFlags::VerticalCenter | (player->hasNoLife() ? UiFlags::ColorRed : UiFlags::ColorWhite), .spacing = 0 });
 		DrawString(out, StrCat(static_cast<int>(player->getCharacterLevel())), Rectangle { { x + (PanelContentX + 238 - PanelFieldW) * 2 / 3, y + PanelRowY * 2 / 3 }, { 19, 13 } },
 		    { .flags = UiFlags::AlignCenter | UiFlags::VerticalCenter | UiFlags::ColorWhite, .spacing = 0 });
+		// what the hero is aiming at, in the line over its panel and never past its edges
+		const std::string &target = TargetText[player->getId()];
+		if (!target.empty()) {
+			std::string cut;
+			const Surface line = out.subregion(x, rowY, PanelOutW, NameLineH);
+			DrawString(line, FitLine(target, PanelOutW - 4, cut), Rectangle { { 0, 0 }, { PanelOutW, NameLineH } },
+			    { .flags = TargetColor[player->getId()] | UiFlags::AlignCenter | UiFlags::VerticalCenter, .spacing = 1 });
+		}
 	}
 }
 // ---- end of the small panels
@@ -919,6 +974,34 @@ int LocalCoopStripTop()
 	}
 	return top;
 }
+
+namespace {
+/**
+ * What each local hero is aiming at, for the line over its small panel or at the foot of its strip
+ * (the hero who holds the main panel has its text box for that).
+ */
+void UpdateTargetText()
+{
+	const bool strips = !SmallPanelsUp && JoinedCount > 0 && !StripsGiveWay();
+	for (size_t pnum = 0; pnum < Players.size() && pnum < MAX_PLRS; pnum++) {
+		Player &player = Players[pnum];
+		const bool shown = SmallPanelsUp || (strips && &player != MyPlayer && !StripHidden[pnum]);
+		if (!shown || !OnSharedScreen(player)) {
+			TargetText[pnum].clear();
+			continue;
+		}
+		const LocalPlayerScope scope(player);
+		CoopTargetLabel(TargetText[pnum], TargetColor[pnum]);
+		if (dc::TestScriptOnDisc()) {
+			static std::string printed[MAX_PLRS];
+			if (printed[pnum] != TargetText[pnum]) {
+				printed[pnum] = TargetText[pnum];
+				std::printf("COOPNAME %d %s\n", static_cast<int>(pnum) + 1, printed[pnum].c_str());
+			}
+		}
+	}
+}
+} // namespace
 
 void LocalCoopDrawHud(const Surface &out)
 {
@@ -973,6 +1056,13 @@ void LocalCoopDrawHud(const Surface &out)
 		if (mana > 0)
 			FillRect(out, x + 35, y + 23, mana, 4, PAL8_BLUE + 2);
 		DrawStripBelt(out, player, x + 2, y + 34);
+		const std::string &target = TargetText[pnum];
+		if (!target.empty()) {
+			std::string cut;
+			const Surface line = out.subregion(x + 4, y + BoxHeight - StripTargetH - 1, BoxWidth - 8, StripTargetH);
+			DrawString(line, FitLine(target, BoxWidth - 8, cut), Rectangle { { 0, 0 }, { BoxWidth - 8, StripTargetH } },
+			    { .flags = TargetColor[pnum] | UiFlags::VerticalCenter, .spacing = 1 });
+		}
 	}
 }
 
@@ -1044,9 +1134,13 @@ void LocalCoopReset()
 	for (bool &hidden : StripHidden)
 		hidden = false;
 	FreePanelPictures();
-	if (SmallPanelsUp) {
+	for (std::string &text : TargetText)
+		text.clear();
+	if (SmallPanelsUp || CameraSteady) {
 		SmallPanelsUp = false;
+		CameraSteady = false;
 		CalculatePanelAreas();
+		CalcViewportGeometry();
 	}
 }
 
@@ -1162,6 +1256,8 @@ void LocalCoopProcessInput()
 		if (player.plractive && &player != MyPlayer && PanelIsFree())
 			GivePanelTo(player);
 	}
+
+	UpdateTargetText();
 }
 
 #endif

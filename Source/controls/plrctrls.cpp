@@ -42,6 +42,7 @@
 #include "levels/trigs.h"
 #include "minitext.h"
 #include "missiles.h"
+#include "objects.h"
 #include "panels/spell_icons.hpp"
 #include "panels/spell_list.hpp"
 #include "panels/ui_panels.hpp"
@@ -50,7 +51,9 @@
 #include "stores.h"
 #include "towners.h"
 #include "track.h"
+#include "utils/format_int.hpp"
 #include "utils/is_of.hpp"
+#include "utils/language.h"
 #include "utils/log.hpp"
 #include "utils/sdl_compat.h"
 #include "utils/str_cat.hpp"
@@ -1846,6 +1849,91 @@ void CoopPerform(CoopAction action)
 	SpellSelectFlag = savedSpellSelect;
 	CharFlag = savedChar;
 	QuestLogIsOpen = savedQuestLog;
+}
+
+void CoopTargetLabel(std::string &text, UiFlags &color)
+{
+	// The search player 1's controller makes every frame (and CoopPerform for the others), with
+	// everything it touches put aside first and put back after.
+	const int savedMonster = pcursmonst;
+	const int8_t savedItem = pcursitem;
+	Object *const savedObject = ObjectUnderCursor;
+	const Player *const savedPlayer = PlayerUnderCursor;
+	const int savedTrigger = pcurstrig;
+	Missile *const savedMissile = pcursmissile;
+	const quest_id savedQuest = pcursquest;
+	const Point savedPosition = cursPosition;
+	const bool savedTrigFlag = trigflag;
+	StringOrView savedInfo = std::move(InfoString);
+	const UiFlags savedColor = InfoColor;
+
+	pcursmonst = -1;
+	pcursitem = -1;
+	ObjectUnderCursor = nullptr;
+	PlayerUnderCursor = nullptr;
+	pcurstrig = -1;
+	pcursmissile = nullptr;
+	pcursquest = Q_INVALID;
+	cursPosition = { -1, -1 };
+	trigflag = false;
+	InfoString = StringOrView {};
+	InfoColor = UiFlags::ColorWhite;
+
+	const Player &myPlayer = *MyPlayer;
+	if (!myPlayer._pInvincible && !DoomFlag) {
+		FindActor();
+		FindItemOrObject();
+		FindTrigger();
+	}
+	// What the main panel's text box says first (DrawInfoBox), without the lines under it.
+	if (!trigflag)
+		InfoString = StringOrView {};
+	if (!myPlayer.HoldItem.isEmpty()) {
+		if (myPlayer.HoldItem._itype == ItemType::Gold) {
+			const int nGold = myPlayer.HoldItem._ivalue;
+			InfoString = fmt::format(fmt::runtime(ngettext("{:s} gold piece", "{:s} gold pieces", nGold)), FormatInteger(nGold));
+		} else if (!myPlayer.CanUseItem(myPlayer.HoldItem)) {
+			InfoString = _("Requirements not met");
+		} else {
+			InfoString = myPlayer.HoldItem.getName();
+			InfoColor = myPlayer.HoldItem.getTextColor();
+		}
+	} else {
+		if (pcursitem != -1)
+			GetItemStr(Items[pcursitem]);
+		else if (ObjectUnderCursor != nullptr)
+			GetObjectStr(*ObjectUnderCursor);
+		if (pcursmonst != -1) {
+			if (leveltype != DTYPE_TOWN) {
+				const Monster &monster = Monsters[pcursmonst];
+				InfoString = monster.name();
+				InfoColor = monster.isUnique() ? UiFlags::ColorWhitegold : UiFlags::ColorWhite;
+			} else if (pcursitem == -1) {
+				InfoString = std::string_view(Towners[pcursmonst].name);
+			}
+		}
+		if (PlayerUnderCursor != nullptr) {
+			InfoString = std::string_view(PlayerUnderCursor->_pName);
+			InfoColor = UiFlags::ColorWhitegold;
+		}
+	}
+	const std::string_view info = InfoString.str();
+	const std::string_view firstLine = info.substr(0, info.find('\n'));
+	if (text != firstLine)
+		text.assign(firstLine.data(), firstLine.size());
+	color = InfoColor;
+
+	pcursmonst = savedMonster;
+	pcursitem = savedItem;
+	ObjectUnderCursor = savedObject;
+	PlayerUnderCursor = savedPlayer;
+	pcurstrig = savedTrigger;
+	pcursmissile = savedMissile;
+	pcursquest = savedQuest;
+	cursPosition = savedPosition;
+	trigflag = savedTrigFlag;
+	InfoString = std::move(savedInfo);
+	InfoColor = savedColor;
 }
 
 void DetectInputMethod(const SDL_Event &event, const ControllerButtonEvent &gamepadEvent)

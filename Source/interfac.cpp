@@ -25,6 +25,7 @@
 #include "control/control.hpp"
 #include "controls/input.h"
 #include "controls/local_coop.hpp"
+#include "controls/plrctrls.h"
 #include "gamemenu.h"
 #include "gmenu.h"
 #include "help.h"
@@ -924,8 +925,8 @@ void TestToughHero(int spellSet)
 	// (20 to 26: things that share the bottom corners with the co-op strips. 20: points to spend
 	// and worn-out gear, for the level-up button and the durability icons; 21 the smith's
 	// menu; 22 a quest text; 23 the quick spell list; 24 the help screen; 25 the game menu;
-	// 26 puts all of them away)
-	if (spellSet >= 20 && spellSet <= 26) {
+	// 26 puts all of them away; 27 the inventory, which leaves the other corner's strip up)
+	if (spellSet >= 20 && spellSet <= 27) {
 		Player &player = *MyPlayer;
 		switch (spellSet) {
 		case 20:
@@ -950,6 +951,10 @@ void TestToughHero(int spellSet)
 		case 25:
 			gamemenu_on();
 			break;
+		case 27:
+			if (!invflag)
+				ProcessGameAction(GameAction { GameActionType_TOGGLE_INVENTORY });
+			break;
 		default:
 			if (IsPlayerInStore())
 				ActiveStore = TalkID::None;
@@ -958,6 +963,8 @@ void TestToughHero(int spellSet)
 			HelpFlag = false;
 			if (gmenu_is_active())
 				gamemenu_off();
+			if (invflag)
+				ProcessGameAction(GameAction { GameActionType_TOGGLE_INVENTORY });
 			break;
 		}
 		LocalCoopUpdateLayout(); // (as the next frame would)

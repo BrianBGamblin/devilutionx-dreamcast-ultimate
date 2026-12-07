@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 #ifdef USE_SDL3
 #include <SDL3/SDL_events.h>
@@ -10,6 +11,7 @@
 #include <SDL.h>
 #endif
 
+#include "DiabloUI/ui_flags.hpp"
 #include "controls/controller.h"
 #include "controls/game_controls.h"
 #include "player.h"
@@ -74,6 +76,13 @@ enum class CoopAction : uint8_t {
  * front of the hero, without disturbing player 1's own target, cursor or open panels.
  */
 void CoopPerform(CoopAction action);
+
+/**
+ * What a local co-op hero's B button would act on now, aimed as CoopPerform aims: the first line the
+ * main panel's text box would show about it, and its colour (empty when there is nothing). The
+ * caller has made that hero MyPlayer (LocalPlayerScope). Nothing of player 1's is disturbed.
+ */
+void CoopTargetLabel(std::string &text, UiFlags &color);
 
 // Talk to towners, click on inv items, attack, etc.
 void PerformPrimaryAction();

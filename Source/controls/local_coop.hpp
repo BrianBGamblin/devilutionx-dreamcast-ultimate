@@ -115,8 +115,14 @@ int LocalCoopStripTop();
  * panel. The design is Yuri Pourre's (DevilutionX pull request 8354), shown at two thirds.
  */
 bool LocalCoopSmallPanels();
-/** The height of that row of panels on the screen. */
-constexpr int LocalCoopPanelRowHeight = 58;
+/** The height of that row on the screen: a line for what each hero is aiming at, over the panels themselves. */
+constexpr int LocalCoopPanelRowHeight = 72;
+/**
+ * The panel height the camera leaves out when it centres the view: while two or more heroes play
+ * here, that of the small panels' row, whether the row or the main panel is up, so the picture does
+ * not move when a menu opens or closes; otherwise `panelHeight`, the main panel's.
+ */
+int LocalCoopCameraPanelHeight(int panelHeight);
 /** Call before a frame is drawn: changes between the main panel and the small panels when needed. */
 void LocalCoopUpdateLayout();
 /** Draws the row of small panels (only while LocalCoopSmallPanels). */
@@ -145,7 +151,8 @@ inline void LocalCoopRequestPanelCursor(const Player &, int) { }
 inline void LocalCoopDrawHud(const Surface &) { }
 inline int LocalCoopStripTop() { return -1; }
 inline bool LocalCoopSmallPanels() { return false; }
-constexpr int LocalCoopPanelRowHeight = 58;
+constexpr int LocalCoopPanelRowHeight = 72;
+inline int LocalCoopCameraPanelHeight(int panelHeight) { return panelHeight; }
 inline void LocalCoopUpdateLayout() { }
 inline void LocalCoopDrawPanels(const Surface &) { }
 inline bool LocalCoopSaveNumber(const Player &, uint32_t &) { return false; }

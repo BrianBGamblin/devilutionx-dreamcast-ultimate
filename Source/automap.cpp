@@ -15,6 +15,7 @@
 #include <fmt/format.h>
 
 #include "control/control.hpp"
+#include "controls/local_coop.hpp"
 #include "engine/load_file.hpp"
 #include "engine/palette.h"
 #include "engine/render/automap_render.hpp"
@@ -1290,7 +1291,7 @@ Displacement GetAutomapScreen()
 	} else {
 		screen = {
 			gnScreenWidth / 2,
-			(gnScreenHeight - GetMainPanel().size.height) / 2
+			(gnScreenHeight - LocalCoopCameraPanelHeight(GetMainPanel().size.height)) / 2
 		};
 	}
 	screen += AmOffset(AmWidthOffset::None, AmHeightOffset::HalfTileDown);

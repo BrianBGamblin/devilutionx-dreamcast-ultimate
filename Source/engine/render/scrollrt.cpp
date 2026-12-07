@@ -2383,6 +2383,19 @@ void ClearCursor() // CODE_FIX: this was supposed to be in cursor.cpp
 	PrevCursorRect = {};
 }
 
+/**
+ * The height the view is centred in, for turning screen positions into tiles: the viewport's,
+ * or the one above the small panels' row while local co-op keeps the camera there (as CalcViewportGeometry).
+ */
+static uint16_t CameraViewportHeight()
+{
+	const int panelHeight = GetMainPanel().size.height;
+	const int cameraPanelHeight = LocalCoopCameraPanelHeight(panelHeight);
+	if (cameraPanelHeight == panelHeight || GetScreenWidth() > GetMainPanel().size.width)
+		return GetViewportHeight();
+	return static_cast<uint16_t>(GetScreenHeight() - cameraPanelHeight);
+}
+
 void ShiftGrid(Point *offset, int horizontal, int vertical)
 {
 	offset->x += vertical + horizontal;
@@ -2407,7 +2420,7 @@ int RowsCoveredByPanel()
 void CalcTileOffset(int *offsetX, int *offsetY)
 {
 	const uint16_t screenWidth = GetScreenWidth();
-	const uint16_t viewportHeight = GetViewportHeight();
+	const uint16_t viewportHeight = CameraViewportHeight();
 
 	int x;
 	int y;
@@ -2432,7 +2445,7 @@ void CalcTileOffset(int *offsetX, int *offsetY)
 void TilesInView(int *rcolumns, int *rrows)
 {
 	const uint16_t screenWidth = GetScreenWidth();
-	const uint16_t viewportHeight = GetViewportHeight();
+	const uint16_t viewportHeight = CameraViewportHeight();
 
 	int columns = screenWidth / TILE_WIDTH;
 	if ((screenWidth % TILE_WIDTH) != 0) {
@@ -2464,7 +2477,8 @@ void CalcViewportGeometry()
 	const int zoomFactor = *GetOptions().Graphics.zoom ? 2 : 1;
 	const int screenWidth = GetScreenWidth() / zoomFactor;
 	const int screenHeight = GetScreenHeight() / zoomFactor;
-	const int panelHeight = GetMainPanel().size.height / zoomFactor;
+	// (in local co-op the camera can keep the small panels' row height while the main panel is up)
+	const int panelHeight = LocalCoopCameraPanelHeight(GetMainPanel().size.height) / zoomFactor;
 	const int pixelsToPanel = screenHeight - panelHeight;
 	Point playerPosition { screenWidth / 2, pixelsToPanel / 2 };
 
