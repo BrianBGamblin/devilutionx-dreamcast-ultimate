@@ -490,7 +490,7 @@ msgstr "Requisitos:"
 
 #: Source/DiabloUI/multi/selconn.cpp:80
 msgid "no gateway needed"
-msgstr "sin puerta de enlace"
+msgstr "sin pasarela"
 
 #: Source/DiabloUI/multi/selconn.cpp:86
 msgid "Select Connection"
@@ -12630,3 +12630,22 @@ msgid "Saved. Memory card full: level {:s} will be new when you return"
 msgid_plural "Saved. Memory card full: levels {:s} will be new when you return"
 msgstr[0] "Guardado. Tarjeta de memoria llena: el nivel {:s} será nuevo cuando vuelvas"
 msgstr[1] "Guardado. Tarjeta de memoria llena: los niveles {:s} serán nuevos cuando vuelvas"
+
+msgid "Everyone plays on this console, a controller each. In the game, Start on controller 2 or 3 joins."
+msgstr "Todos juegan en esta consola, cada uno con su mando. En el juego, Start en el mando 2 o 3 se une."
+
+msgctxt "keyboard"
+msgid "Caps"
+msgstr "Mayús"
+
+msgctxt "keyboard"
+msgid "Space"
+msgstr "Espacio"
+
+msgctxt "keyboard"
+msgid "Delete"
+msgstr "Borrar"
+
+msgctxt "keyboard"
+msgid "Done"
+msgstr "Listo"

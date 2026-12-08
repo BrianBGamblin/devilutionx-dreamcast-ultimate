@@ -144,8 +144,14 @@ void SelconnFocus(size_t value)
 		players = MAX_PLRS;
 		break;
 	case SELCONN_LOOPBACK:
+#ifdef DC_LINK
+		// Local co-op on one console (controls/local_coop.cpp), not a game alone.
+		CopyUtf8(selconn_Description, _("Everyone plays on this console, a controller each. In the game, Start on controller 2 or 3 joins."), sizeof(selconn_Description));
+		players = 3;
+#else
 		CopyUtf8(selconn_Description, _("Play by yourself with no network exposure."), sizeof(selconn_Description));
 		players = 1;
+#endif
 		break;
 #ifdef DC_LINK
 	case SELCONN_DC_ETHERNET:

@@ -336,6 +336,20 @@ bool Prepare(ReadAhead &ra)
 	return ra.ring != nullptr && ra.thread != nullptr;
 }
 
+/** SDL's seek for a stdio file: what tells its streams from the others (SDL 1.2 leaves `type` unset). */
+using RWSeek = int(SDLCALL *)(SDL_RWops *, int, int);
+RWSeek StdioSeek()
+{
+	static const RWSeek seek = [] {
+		SDL_RWops *probe = SDL_RWFromFP(stderr, 0);
+		const RWSeek found = probe != nullptr ? probe->seek : nullptr;
+		if (probe != nullptr)
+			SDL_FreeRW(probe);
+		return found;
+	}();
+	return seek;
+}
+
 } // namespace
 
 SDL_RWops *WrapWithReadAhead(SDL_RWops *inner)
@@ -377,6 +391,15 @@ SDL_RWops *WrapWithReadAhead(SDL_RWops *inner)
 	SDL_RWops *wrapped = SDL_AllocRW();
 	if (wrapped == nullptr)
 		return inner;
+
+	// The ring reads the file in large pieces, so stdio's own 1 KB buffer would only be a block
+	// on the heap for as long as the stream is open, made at a moment nobody chooses: the block
+	// left high in memory after a game was the title music's (and the next game's town had a
+	// third less room in one piece). Unbuffered, the reader's reads go straight to the drive.
+	if (inner->seek == StdioSeek() && inner->hidden.stdio.fp != nullptr) {
+		std::setvbuf(inner->hidden.stdio.fp, nullptr, _IONBF, 0);
+		SDL_RWseek(inner, 0, RW_SEEK_SET);
+	}
 
 	ra.inUse = true;
 	ra.inner = inner;

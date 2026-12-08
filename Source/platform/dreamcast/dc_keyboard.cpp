@@ -21,6 +21,7 @@
 #include "engine/rectangle.hpp"
 #include "engine/render/primitive_render.hpp"
 #include "engine/render/text_render.hpp"
+#include "utils/language.h"
 
 namespace devilution {
 namespace dc {
@@ -49,7 +50,8 @@ enum WideKey : uint8_t {
 	KeyDone,
 	NumWideKeys,
 };
-constexpr std::string_view WideKeyNames[NumWideKeys] = { "Caps", "Space", "Delete", "Done" };
+// (translated with the "keyboard" context: the game's own "Delete" is for deleting a hero)
+constexpr const char *WideKeyNames[NumWideKeys] = { P_("keyboard", "Caps"), P_("keyboard", "Space"), P_("keyboard", "Delete"), P_("keyboard", "Done") };
 constexpr int WideKeyWidth = Columns * KeyWidth / NumWideKeys;
 
 int Row = 0;
@@ -237,7 +239,13 @@ void KeyboardDraw(const Surface &out, const SDL_Rect &field)
 	const int top = field.y + field.h + GapBelowField;
 	const uint8_t gold = GoldOfPalette();
 
-	const auto drawKey = [&](std::string_view label, int x, int y, int width, bool chosen, bool lit) {
+	// The wide keys' names in a smaller size when one of them does not fit its key in the large
+	// one (Spanish: Mayús, Espacio, Borrar ran into each other), all four alike.
+	bool wideKeysSmall = false;
+	for (const char *name : WideKeyNames)
+		wideKeysSmall = wideKeysSmall || GetLineWidth(pgettext("keyboard", name), GameFont24, 1) > WideKeyWidth - 8;
+
+	const auto drawKey = [&](std::string_view label, int x, int y, int width, bool chosen, bool lit, bool small) {
 		if (chosen) {
 			DrawHorizontalLine(out, { x + 1, y }, width - 2, gold);
 			DrawHorizontalLine(out, { x + 1, y + KeyHeight - 1 }, width - 2, gold);
@@ -245,18 +253,18 @@ void KeyboardDraw(const Surface &out, const SDL_Rect &field)
 			DrawVerticalLine(out, { x + width - 1, y + 1 }, KeyHeight - 2, gold);
 		}
 		DrawString(out, label, Rectangle { { x, y + 1 }, { width, KeyHeight - 2 } },
-		    { .flags = UiFlags::AlignCenter | UiFlags::VerticalCenter | UiFlags::FontSize24 | (chosen || lit ? UiFlags::ColorUiGold : UiFlags::ColorUiSilver) });
+		    { .flags = UiFlags::AlignCenter | UiFlags::VerticalCenter | (small ? UiFlags::FontSize12 : UiFlags::FontSize24) | (chosen || lit ? UiFlags::ColorUiGold : UiFlags::ColorUiSilver) });
 	};
 
 	for (int row = 0; row < LetterRows; row++) {
 		for (int column = 0; column < Columns; column++) {
 			const char letter = KeyLetter(row, column);
-			drawKey(std::string_view(&letter, 1), left + column * KeyWidth, top + row * KeyHeight, KeyWidth, row == Row && column == Column, false);
+			drawKey(std::string_view(&letter, 1), left + column * KeyWidth, top + row * KeyHeight, KeyWidth, row == Row && column == Column, false, false);
 		}
 	}
 	for (int key = 0; key < NumWideKeys; key++) {
-		drawKey(WideKeyNames[key], left + key * WideKeyWidth, top + LetterRows * KeyHeight, WideKeyWidth, Row == LetterRows && key == Column,
-		    key == KeyCapitals && CapitalsHeld);
+		drawKey(pgettext("keyboard", WideKeyNames[key]), left + key * WideKeyWidth, top + LetterRows * KeyHeight, WideKeyWidth, Row == LetterRows && key == Column,
+		    key == KeyCapitals && CapitalsHeld, wideKeysSmall);
 	}
 }
 

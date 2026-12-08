@@ -46,7 +46,9 @@ unsigned DcAlwaysLoadedMissing();
 #include <arch/irq.h>
 #include <arch/timer.h>
 #include <kos/mutex.h>
+#include <kos/fs.h>
 #include <kos/thread.h>
+#include <sys/reent.h>
 #include <dc/maple.h>
 #include <dc/maple/controller.h>
 
@@ -813,14 +815,36 @@ void PumpInputScript()
 							std::printf("HEAPMAP %p %u used\n", reinterpret_cast<void *>(chunk + 8), static_cast<unsigned>(size - 8));
 						listed++;
 					} else if (inUse && atTop) {
-						if (smallAtTop++ < 12)
+						if (smallAtTop++ < 12) {
 							describe("small at top");
+							// (a block of up to 2 KB: all of it, 16 words a line, to know it by its pattern)
+							if (size - 8 <= 2048) {
+								const auto *words = reinterpret_cast<const uint32_t *>(chunk + 8);
+								for (unsigned row = 0; row < (size - 8) / 64; row++) {
+									std::printf("HEAPMAP   +%03x:", row * 64);
+									for (unsigned w = 0; w < 16; w++)
+										std::printf(" %08x", static_cast<unsigned>(words[row * 16 + w]));
+									std::printf("\n");
+								}
+							}
+						}
 					} else if (!inUse && size >= 256 * 1024) {
 						std::printf("HEAPMAP %p %u free\n", reinterpret_cast<void *>(chunk + 8), static_cast<unsigned>(size));
 					}
 					chunk = next;
 				}
 				std::printf("HEAPMAP end: %u small blocks in use in the top megabyte\n", smallAtTop);
+				// Every open stdio file (SDL opens the game's files through it): its 1 KB buffer is a
+				// block in the heap for as long as the file stays open. Its size names it (OPEN lines).
+				for (struct _glue *glue = &__sglue; glue != nullptr; glue = glue->_next) {
+					for (int i = 0; i < glue->_niobs; i++) {
+						const __FILE *fp = &glue->_iobs[i];
+						if (fp->_flags == 0 || fp->_file < 3)
+							continue;
+						std::printf("STDIO open file %d, buffer %p (%d bytes), file of %u bytes\n", fp->_file, static_cast<void *>(fp->_bf._base), fp->_bf._size,
+						    static_cast<unsigned>(fs_total(static_cast<file_t>(fp->_file))));
+					}
+				}
 			}
 			if (DcSerialResets != 0)
 				std::printf("SERIAL port set up again after it stopped taking characters: %u times; the last time smr %x brr %x scr %x fsr %x fcr %x fdr %x\n", DcSerialResets,
