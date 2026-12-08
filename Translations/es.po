@@ -347,7 +347,7 @@ msgstr "Nuevo Héroe para un Jugador"
 
 #: Source/DiabloUI/hero/selhero.cpp:217
 msgid "Save File Exists"
-msgstr "Existe juego guardado"
+msgstr "Partida guardada"
 
 #: Source/DiabloUI/hero/selhero.cpp:220 Source/gamemenu.cpp:50
 msgid "Load Game"
@@ -729,7 +729,7 @@ msgstr ""
 
 #: Source/DiabloUI/multi/selgame.cpp:508
 msgid "Select Game Speed"
-msgstr "Seleccionar velocidad de juego"
+msgstr "Velocidad"
 
 #: Source/DiabloUI/multi/selgame.cpp:511 Source/DiabloUI/multi/selgame.cpp:534
 msgid "Fast"
@@ -784,7 +784,7 @@ msgstr ""
 
 #: Source/DiabloUI/multi/selgame.cpp:587 Source/DiabloUI/multi/selgame.cpp:592
 msgid "Enter Password"
-msgstr "Introduzca la contraseña"
+msgstr "Contraseña"
 
 #: Source/DiabloUI/selstart.cpp:49
 msgid "Enter Hellfire"
@@ -12269,3 +12269,364 @@ msgstr ","
 
 #~ msgid "Unable to write to save file archive"
 #~ msgstr "No se puede escribir para guardar el archivo"
+
+
+#. Dreamcast port: console-link menus, co-op on one console, Dreamcast settings, memory card saves
+msgid "(empty)"
+msgstr "(vacío)"
+
+msgid "Join by address"
+msgstr "Unirse por dirección"
+
+msgid "Enter the address shown on the hosting console.\nLeft / right: next number.  Up / down: change it.\nL / R triggers: change it by ten."
+msgstr "Introduce la dirección que muestra la consola anfitriona.\nIzquierda / derecha: número siguiente.  Arriba / abajo: cambiarlo.\nGatillos L / R: de diez en diez."
+
+msgid "Join an online game"
+msgstr "Unirse a una partida en línea"
+
+msgid "Enter the code the host's screen shows.\nLeft / right: next letter.  Up / down: change it."
+msgstr "Introduce el código que muestra la pantalla del anfitrión.\nIzquierda / derecha: letra siguiente.  Arriba / abajo: cambiarla."
+
+msgid "Online server"
+msgstr "Servidor en línea"
+
+msgid "Enter the address of an online relay (see the project's page).\nLeft / right: next number.  Up / down: change it.  L / R: by ten.\n0.0.0.0 turns online games off."
+msgstr "Introduce la dirección de un servidor repetidor en línea (ver la página del proyecto).\nIzquierda / derecha: número siguiente.  Arriba / abajo: cambiarlo.  L / R: de diez en diez.\n0.0.0.0 desactiva las partidas en línea."
+
+msgid "Dial a number"
+msgstr "Marcar un número"
+
+msgid "Enter the phone number of the hosting console.\nLeft / right: next place.  Up / down: change it.\nAn empty place is skipped."
+msgstr "Introduce el número de teléfono de la consola anfitriona.\nIzquierda / derecha: posición siguiente.  Arriba / abajo: cambiarla.\nLas posiciones vacías se saltan."
+
+msgid "Same screen (this console)"
+msgstr "Misma pantalla (esta consola)"
+
+msgid "Link: Ethernet"
+msgstr "Enlace: Ethernet"
+
+msgid "Link: serial cable"
+msgstr "Enlace: cable serie"
+
+msgid "Link: modem"
+msgstr "Enlace: módem"
+
+msgid "A Broadband Adapter or LAN adapter in every console, joined by a network or by one cable."
+msgstr "Un Broadband Adapter o LAN Adapter en cada consola, conectadas por una red o por un cable."
+
+msgid "Two consoles joined by a serial link cable."
+msgstr "Dos consolas conectadas por un cable de enlace serie."
+
+msgid "Two consoles with modems. One calls the other over a phone line, or over one phone cable between them."
+msgstr "Dos consolas con módem. Una llama a la otra por una línea telefónica, o por un cable telefónico entre ambas."
+
+msgid "Start a game and wait for the other console to call. The modem answers when the phone rings."
+msgstr "Crea una partida y espera la llamada de la otra consola. El módem contesta cuando suena el teléfono."
+
+msgid "Start a game. The other console joins over the cable at any time."
+msgstr "Crea una partida. La otra consola se une por el cable en cualquier momento."
+
+msgid "Start a game. Other consoles on the network find it and join at any time."
+msgstr "Crea una partida. Las demás consolas de la red la encuentran y se unen en cualquier momento."
+
+msgid "Call the hosting console's phone number and join its game."
+msgstr "Llama al número de teléfono de la consola anfitriona y únete a su partida."
+
+msgid "Join the game the other console is hosting."
+msgstr "Únete a la partida que aloja la otra consola."
+
+msgid "Join a game by the address its host shows. Games found on the network are listed below."
+msgstr "Únete a una partida con la dirección que muestra su anfitrión. Las partidas encontradas en la red aparecen debajo."
+
+msgid "For two consoles joined by one phone cable, with no phone line: start a game and keep answering until the other console calls."
+msgstr "Para dos consolas conectadas por un cable telefónico, sin línea telefónica: crea una partida y sigue contestando hasta que la otra consola llame."
+
+msgid "For two consoles joined by one phone cable, with no phone line: call the other console, which must be hosting on a direct cable."
+msgstr "Para dos consolas conectadas por un cable telefónico, sin línea telefónica: llama a la otra consola, que debe alojar la partida por cable directo."
+
+msgid "Start a game on the internet. Your screen shows a four-letter code: friends anywhere join with it, on a Dreamcast or a PC."
+msgstr "Crea una partida en internet. Tu pantalla muestra un código de cuatro letras: tus amigos se unen con él desde cualquier lugar, en una Dreamcast o en un PC."
+
+msgid "Join a game on the internet with the four-letter code its host's screen shows."
+msgstr "Únete a una partida en internet con el código de cuatro letras que muestra la pantalla de su anfitrión."
+
+msgid "Online games go through a relay server. Enter its address here (experimental)."
+msgstr "Las partidas en línea pasan por un servidor repetidor. Introduce su dirección aquí (experimental)."
+
+msgid "Host a game"
+msgstr "Alojar una partida"
+
+msgid "Host an online game"
+msgstr "Alojar una partida en línea"
+
+msgid "Server: "
+msgstr "Servidor: "
+
+msgid "Set an online server"
+msgstr "Elegir un servidor en línea"
+
+msgid "On this network"
+msgstr "En esta red"
+
+msgid "Searching..."
+msgstr "Buscando..."
+
+msgid "Join the other console"
+msgstr "Unirse a la otra consola"
+
+msgid "Host: wait for a call"
+msgstr "Alojar: esperar una llamada"
+
+msgid "Host: direct cable"
+msgstr "Alojar: cable directo"
+
+msgid "Join: dial a number"
+msgstr "Unirse: marcar un número"
+
+msgid "Join: direct cable"
+msgstr "Unirse: cable directo"
+
+msgid "Ping: {:d} ms (RELAYED)"
+msgstr "Ping: {:d} ms (RETRANSMITIDO)"
+
+msgid "Ping: {:d} ms"
+msgstr "Ping: {:d} ms"
+
+msgid "Joining"
+msgstr "Uniéndose"
+
+msgid "Connecting"
+msgstr "Conectando"
+
+msgid "Hosting"
+msgstr "Alojando"
+
+msgid "That hero could not be read from the memory card"
+msgstr "No se pudo leer ese héroe de la tarjeta de memoria"
+
+msgid "No room on the memory card: {:s} will not be saved"
+msgstr "No hay espacio en la tarjeta de memoria: {:s} no se guardará"
+
+msgid "{:s} joins the party"
+msgstr "{:s} se une al grupo"
+
+msgid "{:s} has the panel"
+msgstr "{:s} tiene el panel"
+
+msgid "{:s}: the panel is in use"
+msgstr "{:s}: el panel está en uso"
+
+msgid "{:s}, level {:d}"
+msgstr "{:s}, nivel {:d}"
+
+msgid "A join   B back"
+msgstr "A unirse   B volver"
+
+msgid "Performance meter"
+msgstr "Medidor de rendimiento"
+
+msgid "Shows where each frame's time goes and how much memory is left."
+msgstr "Muestra en qué se va el tiempo de cada cuadro y cuánta memoria queda."
+
+msgid "Zoom in / out"
+msgstr "Ampliar / reducir"
+
+msgid "Draws the view at double size (much faster), or at full size."
+msgstr "Dibuja la vista al doble de tamaño (mucho más rápido) o a tamaño completo."
+
+msgid "Out of memory"
+msgstr "Sin memoria"
+
+msgid "The console ran out of memory loading the level. Instead of stopping, the game went back to the menu. The heroes were saved."
+msgstr "La consola se quedó sin memoria al cargar el nivel. En lugar de detenerse, el juego volvió al menú. Los héroes se guardaron."
+
+msgid "The console ran out of memory loading the level. Instead of stopping, the game went back to the menu. Load your saved game to go on."
+msgstr "La consola se quedó sin memoria al cargar el nivel. En lugar de detenerse, el juego volvió al menú. Carga tu partida guardada para continuar."
+
+msgid "The online server closed the connection."
+msgstr "El servidor en línea cerró la conexión."
+
+msgid "The online server did not answer."
+msgstr "El servidor en línea no respondió."
+
+msgid "Online game code: "
+msgstr "Código de la partida en línea: "
+
+msgid "Server failed to decrypt your packet. Check if you typed the password correctly."
+msgstr "El servidor no pudo descifrar tu paquete. Comprueba que escribiste bien la contraseña."
+
+msgid "Dreamcast"
+msgstr "Dreamcast"
+
+msgid "Dreamcast Settings"
+msgstr "Ajustes de Dreamcast"
+
+msgid "Play Hellfire"
+msgstr "Jugar Hellfire"
+
+msgid "Play the Hellfire expansion instead of Diablo."
+msgstr "Jugar la expansión Hellfire en lugar de Diablo."
+
+msgid "Picture Height"
+msgstr "Alto de imagen"
+
+msgid "Squeezes the picture into fewer lines if your television cuts off the top or bottom. 480 is the full picture."
+msgstr "Comprime la imagen en menos líneas si tu televisor corta la parte de arriba o de abajo. 480 es la imagen completa."
+
+msgid "Picture Position"
+msgstr "Posición vertical"
+
+msgid "Moves the picture up (negative) or down by this many lines."
+msgstr "Mueve la imagen hacia arriba (negativo) o hacia abajo este número de líneas."
+
+msgid "Picture Width"
+msgstr "Ancho de imagen"
+
+msgid "Squeezes the picture into fewer columns if your television cuts off the left or right edge. 640 is the full picture."
+msgstr "Comprime la imagen en menos columnas si tu televisor corta el borde izquierdo o derecho. 640 es la imagen completa."
+
+msgid "Picture Side Position"
+msgstr "Posición horizontal"
+
+msgid "Moves the picture left (negative) or right by this many columns."
+msgstr "Mueve la imagen a la izquierda (negativo) o a la derecha este número de columnas."
+
+msgid "Flicker Filter"
+msgstr "Filtro de parpadeo"
+
+msgid "On a television, thin lines shimmer. This softens them: in the panel and the menus, or in the whole picture (costs speed). Strong removes the shimmer altogether and blurs small text. No effect with a VGA cable."
+msgstr "En un televisor las líneas finas parpadean: esto las suaviza en el panel y los menús, o en toda la imagen (más lento). Fuerte lo quita del todo y desenfoca el texto pequeño. No afecta a VGA."
+
+msgid "Panel and Menus"
+msgstr "Panel y menús"
+
+msgid "Everything"
+msgstr "Todo"
+
+msgid "Panel and Menus, Strong"
+msgstr "Panel y menús, fuerte"
+
+msgid "Zoom (faster)"
+msgstr "Ampliar (más rápido)"
+
+msgid "Draws the view at double size, as the PlayStation version did. You see less of the level at once, and the game runs much faster."
+msgstr "Dibuja la vista al doble de tamaño, como la versión de PlayStation. Ves menos del nivel a la vez y el juego va mucho más rápido."
+
+msgid "Speed Report"
+msgstr "Informe de velocidad"
+
+msgid "Measures where the console's time goes during the next 20 seconds of play, then shows a screen to photograph. Switches itself off again."
+msgstr "Mide en qué se va el tiempo de la consola durante los siguientes 20 segundos de juego y luego muestra una pantalla para fotografiar. Después se desactiva solo."
+
+msgid "Performance Meter"
+msgstr "Medidor de rendimiento"
+
+msgid "Shows where each frame's time goes, memory in use, and sound dropouts. Start + L also switches it."
+msgstr "Muestra en qué se va el tiempo de cada cuadro, la memoria en uso y los cortes de sonido. Start + L también lo activa o desactiva."
+
+msgid "Hand Pointer"
+msgstr "Puntero de mano"
+
+msgid "Hold Start and move the stick to steer the hand. Start+B clicks, Start+Y right-clicks."
+msgstr "Mantén Start y mueve la palanca para guiar la mano. Start+B hace clic, Start+Y hace clic derecho."
+
+msgid "Rumble"
+msgstr "Vibración"
+
+msgid "A Jump Pack shakes when your hero is hurt."
+msgstr "Un Jump Pack vibra cuando tu héroe recibe daño."
+
+msgid "Console Sound Level"
+msgstr "Volumen de la consola"
+
+msgid "Turn down (in dB) if the music crackles or distorts on your television or sound system: some setups distort the loudest music at full level. Turn the television up to make up for it."
+msgstr "Bájalo (en dB) si la música cruje o se distorsiona en tu televisor o equipo de sonido: algunos equipos distorsionan la música más fuerte a pleno volumen. Sube el volumen del televisor para compensarlo."
+
+msgid "VMU Screen"
+msgstr "Pantalla de la VMU"
+
+msgid "Shows your life and mana on the memory card's screen."
+msgstr "Muestra tu vida y tu maná en la pantalla de la tarjeta de memoria."
+
+msgid "Use Video Memory"
+msgstr "Usar memoria de vídeo"
+
+msgid "Keeps sounds and death animations in spare video memory. Turn off only if sounds or corpses look or sound wrong; deep levels will then run out of memory. Takes effect at the next start."
+msgstr "Guarda sonidos y animaciones de muerte en la memoria de vídeo libre. Apágalo solo si se ven o se oyen mal: los niveles profundos se quedarán sin memoria. Tiene efecto al reiniciar."
+
+msgid "Page Flipping"
+msgstr "Doble búfer"
+
+msgid "Draws without tearing. Turn off only if the picture is wrong. Takes effect at the next start."
+msgstr "Dibuja sin cortes en la imagen. Desactívalo solo si la imagen se ve mal. Tiene efecto en el próximo inicio."
+
+msgid "Background Sounds"
+msgstr "Sonidos en segundo plano"
+
+msgid "A sound heard for the first time loads while the game goes on, and plays a moment late. Off: the game waits for it, as earlier discs did."
+msgstr "Un sonido que se oye por primera vez se carga mientras el juego sigue, y suena un momento tarde. Apagado: el juego lo espera, como en los discos anteriores."
+
+msgid "Video Chip"
+msgstr "Chip de vídeo"
+
+msgid "The Dreamcast's video chip puts the picture on screen instead of the processor. Experimental. Takes effect at the next start."
+msgstr "El chip de vídeo de la Dreamcast pone la imagen en pantalla en lugar del procesador. Experimental. Tiene efecto en el próximo inicio."
+
+msgid "Lighting by Video Chip"
+msgstr "Luz por chip de vídeo"
+
+msgid "With the Video Chip on: the chip darkens the dungeon in the dark instead of the processor. Colours in the shadows come out a little different. OFF: as the original game."
+msgstr "Con el chip de vídeo activado: el chip oscurece la mazmorra en lugar del procesador. Los colores en las sombras salen un poco distintos. APAGADO: como el juego original."
+
+msgid "Spell Light"
+msgstr "Luz de hechizos"
+
+msgid "With the Video Chip on: fire, lightning and magic cast a glow of their own colour on the floor and walls round them. OFF: as the original game."
+msgstr "Con el chip de vídeo activado: el fuego, el rayo y la magia proyectan un brillo de su propio color en el suelo y las paredes de alrededor. APAGADO: como el juego original."
+
+msgid "Smooth Lighting"
+msgstr "Iluminación suave"
+
+msgid "With Lighting by Video Chip: light fades smoothly across the floor and from wall to wall instead of in tile-sized steps. OFF: as the original game."
+msgstr "Con la luz por chip de vídeo: la luz se desvanece suavemente por el suelo y de pared a pared en lugar de en escalones del tamaño de una baldosa. APAGADO: como el juego original."
+
+msgid "Hardware Report"
+msgstr "Informe del hardware"
+
+msgid "Shows a report about your console and memory card every time the game starts."
+msgstr "Muestra un informe sobre tu consola y tu tarjeta de memoria cada vez que el juego arranca."
+
+msgid "Frame Pacing"
+msgstr "Ritmo de cuadros"
+
+msgid "How long each picture stays on screen. Auto: when the console cannot keep up, every picture stays the same time (30 or 20 a second) for even motion. OFF: as fast as they come."
+msgstr "Cuánto dura cada imagen en pantalla. Automático: si la consola no da abasto, todas duran lo mismo (30 o 20 por segundo) y el movimiento es regular. APAGADO: tan rápido como llegan."
+
+msgid "Auto"
+msgstr "Automático"
+
+msgid "Steady 30"
+msgstr "Fijo a 30"
+
+msgid "Steady 20"
+msgstr "Fijo a 20"
+
+msgid "Steady 30 FPS"
+msgstr "30 FPS fijos"
+
+msgid "Shows every frame for the same length of time, 30 a second, instead of as many as the console manages. Smoother when it cannot hold 60. Needs Page Flipping."
+msgstr "Muestra cada cuadro el mismo tiempo, 30 por segundo, en lugar de tantos como la consola consiga. Más suave cuando no puede mantener 60. Necesita Doble búfer."
+
+msgid "Memory card full: not saved ({:d} blocks needed, {:d} free)"
+msgstr "Tarjeta de memoria llena: no se guardó (se necesitan {:d} bloques, hay {:d} libres)"
+
+msgid "Memory card error: not saved"
+msgstr "Error de la tarjeta de memoria: no se guardó"
+
+msgid "No memory card in controller A: not saved"
+msgstr "No hay tarjeta de memoria en el mando A: no se guardó"
+
+msgid "Saved. Memory card full: level {:s} will be new when you return"
+msgid_plural "Saved. Memory card full: levels {:s} will be new when you return"
+msgstr[0] "Guardado. Tarjeta de memoria llena: el nivel {:s} será nuevo cuando vuelvas"
+msgstr[1] "Guardado. Tarjeta de memoria llena: los niveles {:s} serán nuevos cuando vuelvas"

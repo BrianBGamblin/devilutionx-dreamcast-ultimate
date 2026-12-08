@@ -18,6 +18,9 @@
 #include "utils/endian_write.hpp"
 #include "utils/format_int.hpp"
 #include "utils/log.hpp"
+#ifdef __DREAMCAST__
+#include "engine/load_file.hpp"
+#endif
 
 namespace devilution {
 namespace {
@@ -276,10 +279,10 @@ void ReencodeDungeonCels(std::unique_ptr<std::byte[]> &dungeonCels, std::span<st
 	// Hellfire's deepest levels the free memory was not in pieces that large.
 	std::byte *workBuffer = nullptr;
 	if (!fitsInPlace) {
-		workBuffer = new (std::nothrow) std::byte[outSize];
-		if (!workBuffer) {
-			return;
-		}
+		// (from malloc: `new (std::nothrow)` stops the game when it finds no room, this C++
+		// library having no exceptions; with no room after letting go of what can be loaded
+		// again, the level's load is given up)
+		workBuffer = static_cast<std::byte *>(dc::AllocateForFile("dungeon tiles", outSize));
 	}
 	auto *const resultPtr = fitsInPlace ? reinterpret_cast<uint8_t *>(dungeonCels.get()) : reinterpret_cast<uint8_t *>(workBuffer);
 #else
@@ -367,15 +370,15 @@ void ReencodeDungeonCels(std::unique_ptr<std::byte[]> &dungeonCels, std::span<st
 	// This ensures we never have both old and new buffers in memory simultaneously.
 	dungeonCels.reset();
 
-	std::byte *finalBuf = new (std::nothrow) std::byte[outSize];
+	auto *finalBuf = static_cast<std::byte *>(std::malloc(outSize));
 	if (finalBuf == nullptr) {
-		// Restore dungeonCels from workBuffer so the renderer has something
+		// The work buffer holds the result too (only higher in memory): it stays.
 		dungeonCels.reset(workBuffer);
 		return;
 	}
 	std::memcpy(finalBuf, workBuffer, outSize);
 	dungeonCels.reset(finalBuf);
-	delete[] workBuffer;
+	std::free(workBuffer);
 #else
 	dungeonCels = std::move(result);
 #endif

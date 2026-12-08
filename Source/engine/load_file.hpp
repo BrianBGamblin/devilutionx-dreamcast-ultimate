@@ -5,6 +5,9 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#ifdef __DREAMCAST__
+#include <type_traits>
+#endif
 
 #include <expected.hpp>
 
@@ -16,6 +19,33 @@
 #include "utils/str_cat.hpp"
 
 namespace devilution {
+
+#ifdef __DREAMCAST__
+namespace dc {
+/**
+ * Room for a large file (or a buffer made from one), from malloc: this C++ library has no
+ * exceptions, so a `new` that finds no room stops the game, even `new (std::nothrow)`. What can
+ * be loaded again later is let go until it fits; with still no room, OutOfRoomForFile.
+ * Never null. The buffer may be given to a unique_ptr<T[]> (delete[] is free here).
+ */
+void *AllocateForFile(const char *path, std::size_t bytes);
+/**
+ * A large file found no room even after everything that can be loaded again was let go (main
+ * memory in pieces): a level load is given up and the game goes back to the menu (see
+ * ShowProgress); anywhere else the game stops with the reason on the screen.
+ */
+[[noreturn]] void OutOfRoomForFile(const char *path, std::size_t bytes);
+} // namespace dc
+
+/** `new T[count]` for a file's contents: with no room, not the end of the game (see above). */
+template <typename T>
+T *NewForFile(const char *path, std::size_t count)
+{
+	// (filled from the file's bytes, freed without destructors)
+	static_assert(std::is_trivially_copyable_v<T> && std::is_trivially_destructible_v<T>);
+	return static_cast<T *>(dc::AllocateForFile(path, count * sizeof(T)));
+}
+#endif
 
 template <typename T>
 tl::expected<void, std::string> LoadFileInMemWithStatus(const char *path, T *data)
@@ -98,7 +128,11 @@ tl::expected<std::unique_ptr<T[]>, std::string> LoadFileInMemWithStatus(const ch
 	if (numRead != nullptr)
 		*numRead = size / sizeof(T);
 
+#ifdef __DREAMCAST__
+	std::unique_ptr<T[]> buf { NewForFile<T>(path, size / sizeof(T)) };
+#else
 	std::unique_ptr<T[]> buf { new T[size / sizeof(T)] };
+#endif
 	if (!handle.read(buf.get(), size)) {
 		return tl::make_unexpected("handle.read failed");
 	}
@@ -168,7 +202,11 @@ struct MultiFileLoader {
 			++j;
 		}
 		outOffsets[files.size()] = static_cast<uint32_t>(totalSize);
+#ifdef __DREAMCAST__
+		std::unique_ptr<std::byte[]> buf { NewForFile<std::byte>(paths.empty() ? "" : paths[0].data(), totalSize) };
+#else
 		std::unique_ptr<std::byte[]> buf { new std::byte[totalSize] };
+#endif
 		for (size_t i = 0, j = 0; i < numFiles; ++i) {
 			if (!filterFn(i))
 				continue;

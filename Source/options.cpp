@@ -850,7 +850,7 @@ DreamcastOptions::DreamcastOptions()
     , spellLight("Spell Light", OptionEntryFlags::None, N_("Spell Light"), N_("With the Video Chip on: fire, lightning and magic cast a glow of their own colour on the floor and walls round them. OFF: as the original game."), true)
     , smoothLighting("Smooth Lighting", OptionEntryFlags::None, N_("Smooth Lighting"), N_("With Lighting by Video Chip: light fades smoothly across the floor and from wall to wall instead of in tile-sized steps. OFF: as the original game."), true)
     , hardwareReport("Hardware Report", OptionEntryFlags::CantChangeInGame, N_("Hardware Report"), N_("Shows a report about your console and memory card every time the game starts."), false)
-    , framePacing("Frame Pacing", OptionEntryFlags::None, N_("Frame Pacing"), N_("How long each picture stays on screen. Auto shows every picture for the same time when the console cannot keep up (30 or 20 a second, as the scene allows): evenly paced motion instead of a few more, uneven frames. OFF shows them as fast as they come."), DcFramePacing::Auto,
+    , framePacing("Frame Pacing", OptionEntryFlags::None, N_("Frame Pacing"), N_("How long each picture stays on screen. Auto: when the console cannot keep up, every picture stays the same time (30 or 20 a second) for even motion. OFF: as fast as they come."), DcFramePacing::Auto,
           {
               { DcFramePacing::Auto, N_("Auto") },
               { DcFramePacing::Off, N_("OFF") },

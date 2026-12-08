@@ -8,6 +8,8 @@
 
 #ifdef __DREAMCAST__
 
+#include <csetjmp>
+
 namespace devilution {
 namespace dc {
 
@@ -81,6 +83,26 @@ extern void *GameThread;
 void SetLoaderThread(bool running);
 /** Whether the caller is the thread that runs the game now: its own, or the loader while it loads. */
 bool OnGameThread();
+/** Whether the caller is the loader thread, loading a level. */
+bool OnLoaderThread();
+
+/**
+ * The loader thread's way out when a large file finds no room even after everything that can
+ * be loaded again was let go (memory in pieces): the load is given up and the game goes back to
+ * the menu instead of stopping. ShowProgress marks the point (setjmp on LoaderExitPoint, then
+ * ArmLoaderExit(true)); LeaveLoad jumps back to it and returns only when that is not possible
+ * (another thread, no load running). The skipped code holds no lock: only large file loads
+ * leave this way, between opening the file and reading it.
+ */
+jmp_buf &LoaderExitPoint();
+void ArmLoaderExit(bool armed);
+void LeaveLoad();
+/** Whether the last load was given up (until the next load starts). */
+bool LoadGaveUp();
+/** Set when an allocation failed for good: the error screen then says so. */
+extern bool OutOfMemoryNoted;
+/** Test scripts: the next large file of a level load asks for more than the console has. */
+extern bool TestFileLoadTooLarge;
 
 /** Main RAM not in use, in bytes (what the performance meter shows as spare). */
 size_t MainMemorySpare();

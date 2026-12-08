@@ -43,6 +43,13 @@ bool SaveStoreCommit(std::string_view archive);
 void SaveStoreTrim(std::string_view keep);
 
 /**
+ * Call when a game has ended and given its memory back: what the store keeps between games was
+ * made during play, high in memory, where it splits the next game's free memory. Made again
+ * now, it goes into the room lower down.
+ */
+void SaveStoreCompact();
+
+/**
  * What went wrong with a memory card write since the last call, as a sentence for the player,
  * or an empty string. The game shows it instead of "Game saved".
  */

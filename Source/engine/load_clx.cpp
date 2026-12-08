@@ -17,7 +17,11 @@ OptionalOwnedClxSpriteListOrSheet LoadOptionalClxListOrSheet(const char *path)
 	if (!ref.ok())
 		return std::nullopt;
 	const size_t size = ref.size();
+#ifdef __DREAMCAST__
+	std::unique_ptr<uint8_t[]> data { NewForFile<uint8_t>(path, size) };
+#else
 	std::unique_ptr<uint8_t[]> data { new uint8_t[size] };
+#endif
 	{
 		AssetHandle handle = OpenAsset(std::move(ref));
 		if (!handle.ok() || !handle.read(data.get(), size))

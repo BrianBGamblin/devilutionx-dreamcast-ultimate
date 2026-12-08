@@ -535,6 +535,16 @@ void ProgressEventHandler(const SDL_Event &event, uint16_t modState)
 		app_fatal(*static_cast<std::string *>(event.user.data1));
 		break;
 	case WM_DONE: {
+#ifdef __DREAMCAST__
+		if (dc::LoadGaveUp()) {
+			// Half the level is loaded: nothing of it is drawn, and the game leaves (RunGameLoop).
+			SetEventHandler(ProgressEventHandlerState.prevHandler);
+			ProgressEventHandlerState.prevHandler = nullptr;
+			IsProgress = false;
+			ProgressEventHandlerState.done = true;
+			break;
+		}
+#endif
 		if (!ProgressEventHandlerState.skipRendering) {
 			NewCursor(CURSOR_HAND);
 
@@ -766,7 +776,21 @@ void ShowProgress(interface_mode uMsg)
 	    &loadAttr, [](void *) -> void * {
 		    const uint32_t start = SDL_GetTicks();
 		    dc::SetLoaderThread(true);
-		    DoLoad(loadTarget);
+		    if (setjmp(dc::LoaderExitPoint()) == 0) {
+			    dc::ArmLoaderExit(true);
+			    DoLoad(loadTarget);
+			    dc::ArmLoaderExit(false);
+		    } else {
+			    // A large file found no room (dc::OutOfRoomForFile): the load is given up, and
+			    // the game goes back to the menu (RunGameLoop) instead of stopping.
+			    LogError("LOADTIME load given up: main memory ran out");
+			    SDL_Event event;
+			    CustomEventToSdlEvent(event, WM_DONE);
+			    if (!SDLC_PushEvent(&event)) {
+				    LogError("Failed to send WM_DONE {}", SDL_GetError());
+				    SDL_ClearError();
+			    }
+		    }
 		    dc::SetLoaderThread(false);
 		    LogInfo("LOADTIME load thread {} ms (started {} ms after ShowProgress)", SDL_GetTicks() - start,
 		        start - ProgressEventHandlerState.loadStartedAt);
@@ -780,7 +804,8 @@ void ShowProgress(interface_mode uMsg)
 		SDL_Delay(10);
 	}
 	thd_join(loadThread, nullptr);
-	DcStartDeferredMusic();
+	if (!dc::LoadGaveUp())
+		DcStartDeferredMusic();
 	LogInfo("LOADTIME ShowProgress total {} ms", SDL_GetTicks() - ProgressEventHandlerState.loadStartedAt);
 #else
 	SdlThread loadThread = SdlThread([]() {
@@ -858,6 +883,18 @@ void TestToughHero(int spellSet)
 	// (-103: the game menu's Quit Game: back to the main menu)
 	if (spellSet == -103) {
 		gamemenu_quit_game(false);
+		return;
+	}
+	// (-104: the next level load's first large file asks for more than the console has; the
+	// load is given up and the game goes back to the menu)
+	if (spellSet == -104) {
+		dc::TestFileLoadTooLarge = true;
+		return;
+	}
+	// (-105: the game's own thread asks for more than the console has: the error screen)
+	if (spellSet == -105) {
+		static volatile std::byte *TooLarge = nullptr;
+		TooLarge = new std::byte[64U << 20];
 		return;
 	}
 	// (-100: the death animation kept ready is let go)

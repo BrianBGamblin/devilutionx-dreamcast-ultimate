@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 
 #ifdef USE_SDL3
@@ -2470,40 +2471,78 @@ bool FreeIdleHeroAnimation(bool lastResort = false)
 }
 
 /**
- * Main memory has run out (operator new found no room). One thing that can be loaded again
- * later is let go on each call, the cheapest to miss first; the allocation is then tried again.
+ * Lets go of one thing that can be loaded again later, the cheapest to miss first: false when
+ * nothing is left (or the caller is not the thread that runs the game).
+ */
+bool DcReclaimOne()
+{
+	static bool busy = false;
+	if (busy || !dc::OnGameThread())
+		return false;
+	busy = true;
+	bool freed = false;
+	if (DreamcastDeathStash.sprites) {
+		DreamcastDeathStash.sprites = std::nullopt;
+		std::printf("RECLAIM death animation kept ready\n");
+		freed = true;
+	}
+	if (!freed && MapRecordFree()) {
+		std::printf("RECLAIM remembered map pixels\n");
+		freed = true;
+	}
+	freed = freed || DcFreeIdleMissileGraphics() || FreeIdleHeroAnimation();
+	if (!freed && ShrinkLitTileCache()) {
+		std::printf("RECLAIM lit tile cache\n");
+		freed = true;
+	}
+	freed = freed || FreeIdleHeroAnimation(true);
+	busy = false;
+	return freed;
+}
+
+/**
+ * Main memory has run out (operator new found no room): one thing is let go and the allocation
+ * is tried again. With nothing left the game stops on the error screen, which says why: this C++
+ * library has no exceptions, so a failed `new` cannot be caught (large files do not come from
+ * `new`, see dc::AllocateForFile).
  */
 void DcOutOfMemory()
 {
-	static bool busy = false;
-	if (!busy && dc::OnGameThread()) {
-		busy = true;
-		bool freed = false;
-		if (DreamcastDeathStash.sprites) {
-			DreamcastDeathStash.sprites = std::nullopt;
-			std::printf("RECLAIM death animation kept ready\n");
-			freed = true;
-		}
-		if (!freed && MapRecordFree()) {
-			std::printf("RECLAIM remembered map pixels\n");
-			freed = true;
-		}
-		freed = freed || DcFreeIdleMissileGraphics() || FreeIdleHeroAnimation();
-		if (!freed && ShrinkLitTileCache()) {
-			std::printf("RECLAIM lit tile cache\n");
-			freed = true;
-		}
-		freed = freed || FreeIdleHeroAnimation(true);
-		busy = false;
-		if (freed)
-			return;
-	}
-	// nothing left to give: the failure goes its usual way (the error screen)
+	if (DcReclaimOne())
+		return;
 	std::printf("OUT OF MEMORY: nothing left to let go of, %u KB spare in pieces\n", static_cast<unsigned>(dc::MainMemorySpare() / 1024));
+	dc::OutOfMemoryNoted = true;
 	std::set_new_handler(nullptr);
 }
 
 } // namespace
+
+namespace dc {
+
+void *AllocateForFile(const char *path, std::size_t bytes)
+{
+	if (TestFileLoadTooLarge && OnLoaderThread()) {
+		TestFileLoadTooLarge = false;
+		bytes = 64U << 20;
+	}
+	void *buf = std::malloc(bytes != 0 ? bytes : 1);
+	while (buf == nullptr && DcReclaimOne())
+		buf = std::malloc(bytes != 0 ? bytes : 1);
+	if (buf == nullptr)
+		OutOfRoomForFile(path, bytes);
+	return buf;
+}
+
+void OutOfRoomForFile(const char *path, std::size_t bytes)
+{
+	std::printf("OUT OF ROOM for %s (%u KB), %u KB spare in pieces\n", path, static_cast<unsigned>(bytes / 1024), static_cast<unsigned>(MainMemorySpare() / 1024));
+	// A level being loaded: given up, and the game goes back to the menu (does not return).
+	LeaveLoad();
+	OutOfMemoryNoted = true;
+	abort();
+}
+
+} // namespace dc
 
 void DcDropDeathStash()
 {

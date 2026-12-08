@@ -23,6 +23,7 @@ extern bool DcBusyMapWanted;
 #include "dc_vram_heap.hpp"
 #include "engine/dx.h"
 #include "engine/render/dun_render.hpp"
+#include "utils/language.h"
 
 namespace devilution {
 // effects.h (which this directory's include path cannot take in whole)
@@ -30,6 +31,7 @@ void DcBackgroundSoundStats(unsigned *loads, unsigned *late, unsigned *stackPeak
 unsigned DcAlwaysLoadedMissing();
 } // namespace devilution
 
+#include <algorithm>
 #include <assert.h>
 #include <exception>
 #include <cstdint>
@@ -598,6 +600,9 @@ void StartHangWatchdog()
 			VideoChecksumWanted = (code & 524288) != 0;
 			// 1048576: every sound effect mixed by the processor, none on the sound chip's own voices (as before)
 			ChipVoicesDisabled = (code & 1048576) != 0;
+			// 2097152: the game in Spanish (the language a player reported with)
+			if ((code & 2097152) != 0)
+				forceLocale = "es";
 			std::printf("SAFE MODE from script: vram heap %s, page flip %s\n", DisableVramHeap ? "off" : "on", DisablePageFlip ? "off" : "on");
 		}
 		if (type == 'p') {
@@ -778,21 +783,38 @@ void PumpInputScript()
 					const uintptr_t next = chunk + size;
 					const bool inUse = next + 8 <= heapTop && (*reinterpret_cast<const uint32_t *>(next + 4) & 1) != 0;
 					const bool atTop = chunk + 1024 * 1024 >= heapTop;
+					// (who a block is: its first bytes, often a name or a path; for a block that
+					// starts with a std::string, the text it holds; code addresses in it name its type)
+					const auto describe = [&](const char *what) {
+						const uint8_t *data = reinterpret_cast<const uint8_t *>(chunk + 8);
+						const auto *words = reinterpret_cast<const uint32_t *>(data);
+						char text[33];
+						for (int i = 0; i < 32; i++)
+							text[i] = data[i] >= 32 && data[i] < 127 ? static_cast<char>(data[i]) : '.';
+						text[32] = '\0';
+						std::printf("HEAPMAP %p %u %s: %08x %08x %08x %08x %08x %08x %08x %08x \"%s\"\n", reinterpret_cast<void *>(chunk + 8), static_cast<unsigned>(size - 8), what,
+						    static_cast<unsigned>(words[0]), static_cast<unsigned>(words[1]), static_cast<unsigned>(words[2]), static_cast<unsigned>(words[3]),
+						    static_cast<unsigned>(words[4]), static_cast<unsigned>(words[5]), static_cast<unsigned>(words[6]), static_cast<unsigned>(words[7]), text);
+						const uintptr_t heapStart = ((reinterpret_cast<uintptr_t>(&::end) / 4) * 4 + 4 + 7) & ~uintptr_t { 7 };
+						if (words[0] >= heapStart && words[0] < heapTop && words[1] > 0 && words[1] < 200) {
+							char held[64];
+							const auto *chars = reinterpret_cast<const char *>(words[0]);
+							const unsigned n = std::min<unsigned>(words[1], sizeof(held) - 1);
+							for (unsigned i = 0; i < n; i++)
+								held[i] = chars[i] >= 32 && chars[i] < 127 ? chars[i] : '.';
+							held[n] = '\0';
+							std::printf("HEAPMAP   its first string: \"%s\"\n", held);
+						}
+					};
 					if (inUse && size >= 16 * 1024) {
-						std::printf("HEAPMAP %p %u used\n", reinterpret_cast<void *>(chunk + 8), static_cast<unsigned>(size - 8));
+						if (atTop)
+							describe("used at top");
+						else
+							std::printf("HEAPMAP %p %u used\n", reinterpret_cast<void *>(chunk + 8), static_cast<unsigned>(size - 8));
 						listed++;
 					} else if (inUse && atTop) {
-						// (who they are: their first bytes, often a name or a path)
-						if (smallAtTop++ < 12) {
-							const uint8_t *data = reinterpret_cast<const uint8_t *>(chunk + 8);
-							char text[33];
-							for (int i = 0; i < 32; i++)
-								text[i] = data[i] >= 32 && data[i] < 127 ? static_cast<char>(data[i]) : '.';
-							text[32] = '\0';
-							std::printf("HEAPMAP %p %u small at top: %08x %08x %08x %08x \"%s\"\n", reinterpret_cast<void *>(chunk + 8), static_cast<unsigned>(size - 8),
-							    reinterpret_cast<const uint32_t *>(data)[0], reinterpret_cast<const uint32_t *>(data)[1], reinterpret_cast<const uint32_t *>(data)[2],
-							    reinterpret_cast<const uint32_t *>(data)[3], text);
-						}
+						if (smallAtTop++ < 12)
+							describe("small at top");
 					} else if (!inUse && size >= 256 * 1024) {
 						std::printf("HEAPMAP %p %u free\n", reinterpret_cast<void *>(chunk + 8), static_cast<unsigned>(size));
 					}

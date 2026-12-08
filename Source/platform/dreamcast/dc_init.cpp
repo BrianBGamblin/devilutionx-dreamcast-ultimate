@@ -6,7 +6,9 @@
 #include "dc_video.h"
 #include "utils/paths.h"
 #include <cassert>
+#include <csetjmp>
 #include <exception>
+#include <new>
 #include <malloc.h>
 #include <unistd.h>
 #include <cstdint>
@@ -121,7 +123,15 @@ void abort(void)
 	}
 	snprintf(from, sizeof(from), "from %08lx %08lx %08lx %08lx", (unsigned long)(uintptr_t)__builtin_return_address(0),
 	    (unsigned long)callers[0], (unsigned long)callers[1], (unsigned long)callers[2]);
-	DcAssertHandler("abort", 0, "abort() called: damaged heap or a library's check", from, "");
+	if (devilution::dc::OutOfMemoryNoted) {
+		// (a failed `new` ends here too: the game is built without exceptions)
+		static char what[56];
+		const struct mallinfo mi = mallinfo();
+		snprintf(what, sizeof(what), "main memory ran out (%d KB free in pieces)", mi.fordblks / 1024);
+		DcAssertHandler("out of memory", 0, what, from, "");
+	} else {
+		DcAssertHandler("abort", 0, "abort() called: damaged heap or a library's check", from, "");
+	}
 	arch_abort();
 	for (;;) {
 	}
@@ -250,6 +260,12 @@ bool InitDreamcast()
 		snprintf(detail, sizeof(detail), "heap %d KB used, %d KB free", mi.uordblks / 1024, mi.fordblks / 1024);
 		__assert("terminate", 0, "out of memory, or an error nobody handled", detail, "");
 	});
+	// Until the game's own handler (InitPlayerGFX: it lets go of what can be loaded again) is in
+	// place, a failed `new` gives up at once; the error screen names it.
+	std::set_new_handler([]() {
+		OutOfMemoryNoted = true;
+		std::set_new_handler(nullptr);
+	});
 	bool reportFromPad = false;
 	if (maple_device_t *pad = maple_enum_type(0, MAPLE_FUNC_CONTROLLER); pad != nullptr) {
 		if (const auto *state = static_cast<const cont_state_t *>(maple_dev_status(pad)); state != nullptr) {
@@ -325,6 +341,46 @@ bool OnGameThread()
 {
 	const kthread_t *thread = thd_get_current();
 	return LoaderThread != nullptr ? thread == LoaderThread : thread == GameThread;
+}
+
+bool OnLoaderThread()
+{
+	return LoaderThread != nullptr && thd_get_current() == LoaderThread;
+}
+
+bool OutOfMemoryNoted = false;
+bool TestFileLoadTooLarge = false;
+
+namespace {
+jmp_buf LoaderExit;
+bool LoaderExitArmed = false;
+bool LoaderGaveUp = false;
+} // namespace
+
+jmp_buf &LoaderExitPoint()
+{
+	return LoaderExit;
+}
+
+void ArmLoaderExit(bool armed)
+{
+	if (armed)
+		LoaderGaveUp = false;
+	LoaderExitArmed = armed;
+}
+
+void LeaveLoad()
+{
+	if (!LoaderExitArmed || !OnLoaderThread())
+		return;
+	LoaderExitArmed = false;
+	LoaderGaveUp = true;
+	longjmp(LoaderExit, 1);
+}
+
+bool LoadGaveUp()
+{
+	return LoaderGaveUp;
 }
 
 size_t MainMemorySpare()

@@ -41,7 +41,7 @@
  * 1 = no heap in video memory, 2 = no page flipping, 4 = show the hardware report for 6 s,
  * 8 = turn the Hand Pointer setting on, 16 = turn the Steady 30 FPS setting on.
  * 128 = Zoom on, 256 = flicker filter on a VGA display too, 512 = report the video-memory test
- * as failed (the fallback path).
+ * as failed (the fallback path). 2097152 = the game in Spanish.
  *   <ms> G <cols> <100+shift>  picture width and side position (as F does for height)
  *   <ms> K <mode>       flicker filter 0 off, 1 panel and menus, 2 everything
  *   <ms> R 0            a 6-second speed report, shown for 3 seconds

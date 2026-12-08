@@ -55,7 +55,11 @@ tl::expected<OwnedClxSpriteSheet, std::string> LoadMultipleCl2Sheet(tl::function
 		fileSizes.emplace_back(size);
 		totalSize += size;
 	}
+#ifdef __DREAMCAST__
+	auto data = std::unique_ptr<uint8_t[]> { NewForFile<uint8_t>(paths.empty() ? "" : paths[0].data(), totalSize) };
+#else
 	auto data = std::unique_ptr<uint8_t[]> { new uint8_t[totalSize] };
+#endif
 #ifndef UNPACKED_MPQS
 	const PointerOrValue<uint16_t> frameWidth { width };
 #endif

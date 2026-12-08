@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include <fmt/format.h>
 #include <zlib.h>
 
 #include <dc/maple.h>
@@ -22,6 +23,7 @@
 
 #include "dc_init.hpp"
 #include "dc_save_codec.hpp"
+#include "utils/language.h"
 #include "utils/log.hpp"
 #include "utils/str_cat.hpp"
 
@@ -352,7 +354,7 @@ bool CommitCardFile(Archive &archive, CardFile file)
 	const size_t blocksAvailable = BlocksAvailableFor(fileName);
 	if (blocksNeeded > blocksAvailable) {
 		LogError("[DC Save] memory card full: {} needs {} blocks, {} available", fileName, blocksNeeded, blocksAvailable);
-		LastProblem = StrCat("Memory card full: not saved (", blocksNeeded, " blocks needed, ", blocksAvailable, " free)");
+		LastProblem = fmt::format(fmt::runtime(_("Memory card full: not saved ({:d} blocks needed, {:d} free)")), blocksNeeded, blocksAvailable);
 		return false;
 	}
 
@@ -376,7 +378,7 @@ bool CommitCardFile(Archive &archive, CardFile file)
 	CardDirectoryKnown = false;
 	if (!WriteToVmu(GetVmuPath(), fileName.c_str(), blob.get(), size)) {
 		LogError("[DC Save] writing {} to the memory card failed", fileName);
-		LastProblem = "Memory card error: not saved";
+		LastProblem = _("Memory card error: not saved");
 		return false;
 	}
 	Log("[DC Save] {}: {} entries, {} bytes, {} blocks", fileName, count, size, blocksNeeded);
@@ -438,6 +440,36 @@ void SaveStoreRemove(std::string_view archive, const char *name)
 		return;
 	Erase(target, name);
 	MarkChanged(target, name);
+}
+
+void SaveStoreCompact()
+{
+	// (a game played on alone and quit left a level's packed data and an archive's entry list on
+	// top of the heap: the next game's largest piece was a third smaller than after power-on)
+	std::vector<Archive> moved;
+	moved.reserve(Archives.size());
+	for (const Archive &archive : Archives) {
+		Archive &copy = moved.emplace_back();
+		copy.dir = archive.dir;
+		copy.entries.reserve(archive.entries.size());
+		for (const Entry &entry : archive.entries) {
+			Entry &made = copy.entries.emplace_back();
+			made.name = entry.name;
+			made.packedSize = entry.packedSize;
+			made.rawSize = entry.rawSize;
+			made.best = entry.best;
+			if (entry.packed != nullptr) {
+				made.packed.reset(new std::byte[entry.packedSize > 0 ? entry.packedSize : 1]);
+				std::memcpy(made.packed.get(), entry.packed.get(), entry.packedSize);
+			}
+		}
+		std::copy(std::begin(archive.dirty), std::end(archive.dirty), std::begin(copy.dirty));
+		copy.written = archive.written;
+	}
+	Archives = std::move(moved);
+	std::vector<std::string> names(CardDirectory.begin(), CardDirectory.end());
+	CardDirectory = std::move(names);
+	LevelsLeftOut.shrink_to_fit();
 }
 
 void SaveStoreTrim(std::string_view keep)
@@ -505,7 +537,7 @@ bool SaveStoreCommit(std::string_view archive)
 			}
 			if (needed > available) {
 				LogError("[DC Save] memory card full: the save needs {} blocks, {} available", needed, available);
-				LastProblem = StrCat("Memory card full: not saved (", needed, " blocks needed, ", available, " free)");
+				LastProblem = fmt::format(fmt::runtime(_("Memory card full: not saved ({:d} blocks needed, {:d} free)")), needed, available);
 				return false;
 			}
 		}
@@ -526,7 +558,7 @@ bool SaveStoreCommit(std::string_view archive)
 				continue;
 			if (!IsVmuAvailable()) {
 				LogError("[DC Save] no memory card: {} is kept in memory only", CardFileName(target, static_cast<CardFile>(file)));
-				LastProblem = "No memory card in controller A: not saved";
+				LastProblem = _("No memory card in controller A: not saved");
 				ok = false;
 			} else if (CommitCardFile(target, static_cast<CardFile>(file))) {
 				target.dirty[file] = false;
@@ -545,12 +577,12 @@ std::string SaveStoreTakeProblem()
 	LastProblem.clear();
 	if (result.empty() && !LevelsLeftOut.empty()) {
 		std::sort(LevelsLeftOut.begin(), LevelsLeftOut.end());
-		result = "Saved. Memory card full: level";
-		if (LevelsLeftOut.size() > 1)
-			result += "s";
+		std::string levels;
 		for (size_t i = 0; i < LevelsLeftOut.size(); i++)
-			StrAppend(result, i == 0 ? " " : (i + 1 == LevelsLeftOut.size() ? " and " : ", "), LevelsLeftOut[i]);
-		result += " will be new when you return";
+			StrAppend(levels, i == 0 ? "" : ", ", LevelsLeftOut[i]);
+		result = fmt::format(fmt::runtime(ngettext("Saved. Memory card full: level {:s} will be new when you return",
+		                         "Saved. Memory card full: levels {:s} will be new when you return", static_cast<int>(LevelsLeftOut.size()))),
+		    levels);
 	}
 	LevelsLeftOut.clear();
 	return result;

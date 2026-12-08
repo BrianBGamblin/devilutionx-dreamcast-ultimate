@@ -555,8 +555,15 @@ void UiSettingsMenu()
 		vecDialogItems.push_back(std::make_unique<UiListItem>(_("Previous Menu"), static_cast<int>(SpecialMenuEntry::PreviousMenu), UiFlags::ColorUiGold));
 
 		constexpr int ListItemHeight = 26;
+#ifdef __DREAMCAST__
+		// One row fewer: a description's third line then stays clear of the bottom of a
+		// television's picture, which many sets cut off.
+		const int listRoom = uiRectangle.size.height - 272 - ListItemHeight;
+#else
+		const int listRoom = uiRectangle.size.height - 272;
+#endif
 		rectList = { uiRectangle.position + Displacement { 50, 204 },
-			Size { uiRectangle.size.width - 100, std::min<int>(static_cast<int>(vecDialogItems.size()) * ListItemHeight, uiRectangle.size.height - 272) } };
+			Size { uiRectangle.size.width - 100, std::min<int>(static_cast<int>(vecDialogItems.size()) * ListItemHeight, listRoom) } };
 		rectDescription = { rectList.position + Displacement { -26, rectList.size.height + descriptionMarginTop },
 			Size { uiRectangle.size.width - 50, 80 - descriptionMarginTop } };
 		vecDialog.push_back(std::make_unique<UiScrollbar>((*ArtScrollBarBackground)[0], (*ArtScrollBarThumb)[0],

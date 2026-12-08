@@ -57,6 +57,10 @@
 #include "engine/render/dun_render.hpp"
 #ifdef __DREAMCAST__
 #include "platform/dreamcast/dc_extras.hpp"
+#include "platform/dreamcast/dc_init.hpp"
+#include "platform/dreamcast/dc_save_store.hpp"
+#include "utils/ui_fwd.h"
+#include <cstdio>
 #include "platform/dreamcast/dc_input_script.hpp"
 #include "platform/dreamcast/dc_perf.hpp"
 #include "platform/dreamcast/dc_video.h"
@@ -253,6 +257,30 @@ void FreeGame()
 	ui_sound_init();
 #endif
 }
+
+#ifdef __DREAMCAST__
+/** A level load was given up for lack of memory: the menu says so (StartGame). */
+bool OutOfMemoryNotice = false;
+
+/**
+ * Leaves a game whose level load was given up (main memory ran out, dc::OutOfRoomForFile):
+ * nothing of the half-loaded level is drawn. Multiplayer heroes are saved as on leaving the
+ * game, once the game's memory is given back (the save needs room too).
+ */
+void LeaveGameOutOfMemory()
+{
+	NewCursor(CURSOR_NONE);
+	FreeGame();
+	if (gbIsMultiplayer) {
+		pfile_write_hero(/*writeGameData=*/false);
+		sfile_write_stash();
+	}
+	std::printf("LEFT THE GAME: main memory ran out loading a level\n");
+	gbRunGame = false;
+	gbRunGameResult = true;
+	OutOfMemoryNotice = true;
+}
+#endif
 
 bool ProcessInput()
 {
@@ -879,6 +907,13 @@ void GameEventHandler(const SDL_Event &event, uint16_t modState)
 			sound_stop();
 			ShowProgress(GetCustomEvent(event));
 #ifdef __DREAMCAST__
+			if (dc::LoadGaveUp()) {
+				// Main memory ran out loading the level: the game goes back to the menu
+				// (RunGameLoop), nothing of the half-loaded level is drawn or run.
+				gbRunGame = false;
+				nthread_ignore_mutex(false);
+				return;
+			}
 			// See pfile_update: multiplayer heroes go to the memory card when the party has
 			// arrived in town. After the load, not before it: what the save keeps in memory
 			// would otherwise be allocated on top of the old level and stay there, in the way
@@ -906,6 +941,13 @@ void RunGameLoop(interface_mode uMsg)
 
 	nthread_ignore_mutex(true);
 	StartGame(uMsg);
+#ifdef __DREAMCAST__
+	if (dc::LoadGaveUp()) {
+		nthread_ignore_mutex(false);
+		LeaveGameOutOfMemory();
+		return;
+	}
+#endif
 	assert(HeadlessMode || ghMainWnd);
 	EventHandler previousHandler = SetEventHandler(GameEventHandler);
 	run_delta_info();
@@ -947,6 +989,11 @@ void RunGameLoop(interface_mode uMsg)
 				break;
 			}
 			HandleMessage(event, modState);
+#ifdef __DREAMCAST__
+			// (a level load given up: no more input for a half-loaded level)
+			if (!gbRunGame)
+				break;
+#endif
 		}
 		if (!gbRunGame)
 			break;
@@ -989,6 +1036,14 @@ void RunGameLoop(interface_mode uMsg)
 	}
 
 	demo::NotifyGameLoopEnd();
+
+#ifdef __DREAMCAST__
+	if (dc::LoadGaveUp()) {
+		previousHandler = SetEventHandler(previousHandler);
+		LeaveGameOutOfMemory();
+		return;
+	}
+#endif
 
 	if (gbIsMultiplayer) {
 		pfile_write_hero(/*writeGameData=*/false);
@@ -2808,12 +2863,27 @@ bool StartGame(bool bNewGame, bool bSinglePlayer)
 		}
 		RunGameLoop(uMsg);
 		NetClose();
+		// The session is over: the menus answer to the first controller again (in co-op they
+		// followed the panel's holder, and a second player who held it left them on pad 2).
+		LocalCoopReset();
+#ifdef __DREAMCAST__
+		dc::SaveStoreCompact();
+#endif
 		UnloadFonts();
 
 		// If the player left the game into the main menu,
 		// initialize main menu resources.
 		if (gbRunGameResult)
 			UiInitialize();
+#ifdef __DREAMCAST__
+		if (OutOfMemoryNotice) {
+			OutOfMemoryNotice = false;
+			UiErrorOkDialog(_("Out of memory"),
+			    gbIsMultiplayer ? _("The console ran out of memory loading the level. Instead of stopping, the game went back to the menu. The heroes were saved.")
+			                    : _("The console ran out of memory loading the level. Instead of stopping, the game went back to the menu. Load your saved game to go on."),
+			    /*error=*/false);
+		}
+#endif
 		if (ReturnToMainMenu)
 			return true;
 	} while (gbRunGameResult);

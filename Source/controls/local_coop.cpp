@@ -17,6 +17,7 @@
 
 #include <dc/maple.h>
 #include <dc/maple/controller.h>
+#include <fmt/format.h>
 
 #include "controls/axis_direction.h"
 #include "controls/game_controls.h"
@@ -56,6 +57,7 @@
 #include "qol/stash.h"
 #include "stores.h"
 #include "spells.h"
+#include "utils/language.h"
 #include "utils/str_cat.hpp"
 #include "utils/utf8.hpp"
 
@@ -253,7 +255,7 @@ void Join(uint8_t pnum, const HeroChoice &choice)
 	bool hasSave = false;
 	if (!choice.isNew) {
 		if (!pfile_coop_read_hero(saveNumber, player)) {
-			EventPlrMsg("That hero could not be read from the memory card", UiFlags::ColorRed);
+			EventPlrMsg(_("That hero could not be read from the memory card"), UiFlags::ColorRed);
 			return;
 		}
 		hasSave = true;
@@ -262,7 +264,7 @@ void Join(uint8_t pnum, const HeroChoice &choice)
 		CopyUtf8(player._pName, NewHeroName(choice.hero.heroClass, pnum), sizeof(player._pName));
 		hasSave = pfile_coop_create_hero(player, saveNumber);
 		if (!hasSave)
-			EventPlrMsg(StrCat("No room on the memory card: ", player._pName, " will not be saved"), UiFlags::ColorRed);
+			EventPlrMsg(fmt::format(fmt::runtime(_("No room on the memory card: {:s} will not be saved")), player._pName), UiFlags::ColorRed);
 	}
 
 	player.plrlevel = host.plrlevel;
@@ -300,7 +302,7 @@ void Join(uint8_t pnum, const HeroChoice &choice)
 	ChangeVisionXY(player.getId(), player.position.tile);
 	StartStand(player, Direction::South);
 
-	EventPlrMsg(StrCat(player._pName, " joins the party"), UiFlags::ColorWhite);
+	EventPlrMsg(fmt::format(fmt::runtime(_("{:s} joins the party")), player._pName), UiFlags::ColorWhite);
 	std::printf("COOP join player %d %s class %d level %d slot %d at %d,%d dungeon level %d\n", pnum + 1, player._pName, static_cast<int>(player._pClass),
 	    static_cast<int>(player.getCharacterLevel()), hasSave ? static_cast<int>(saveNumber) : -1, player.position.tile.x, player.position.tile.y, player.plrlevel);
 }
@@ -494,7 +496,7 @@ void GivePanelTo(Player &player)
 		buttons = ~0U; // nothing held right now counts as a new press
 	MyPlayerIsDead = LocalCoopAllDead();
 	RedrawEverything();
-	EventPlrMsg(StrCat(player._pName, " has the panel"), UiFlags::ColorWhite);
+	EventPlrMsg(fmt::format(fmt::runtime(_("{:s} has the panel")), player._pName), UiFlags::ColorWhite);
 	std::printf("COOP panel to player %d\n", MyPlayerId + 1);
 }
 
@@ -541,7 +543,7 @@ void HandExitsToWalkers()
 		}
 		if (!ExitWaiting[pnum]) {
 			ExitWaiting[pnum] = true;
-			EventPlrMsg(StrCat(player._pName, ": the panel is in use"), UiFlags::ColorWhite);
+			EventPlrMsg(fmt::format(fmt::runtime(_("{:s}: the panel is in use")), player._pName), UiFlags::ColorWhite);
 			std::printf("COOP player %d waits on a way out: the holder is busy\n", static_cast<int>(pnum) + 1);
 		}
 	}
@@ -1187,13 +1189,13 @@ void LocalCoopDrawHud(const Surface &out)
 			constexpr int ChoiceHeight = 44;
 			const int cx = out.w() - ChoiceWidth - 6;
 			const HeroChoice &choice = Choices[Choosing[pnum]];
-			const std::string_view className = GetPlayerDataForClass(choice.hero.heroClass).className;
+			const std::string_view className = _(GetPlayerDataForClass(choice.hero.heroClass).className);
 			DrawHalfTransparentRectTo(out, cx, choiceY, ChoiceWidth, ChoiceHeight);
-			DrawString(out, StrCat(pnum + 1, "  < ", choice.isNew ? "New hero" : choice.hero.name, " >"), Rectangle { { cx + 4, choiceY + 2 }, { ChoiceWidth - 8, 14 } },
+			DrawString(out, StrCat(pnum + 1, "  < ", choice.isNew ? _("New Hero") : std::string_view(choice.hero.name), " >"), Rectangle { { cx + 4, choiceY + 2 }, { ChoiceWidth - 8, 14 } },
 			    { .flags = UiFlags::ColorWhitegold });
-			DrawString(out, choice.isNew ? std::string(className) : StrCat(className, ", level ", static_cast<int>(choice.hero.level)),
+			DrawString(out, choice.isNew ? std::string(className) : fmt::format(fmt::runtime(_("{:s}, level {:d}")), className, static_cast<int>(choice.hero.level)),
 			    Rectangle { { cx + 4, choiceY + 15 }, { ChoiceWidth - 8, 14 } }, { .flags = UiFlags::ColorWhite });
-			DrawString(out, "A join   B back", Rectangle { { cx + 4, choiceY + 28 }, { ChoiceWidth - 8, 14 } }, { .flags = UiFlags::ColorWhite });
+			DrawString(out, _("A join   B back"), Rectangle { { cx + 4, choiceY + 28 }, { ChoiceWidth - 8, 14 } }, { .flags = UiFlags::ColorWhite });
 			choiceY += ChoiceHeight + 4;
 			continue;
 		}
@@ -1418,7 +1420,7 @@ void LocalCoopProcessInput()
 			std::printf("COOP inventory for player %d with cursor %d\n", MyPlayerId + 1, PanelCursor);
 		} else if (--PanelCursorTicks <= 0) {
 			PanelCursorPlayer = -1;
-			EventPlrMsg(StrCat(player._pName, ": the panel is in use"), UiFlags::ColorWhite);
+			EventPlrMsg(fmt::format(fmt::runtime(_("{:s}: the panel is in use")), player._pName), UiFlags::ColorWhite);
 			std::printf("COOP inventory for player %d refused: panel in use\n", static_cast<int>(player.getId()) + 1);
 		}
 	}
@@ -1430,7 +1432,7 @@ void LocalCoopProcessInput()
 			if (PanelIsFree()) {
 				GivePanelTo(player);
 			} else {
-				EventPlrMsg(StrCat(player._pName, ": the panel is in use"), UiFlags::ColorWhite);
+				EventPlrMsg(fmt::format(fmt::runtime(_("{:s}: the panel is in use")), player._pName), UiFlags::ColorWhite);
 				std::printf("COOP panel asked by player %d while the holder is busy\n", static_cast<int>(player.getId()) + 1);
 			}
 		}
