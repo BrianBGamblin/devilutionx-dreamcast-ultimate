@@ -29,7 +29,9 @@
  *   <ms> E <KB>         take main memory until only <KB> are spare (to test running out); `E 0`
  *                       gives it back
  *   <ms> m 0            print heap usage; `m 1` also prints the allocation table of a
- *                       DC_MEMTRACK build (tools/memtrack.py names the call sites)
+ *                       DC_MEMTRACK build (tools/memtrack.py names the call sites); `m 2` also
+ *                       finds the largest block one request can get (MEMPIECE; KOS prints
+ *                       "Out of memory" for every size tried that does not fit)
  *   <ms> t 0            print every thread with its program counter
  *   <ms> a 1 / a 0      start the disc access log / print it (tools/cdlog.py summarises it)
  *   <ms> p <duration>   sample every thread each 10 ms for <duration> ms, then print the samples

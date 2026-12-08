@@ -855,6 +855,11 @@ void TestToughHero(int spellSet)
 		thd_sleep(2500);
 		return;
 	}
+	// (-103: the game menu's Quit Game: back to the main menu)
+	if (spellSet == -103) {
+		gamemenu_quit_game(false);
+		return;
+	}
 	// (-100: the death animation kept ready is let go)
 	if (spellSet == -100) {
 		DcDropDeathStash();

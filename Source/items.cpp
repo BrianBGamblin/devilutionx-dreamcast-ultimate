@@ -31,6 +31,7 @@
 #include "control/control.hpp"
 #include "controls/control_mode.hpp"
 #include "controls/controller_buttons.h"
+#include "controls/local_coop.hpp"
 #include "cursor.h"
 #include "diablo.h"
 #include "doom.h"
@@ -2899,13 +2900,15 @@ void CalcPlrInv(Player &player, bool loadgfx)
 	}
 	CalcPlrItemVals(player, loadgfx);
 
-	if (&player == MyPlayer) {
+	// (every hero played on this console: one who joins a co-op game, or does not hold the main
+	// panel, would otherwise see its usable items in red)
+	if (IsLocalPlayer(player)) {
 		// Now that stat gains from equipped items have been calculated, mark unusable scrolls etc
 		for (Item &item : InventoryAndBeltPlayerItemsRange { player }) {
 			item.updateRequiredStatsCacheForPlayer(player);
 		}
 		player.CalcScrolls();
-		if (IsStashOpen) {
+		if (IsStashOpen && &player == MyPlayer) {
 			// If stash is open, ensure the items are displayed correctly
 			Stash.RefreshItemStatFlags();
 		}

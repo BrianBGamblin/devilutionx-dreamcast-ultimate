@@ -3,6 +3,8 @@
 #include "dc_input_script.hpp"
 // the serial port's own recovery (dc_init.cpp), reported at m
 extern "C" unsigned DcSerialResets;
+// the end of the program, where KOS's heap starts (`m 2`'s heap map)
+extern "C" unsigned long end;
 extern "C" uint16_t DcSerialBefore[6];
 namespace devilution {
 // (scrollrt.cpp: the tiles with anything on them found once a frame)
@@ -35,6 +37,7 @@ unsigned DcAlwaysLoadedMissing();
 #include <cstdlib>
 #include <cstring>
 #include <malloc.h>
+#include <unistd.h>
 #include <vector>
 
 #include <SDL.h>
@@ -741,6 +744,62 @@ void PumpInputScript()
 			const VramHeapStats vram = GetVramHeapStats();
 			std::printf("MEM t=%u arena=%d used=%d free=%d game_stack_peak=%u vram_used=%u vram_free=%u vram_largest=%u\n", static_cast<unsigned>(now), mi.arena, mi.uordblks, mi.fordblks,
 			    static_cast<unsigned>(GameStackPeak()), static_cast<unsigned>(vram.used), static_cast<unsigned>(vram.free), static_cast<unsigned>(vram.largestFree));
+			if (entry.code == 2) {
+				// (`m 2`) the largest block one allocation can get (what a big file load needs), found
+				// by trying: KOS prints "Out of memory" for each try that does not fit, which the
+				// verify scripts count as a failure, so only on request
+				size_t lo = 0;
+				size_t hi = MainMemorySpare() + 4096;
+				while (hi - lo > 4096) {
+					const size_t mid = lo + (hi - lo) / 2;
+					if (void *p = std::malloc(mid); p != nullptr) {
+						std::free(p);
+						lo = mid;
+					} else {
+						hi = mid;
+					}
+				}
+				std::printf("MEMPIECE largest %u KB, spare in all %u KB, heap top %p\n", static_cast<unsigned>(lo / 1024),
+				    static_cast<unsigned>(MainMemorySpare() / 1024), sbrk(0));
+				// The heap's blocks in address order (KOS's malloc is dlmalloc 2.7 on one contiguous
+				// heap starting just after the program, at `end` rounded as KOS's sbrk does): every
+				// block in use of 16 KB or more, and every one in the top megabyte, which is what
+				// keeps the heap from shrinking (what is in use there splits what is free)
+				const uintptr_t heapTop = reinterpret_cast<uintptr_t>(sbrk(0));
+				uintptr_t chunk = ((reinterpret_cast<uintptr_t>(&::end) / 4) * 4 + 4 + 7) & ~uintptr_t { 7 };
+				unsigned listed = 0;
+				unsigned smallAtTop = 0;
+				while (chunk + 16 <= heapTop && listed < 80) {
+					const uint32_t size = *reinterpret_cast<const uint32_t *>(chunk + 4) & ~uint32_t { 7 };
+					if (size < 16 || chunk + size > heapTop) {
+						std::printf("HEAPMAP walk stopped at %p (size field %08x)\n", reinterpret_cast<void *>(chunk), static_cast<unsigned>(size));
+						break;
+					}
+					const uintptr_t next = chunk + size;
+					const bool inUse = next + 8 <= heapTop && (*reinterpret_cast<const uint32_t *>(next + 4) & 1) != 0;
+					const bool atTop = chunk + 1024 * 1024 >= heapTop;
+					if (inUse && size >= 16 * 1024) {
+						std::printf("HEAPMAP %p %u used\n", reinterpret_cast<void *>(chunk + 8), static_cast<unsigned>(size - 8));
+						listed++;
+					} else if (inUse && atTop) {
+						// (who they are: their first bytes, often a name or a path)
+						if (smallAtTop++ < 12) {
+							const uint8_t *data = reinterpret_cast<const uint8_t *>(chunk + 8);
+							char text[33];
+							for (int i = 0; i < 32; i++)
+								text[i] = data[i] >= 32 && data[i] < 127 ? static_cast<char>(data[i]) : '.';
+							text[32] = '\0';
+							std::printf("HEAPMAP %p %u small at top: %08x %08x %08x %08x \"%s\"\n", reinterpret_cast<void *>(chunk + 8), static_cast<unsigned>(size - 8),
+							    reinterpret_cast<const uint32_t *>(data)[0], reinterpret_cast<const uint32_t *>(data)[1], reinterpret_cast<const uint32_t *>(data)[2],
+							    reinterpret_cast<const uint32_t *>(data)[3], text);
+						}
+					} else if (!inUse && size >= 256 * 1024) {
+						std::printf("HEAPMAP %p %u free\n", reinterpret_cast<void *>(chunk + 8), static_cast<unsigned>(size));
+					}
+					chunk = next;
+				}
+				std::printf("HEAPMAP end: %u small blocks in use in the top megabyte\n", smallAtTop);
+			}
 			if (DcSerialResets != 0)
 				std::printf("SERIAL port set up again after it stopped taking characters: %u times; the last time smr %x brr %x scr %x fsr %x fcr %x fdr %x\n", DcSerialResets,
 				    DcSerialBefore[0], DcSerialBefore[1], DcSerialBefore[2], DcSerialBefore[3], DcSerialBefore[4], DcSerialBefore[5]);

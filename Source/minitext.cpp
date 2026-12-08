@@ -126,6 +126,10 @@ void DrawQTextContent(const Surface &out)
 void FreeQuestText()
 {
 	pTextBoxCels = std::nullopt;
+	// (the last text's lines too: made in a deep level, they sat at the top of the heap after the
+	// game ended, in the way of the next game's large files)
+	TextLines.clear();
+	TextLines.shrink_to_fit();
 }
 
 void InitQuestText()

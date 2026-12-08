@@ -196,6 +196,27 @@ void DrawSpellList(const Surface &out)
 	}
 }
 
+std::string SpellListSelectionTitle()
+{
+	SpellID spell;
+	SpellType type;
+	if (!GetSpellListSelection(spell, type))
+		return {};
+	const auto name = pgettext("spell", GetSpellData(spell).sNameText);
+	switch (type) {
+	case SpellType::Skill:
+		return fmt::format(fmt::runtime(_("{:s} Skill")), name);
+	case SpellType::Spell:
+		return fmt::format(fmt::runtime(_("{:s} Spell")), name);
+	case SpellType::Scroll:
+		return fmt::format(fmt::runtime(_("Scroll of {:s}")), name);
+	case SpellType::Charges:
+		return fmt::format(fmt::runtime(_("Staff of {:s}")), name);
+	default:
+		return {};
+	}
+}
+
 std::vector<SpellListItem> GetSpellListItems()
 {
 	std::vector<SpellListItem> spellListItems;

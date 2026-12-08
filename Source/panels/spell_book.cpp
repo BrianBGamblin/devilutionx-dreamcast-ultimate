@@ -8,7 +8,10 @@
 #include <fmt/format.h>
 
 #include "control/control.hpp"
+#include "controls/control_mode.hpp"
 #include "engine/backbuffer_state.hpp"
+#include "engine/palette.h"
+#include "engine/render/primitive_render.hpp"
 #include "engine/clx_sprite.hpp"
 #include "engine/load_cel.hpp"
 #include "engine/load_clx.hpp"
@@ -58,6 +61,53 @@ SpellID GetSpellFromSpellPage(size_t page, size_t entry)
 	if (page == 0 && entry == 0)
 		return GetPlayerStartingLoadoutForClass(InspectPlayer->_pClass).skill;
 	return SpellPages[page][entry];
+}
+
+/** The line picked with a controller (framed on the page) and the page it was picked on; -1: none. */
+int PadEntry = -1;
+int PadTab = -1;
+
+bool EntryKnown(size_t entry)
+{
+	const SpellID sn = GetSpellFromSpellPage(SpellbookTab, entry);
+	const Player &player = *InspectPlayer;
+	const uint64_t spl = player._pMemSpells | player._pISpells | player._pAblSpells;
+	return IsValidSpell(sn) && (spl & GetSpellBitmask(sn)) != 0;
+}
+
+/** The picked line on the page shown: picked afresh when the page changed or its spell is gone. -1: no spell on the page. */
+int PadEntryNow()
+{
+	if (PadTab == SpellbookTab && PadEntry >= 0 && EntryKnown(PadEntry))
+		return PadEntry;
+	PadTab = SpellbookTab;
+	PadEntry = -1;
+	for (size_t entry = 0; entry < SpellBookPageEntries; entry++) {
+		if (!EntryKnown(entry))
+			continue;
+		if (PadEntry < 0)
+			PadEntry = static_cast<int>(entry);
+		if (GetSpellFromSpellPage(SpellbookTab, entry) == InspectPlayer->_pRSpell) {
+			PadEntry = static_cast<int>(entry);
+			break;
+		}
+	}
+	return PadEntry;
+}
+
+/** Readies a spell of the book's, as a click on its icon does. */
+void ReadyBookSpell(Player &player, SpellID sn)
+{
+	SpellType st = SpellType::Spell;
+	if ((player._pISpells & GetSpellBitmask(sn)) != 0) {
+		st = SpellType::Charges;
+	}
+	if ((player._pAblSpells & GetSpellBitmask(sn)) != 0) {
+		st = SpellType::Skill;
+	}
+	player._pRSpell = sn;
+	player._pRSplType = st;
+	RedrawEverything();
 }
 
 constexpr Size SpellBookDescription { 250, 43 };
@@ -150,10 +200,23 @@ void DrawSpellBook(const Surface &out)
 
 	const int lineHeight = 18;
 
+	// With a controller, the line B readies is framed (the readied spell's icon has its own yellow border).
+	const int padEntry = ControlMode == ControlTypes::Gamepad && !IsInspectingPlayer() ? PadEntryNow() : -1;
+
 	int yp = 12;
 	const int textPaddingTop = 7;
 	for (size_t pageEntry = 0; pageEntry < SpellBookPageEntries; pageEntry++) {
 		const SpellID sn = GetSpellFromSpellPage(SpellbookTab, pageEntry);
+		if (static_cast<int>(pageEntry) == padEntry) {
+			const Point topLeft = GetPanelPosition(UiPanels::Spell, { 8, yp + 4 });
+			constexpr int FrameW = 304;
+			constexpr int FrameH = 42;
+			constexpr uint8_t FrameColor = PAL16_GRAY + 2;
+			DrawHorizontalLine(out, topLeft, FrameW, FrameColor);
+			DrawHorizontalLine(out, topLeft + Displacement { 0, FrameH - 1 }, FrameW, FrameColor);
+			DrawVerticalLine(out, topLeft, FrameH, FrameColor);
+			DrawVerticalLine(out, topLeft + Displacement { FrameW - 1, 0 }, FrameH, FrameColor);
+		}
 		if (IsValidSpell(sn) && (spl & GetSpellBitmask(sn)) != 0) {
 			const SpellType st = GetSBookTrans(sn, true);
 			SetSpellTrans(st);
@@ -201,18 +264,8 @@ void CheckSBook()
 		const SpellID sn = GetSpellFromSpellPage(SpellbookTab, (MousePosition.y - iconArea.position.y) / SpellBookDescription.height);
 		Player &player = *InspectPlayer;
 		const uint64_t spl = player._pMemSpells | player._pISpells | player._pAblSpells;
-		if (IsValidSpell(sn) && (spl & GetSpellBitmask(sn)) != 0) {
-			SpellType st = SpellType::Spell;
-			if ((player._pISpells & GetSpellBitmask(sn)) != 0) {
-				st = SpellType::Charges;
-			}
-			if ((player._pAblSpells & GetSpellBitmask(sn)) != 0) {
-				st = SpellType::Skill;
-			}
-			player._pRSpell = sn;
-			player._pRSplType = st;
-			RedrawEverything();
-		}
+		if (IsValidSpell(sn) && (spl & GetSpellBitmask(sn)) != 0)
+			ReadyBookSpell(player, sn);
 		return;
 	}
 
@@ -231,6 +284,35 @@ void CheckSBook()
 		}
 		SpellbookTab = hitColumn / buttonWidth;
 	}
+}
+
+void SpellBookPadMove(int step)
+{
+	if (step == 0) {
+		PadTab = -1;
+		PadEntryNow();
+		return;
+	}
+	const int entry = PadEntryNow();
+	if (entry < 0)
+		return;
+	for (int e = entry + step; e >= 0 && e < static_cast<int>(SpellBookPageEntries); e += step) {
+		if (EntryKnown(e)) {
+			PadEntry = e;
+			return;
+		}
+	}
+}
+
+bool SpellBookPadSelect()
+{
+	if (IsInspectingPlayer())
+		return false;
+	const int entry = PadEntryNow();
+	if (entry < 0)
+		return false;
+	ReadyBookSpell(*InspectPlayer, GetSpellFromSpellPage(SpellbookTab, entry));
+	return true;
 }
 
 } // namespace devilution

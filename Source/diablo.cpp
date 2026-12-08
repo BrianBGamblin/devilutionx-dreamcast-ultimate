@@ -52,6 +52,7 @@
 #include "engine/load_cel.hpp"
 #include "engine/load_file.hpp"
 #include "engine/random.hpp"
+#include "engine/render/automap_render.hpp"
 #include "engine/render/clx_render.hpp"
 #include "engine/render/dun_render.hpp"
 #ifdef __DREAMCAST__
@@ -229,6 +230,13 @@ void FreeGame()
 
 	for (Player &player : Players)
 		ResetPlayerGFX(player);
+#ifdef __DREAMCAST__
+	// What a game keeps for itself goes with it. Left over, the death animation kept ready (loaded
+	// last on each level, high in memory) split the next game's free memory in two: a co-op game
+	// started after a single player one ran out of room for a large file (rhyon1024-max, 1.4).
+	DcDropDeathStash();
+	MapRecordFree();
+#endif
 
 	FreeCursor();
 #ifdef _DEBUG
@@ -237,6 +245,13 @@ void FreeGame()
 	FreeGameMem();
 	stream_stop();
 	music_stop();
+#ifdef __DREAMCAST__
+	// The sound effects the game kept (their samples are in video memory, their records in the
+	// main heap where the last level put them, high up): the menu loads its own two again, and
+	// the next game its own early in its first level's loading.
+	effects_cleanup_sfx(false);
+	ui_sound_init();
+#endif
 }
 
 bool ProcessInput()

@@ -38,11 +38,14 @@
 #include "diablo.h"
 #include "gmenu.h"
 #include "help.h"
+#include "levels/trigs.h"
 #include "lighting.h"
 #include "minitext.h"
 #include "menu.h"
+#include "missiles.h"
 #include "options.h"
 #include "panels/spell_icons.hpp"
+#include "panels/spell_list.hpp"
 #include "pfile.h"
 #include "tables/playerdat.hpp"
 #include "msg.h"
@@ -77,6 +80,14 @@ namespace {
 
 /** How many LocalPlayerScopes are open. */
 int ScopeDepth = 0;
+/** MyPlayer outside every scope: the hero who holds the main panel. */
+Player *ScopeOuterPlayer = nullptr;
+
+/** The hero who holds the main panel, even while another hero stands in as MyPlayer. */
+Player *PanelHolder()
+{
+	return ScopeDepth != 0 ? ScopeOuterPlayer : MyPlayer;
+}
 
 /** Which of Players[] joined on this console. Player 1 is MyPlayer and is not marked here. */
 bool Joined[MAX_PLRS];
@@ -115,6 +126,14 @@ bool StartAlone[MAX_PLRS];
 
 /** Heroes who put their own strip away with Start + Y. */
 bool StripHidden[MAX_PLRS];
+
+/**
+ * Per hero: stood on a way out (stairs, a town entrance, a town portal) at the last tick; set on
+ * arrival, so a hero put down on one has to step off before it counts. And: stepped onto one while
+ * the holder had something open, waiting for the panel.
+ */
+bool OnExit[MAX_PLRS];
+bool ExitWaiting[MAX_PLRS];
 
 PadState ReadPad(int index)
 {
@@ -267,7 +286,12 @@ void Join(uint8_t pnum, const HeroChoice &choice)
 	Joined[pnum] = true;
 	HasSave[pnum] = hasSave;
 	SaveNumbers[pnum] = saveNumber;
+	OnExit[pnum] = true;
+	ExitWaiting[pnum] = false;
 	JoinedCount++;
+	// Now that the hero is local, which of its items it can use (read from the card before, as
+	// some other console's hero, nobody had worked that out: everything showed red).
+	CalcPlrInv(player, false);
 
 	InitPlayer(player, true);
 	SyncInitPlrPos(player);
@@ -441,6 +465,11 @@ void LocalCoopArrive()
 		const LocalPlayerScope scope(player);
 		NetSendCmdLocParam2(true, CMD_PLAYER_JOINLEVEL, player.position.tile, player.plrlevel, player.plrIsOnSetLevel ? 1 : 0);
 	}
+	// (a hero put down on a way out has to step off it before it counts)
+	for (size_t pnum = 0; pnum < MAX_PLRS; pnum++) {
+		OnExit[pnum] = true;
+		ExitWaiting[pnum] = false;
+	}
 	CameraValid = false;
 }
 
@@ -469,11 +498,62 @@ void GivePanelTo(Player &player)
 	std::printf("COOP panel to player %d\n", MyPlayerId + 1);
 }
 
+bool StandsOnExit(const Player &player)
+{
+	const Point tile = player.position.tile;
+	for (int i = 0; i < numtrigs; i++) {
+		if (trigs[i].position == tile)
+			return true;
+	}
+	for (const Missile &missile : Missiles) {
+		if (missile._mitype == MissileID::TownPortal && missile.position.tile == tile)
+			return true;
+	}
+	return false;
+}
+
+/**
+ * A hero without the panel who walks onto a way out (stairs, the cathedral door, a town portal)
+ * takes the party through it: it is handed the panel, and at the next tick the holder's own
+ * checks (CheckTriggers, ProcessTownPortal) do the rest. If the holder has something open, a
+ * message says so and the hero gets the panel as soon as it is free, while it stays there.
+ */
+void HandExitsToWalkers()
+{
+	for (size_t pnum = 0; pnum < Players.size() && pnum < MAX_PLRS; pnum++) {
+		Player &player = Players[pnum];
+		if (!player.plractive || !IsLocalPlayer(player) || !player.isOnActiveLevel() || player._pLvlChanging || player.hasNoLife())
+			continue;
+		const bool onExit = player._pmode == PM_STAND && StandsOnExit(player);
+		const bool steppedOn = onExit && !OnExit[pnum];
+		OnExit[pnum] = onExit;
+		if (&player == MyPlayer || !onExit) {
+			ExitWaiting[pnum] = false;
+			continue;
+		}
+		if (!steppedOn && !ExitWaiting[pnum])
+			continue;
+		if (PanelIsFree()) {
+			ExitWaiting[pnum] = false;
+			std::printf("COOP player %d walked onto a way out\n", static_cast<int>(pnum) + 1);
+			GivePanelTo(player);
+			return;
+		}
+		if (!ExitWaiting[pnum]) {
+			ExitWaiting[pnum] = true;
+			EventPlrMsg(StrCat(player._pName, ": the panel is in use"), UiFlags::ColorWhite);
+			std::printf("COOP player %d waits on a way out: the holder is busy\n", static_cast<int>(pnum) + 1);
+		}
+	}
+}
+
 } // namespace
 
 void LocalCoopRequestPanel(const Player &player)
 {
-	if (JoinedCount != 0 && &player != MyPlayer && IsLocalPlayer(player))
+	// (asked from inside the hero's own scope, as walking up to a townsperson does, MyPlayer is
+	// that hero: what counts is who holds the panel)
+	if (JoinedCount != 0 && &player != PanelHolder() && IsLocalPlayer(player))
 		PanelRequest = player.getId();
 }
 
@@ -618,6 +698,8 @@ struct PanelLook {
 	int pnum = -1;
 	int level = 0;
 	bool dead = false;
+	/** This hero holds the main panel (talks to townspeople, opens the menus): its number is yellow. */
+	bool holder = false;
 	int life = 0;
 	int mana = 0;
 	int spell = 0;
@@ -625,7 +707,7 @@ struct PanelLook {
 	uint32_t belt = 0;
 	bool operator==(const PanelLook &other) const
 	{
-		return pnum == other.pnum && level == other.level && dead == other.dead && life == other.life && mana == other.mana && spell == other.spell && spellType == other.spellType && belt == other.belt;
+		return pnum == other.pnum && level == other.level && dead == other.dead && holder == other.holder && life == other.life && mana == other.mana && spell == other.spell && spellType == other.spellType && belt == other.belt;
 	}
 };
 /** The empty panel and each hero's finished picture, at two thirds; the full-size patch things are drawn on. */
@@ -769,6 +851,7 @@ PanelLook LookOf(const Player &player)
 	look.pnum = player.getId();
 	look.level = player.getCharacterLevel();
 	look.dead = player.hasNoLife();
+	look.holder = &player == PanelHolder();
 	look.life = player._pMaxHP > 0 ? std::clamp(Inner * std::max(player._pHitPoints, 0) / player._pMaxHP, 0, Inner) : 0;
 	look.mana = player._pMaxMana > 0 ? std::clamp(Inner * std::max(player._pMana, 0) / player._pMaxMana, 0, Inner) : 0;
 	SpellID spell;
@@ -822,7 +905,7 @@ void BuildPanelPicture(int slot, const Player &player, const PanelLook &look)
 	PatchCopy(picture, iconPatch, PanelIconX, PanelIconY, false);
 	// the hero's number and level go in the picture too, so nothing is written on it each frame
 	DrawString(picture, StrCat("P", look.pnum + 1), Rectangle { { PanelContentX * 2 / 3, PanelRowY * 2 / 3 }, { 18, 13 } },
-	    { .flags = UiFlags::AlignCenter | UiFlags::VerticalCenter | (look.dead ? UiFlags::ColorRed : UiFlags::ColorWhite), .spacing = 0 });
+	    { .flags = UiFlags::AlignCenter | UiFlags::VerticalCenter | (look.dead ? UiFlags::ColorRed : (look.holder ? UiFlags::ColorYellow : UiFlags::ColorWhite)), .spacing = 0 });
 	DrawString(picture, StrCat(look.level), Rectangle { { (PanelContentX + 238 - PanelFieldW) * 2 / 3, PanelRowY * 2 / 3 }, { 19, 13 } },
 	    { .flags = UiFlags::AlignCenter | UiFlags::VerticalCenter | UiFlags::ColorWhite, .spacing = 0 });
 	PanelLooks[slot] = look;
@@ -849,8 +932,10 @@ bool WantSmallPanels()
 	if (n < 2 || n > PanelSlots)
 		return false;
 	// whatever needs the main panel, or was laid out around it, has it back for as long as it is open
+	// (not the quick spell list: it stands over the row as over the main panel, and the name of the
+	// spell picked in it goes on its hero's line, UpdateTargetText)
 	return !(IsLeftPanelOpen() || IsRightPanelOpen() || IsPlayerInStore() || qtextflag || HelpFlag || ChatLogFlag || gmenu_is_active()
-	    || SpellSelectFlag || DropGoldFlag || IsStashOpen || ChatFlag);
+	    || DropGoldFlag || IsStashOpen || ChatFlag);
 }
 
 bool WantSteadyCamera()
@@ -1054,9 +1139,13 @@ void UpdateTargetText()
 	for (size_t pnum = 0; pnum < count; pnum++) {
 		Player &player = Players[pnum];
 		const bool shown = SmallPanelsUp || (strips && &player != MyPlayer && !StripHidden[pnum]);
-		if (!shown || !OnSharedScreen(player))
+		if (!shown || !OnSharedScreen(player)) {
 			TargetText[pnum].clear();
-		else if (&player == MyPlayer)
+		} else if (&player == MyPlayer && SpellSelectFlag) {
+			// the quick spell list is open: the spell picked in it, as the main panel's text box would say
+			TargetText[pnum] = SpellListSelectionTitle();
+			TargetColor[pnum] = UiFlags::ColorWhite;
+		} else if (&player == MyPlayer)
 			CoopTargetLabel(TargetText[pnum], TargetColor[pnum], false); // its controller searched this frame already
 		else
 			due[pnum] = true;
@@ -1160,7 +1249,8 @@ void LocalCoopTestDump()
 		if (player.plractive)
 			std::printf("PLAYERSTAT %u str %d mag %d dex %d belt0 type %d stat %d curs %d idx %d misc %d belt1 type %d curs %d\n", static_cast<unsigned>(i + 1), player._pStrength, player._pMagic, player._pDexterity, static_cast<int>(player.SpdList[0]._itype), player.SpdList[0]._iStatFlag ? 1 : 0, player.SpdList[0]._iCurs, static_cast<int>(player.SpdList[0].IDidx), static_cast<int>(player.SpdList[0]._iMiscId), static_cast<int>(player.SpdList[1]._itype), player.SpdList[1]._iCurs);
 		if (player.plractive)
-			std::printf("PLAYER %u at %d,%d level %d mode %d hp %d exp %u gold %d local %d\n", static_cast<unsigned>(i + 1), player.position.tile.x, player.position.tile.y, player.plrlevel, static_cast<int>(player._pmode), player._pHitPoints >> 6, static_cast<unsigned>(player._pExperience), player._pGold, IsLocalPlayer(player) ? 1 : 0);
+			std::printf("PLAYER %u at %d,%d level %d mode %d hp %d exp %u gold %d local %d spell %d type %d\n", static_cast<unsigned>(i + 1), player.position.tile.x, player.position.tile.y, player.plrlevel, static_cast<int>(player._pmode), player._pHitPoints >> 6, static_cast<unsigned>(player._pExperience), player._pGold, IsLocalPlayer(player) ? 1 : 0,
+			    static_cast<int>(player._pRSpell), static_cast<int>(player._pRSplType));
 	}
 }
 
@@ -1171,7 +1261,8 @@ LocalPlayerScope::LocalPlayerScope(Player &player)
 {
 	if (!active_)
 		return;
-	ScopeDepth++;
+	if (ScopeDepth++ == 0)
+		ScopeOuterPlayer = MyPlayer;
 	MyPlayer = &player;
 	MyPlayerId = player.getId();
 }
@@ -1209,6 +1300,10 @@ void LocalCoopReset()
 		startAlone = false;
 	for (bool &hidden : StripHidden)
 		hidden = false;
+	for (size_t pnum = 0; pnum < MAX_PLRS; pnum++) {
+		OnExit[pnum] = true;
+		ExitWaiting[pnum] = false;
+	}
 	FreePanelPictures();
 	for (std::string &text : TargetText)
 		text.clear();
@@ -1331,10 +1426,36 @@ void LocalCoopProcessInput()
 	if (PanelRequest >= 0) {
 		Player &player = Players[PanelRequest];
 		PanelRequest = -1;
-		if (player.plractive && &player != MyPlayer && PanelIsFree())
-			GivePanelTo(player);
+		if (player.plractive && &player != MyPlayer) {
+			if (PanelIsFree()) {
+				GivePanelTo(player);
+			} else {
+				EventPlrMsg(StrCat(player._pName, ": the panel is in use"), UiFlags::ColorWhite);
+				std::printf("COOP panel asked by player %d while the holder is busy\n", static_cast<int>(player.getId()) + 1);
+			}
+		}
 	}
 
+	// The holder fell: a hero still standing gets the panel at once. (A fallen holder can open
+	// nothing, and InGameMenu counts its death as a menu open, so PanelIsFree would refuse every
+	// other hero's Start for as long as it lies there.)
+	if (MyPlayer->hasNoLife() && !MyPlayer->_pLvlChanging) {
+		for (Player &player : Players) {
+			if (&player == MyPlayer || !OnSharedScreen(player))
+				continue;
+			CloseInventory();
+			CloseCharPanel();
+			CloseGoldDrop();
+			SpellbookFlag = false;
+			QuestLogIsOpen = false;
+			SpellSelectFlag = false;
+			std::printf("COOP the holder fell: panel to player %d\n", static_cast<int>(player.getId()) + 1);
+			GivePanelTo(player);
+			break;
+		}
+	}
+
+	HandExitsToWalkers();
 	UpdateTargetText();
 }
 

@@ -2846,9 +2846,10 @@ void AddPlrMonstExper(int lvl, unsigned exp, char pmask)
 	if (totplrs != 0) {
 		const unsigned e = exp / totplrs;
 		if (IsLocalCoopActive()) {
-			// The party shares: a hero who did not land a blow still learns from the fight.
+			// As in a game over the network: every hero who landed a blow gets its share, the
+			// others nothing.
 			for (Player &player : Players) {
-				if (!player.plractive || !IsLocalPlayer(player) || !player.isOnActiveLevel())
+				if (!player.plractive || !IsLocalPlayer(player) || (pmask & (1 << player.getId())) == 0)
 					continue;
 				const LocalPlayerScope coopScope(player);
 				player.addExperience(e, lvl);

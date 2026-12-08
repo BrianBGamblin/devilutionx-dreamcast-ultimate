@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <string>
 #include <vector>
 
 #include "engine/point.hpp"
@@ -22,6 +23,8 @@ struct SpellListItem {
  */
 void DrawSpell(const Surface &out);
 void DrawSpellList(const Surface &out);
+/** The first line the info box shows for the spell picked in the quick spell list ("Firebolt Spell"), or "" for none. */
+std::string SpellListSelectionTitle();
 std::vector<SpellListItem> GetSpellListItems();
 void SetSpell();
 void SetSpeedSpell(size_t slot);

@@ -43,6 +43,7 @@
 #include "minitext.h"
 #include "missiles.h"
 #include "objects.h"
+#include "panels/spell_book.hpp"
 #include "panels/spell_icons.hpp"
 #include "panels/spell_list.hpp"
 #include "panels/ui_panels.hpp"
@@ -1416,12 +1417,21 @@ void SpellBookMove(AxisDirection dir)
 	dir = repeater.Get(dir);
 
 	if (dir.x == AxisDirectionX_LEFT) {
-		if (SpellbookTab > 0)
+		if (SpellbookTab > 0) {
 			SpellbookTab--;
+			SpellBookPadMove(0);
+		}
 	} else if (dir.x == AxisDirectionX_RIGHT) {
-		if ((gbIsHellfire && SpellbookTab < 4) || (!gbIsHellfire && SpellbookTab < 3))
+		if ((gbIsHellfire && SpellbookTab < 4) || (!gbIsHellfire && SpellbookTab < 3)) {
 			SpellbookTab++;
+			SpellBookPadMove(0);
+		}
 	}
+	// up and down pick a spell on the page (B readies it: PerformPrimaryAction)
+	if (dir.y == AxisDirectionY_UP)
+		SpellBookPadMove(-1);
+	else if (dir.y == AxisDirectionY_DOWN)
+		SpellBookPadMove(1);
 }
 
 /**
@@ -1770,6 +1780,11 @@ void CoopPerform(CoopAction action)
 	const bool savedSpellSelect = SpellSelectFlag;
 	const bool savedChar = CharFlag;
 	const bool savedQuestLog = QuestLogIsOpen;
+	const bool savedSpellbook = SpellbookFlag;
+	// (the holder's panels show InspectPlayer: for this hero's own belt and items it is itself,
+	// else UseInvItem takes it for someone looking at another hero's inventory and does nothing)
+	Player *const savedInspect = InspectPlayer;
+	InspectPlayer = MyPlayer;
 
 	pcursmonst = -1;
 	pcursitem = -1;
@@ -1783,6 +1798,7 @@ void CoopPerform(CoopAction action)
 	SpellSelectFlag = false;
 	CharFlag = false;
 	QuestLogIsOpen = false;
+	SpellbookFlag = false;
 
 	switch (action) {
 	case CoopAction::Primary:
@@ -1849,6 +1865,8 @@ void CoopPerform(CoopAction action)
 	SpellSelectFlag = savedSpellSelect;
 	CharFlag = savedChar;
 	QuestLogIsOpen = savedQuestLog;
+	SpellbookFlag = savedSpellbook;
+	InspectPlayer = savedInspect;
 }
 
 void CoopTargetLabel(std::string &text, UiFlags &color, bool search)
@@ -2068,6 +2086,8 @@ void ProcessGameAction(const GameAction &action)
 			CloseInventory();
 			SpellSelectFlag = false;
 			SpellbookFlag = !SpellbookFlag;
+			if (SpellbookFlag)
+				SpellBookPadMove(0);
 		}
 		break;
 	}
@@ -2219,6 +2239,10 @@ void PerformPrimaryAction()
 		SetSpell();
 		return;
 	}
+
+	// the spell book: the spell picked on its page with up and down is readied
+	if (SpellbookFlag && !invflag && SpellBookPadSelect())
+		return;
 
 	if (invflag) { // inventory is open
 		if (pcurs > CURSOR_HAND && pcurs < CURSOR_FIRSTITEM) {
