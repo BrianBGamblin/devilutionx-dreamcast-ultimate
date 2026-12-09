@@ -429,6 +429,31 @@ bool LocalCoopMayStep(const Player &player, Point tile)
 	return true;
 }
 
+namespace {
+
+/** Diablo's "Restart in Town" for a fallen hero: one point of life and no mana (RestartTownLvl). */
+void GetUpAsInTown(Player &player)
+{
+	SetPlayerHitPoints(player, 64);
+	player._pMana = 0;
+	player._pManaBase = player._pMana - (player._pMaxMana - player._pMaxManaBase);
+	CalcPlrInv(player, false);
+}
+
+} // namespace
+
+void LocalCoopRestartFallen()
+{
+	if (JoinedCount == 0)
+		return;
+	for (Player &player : Players) {
+		if (player.plractive && IsLocalPlayer(player) && player.hasNoLife()) {
+			GetUpAsInTown(player);
+			std::printf("COOP player %d leaves the game fallen: saved as restarted in town\n", static_cast<int>(player.getId()) + 1);
+		}
+	}
+}
+
 void LocalCoopFollow(const Player &leader)
 {
 	if (JoinedCount == 0)
@@ -443,10 +468,10 @@ void LocalCoopFollow(const Player &leader)
 		}
 		ClrPlrPath(player);
 		player.destAction = ACTION_NONE;
-		if (player.hasNoLife()) {
-			// A fallen hero gets back up when the party moves on, at half life.
-			SetPlayerHitPoints(player, std::max(player._pMaxHP / 2, 64));
-			CalcPlrInv(player, false);
+		if (player.hasNoLife() && leader.plrlevel == 0 && !leader.plrIsOnSetLevel) {
+			// A fallen hero gets back up only in town. Carried to another dungeon level, it still
+			// lies there until somebody casts Resurrect.
+			GetUpAsInTown(player);
 		}
 		player.plrlevel = leader.plrlevel;
 		player.plrIsOnSetLevel = leader.plrIsOnSetLevel;
@@ -1251,8 +1276,8 @@ void LocalCoopTestDump()
 		if (player.plractive)
 			std::printf("PLAYERSTAT %u str %d mag %d dex %d belt0 type %d stat %d curs %d idx %d misc %d belt1 type %d curs %d\n", static_cast<unsigned>(i + 1), player._pStrength, player._pMagic, player._pDexterity, static_cast<int>(player.SpdList[0]._itype), player.SpdList[0]._iStatFlag ? 1 : 0, player.SpdList[0]._iCurs, static_cast<int>(player.SpdList[0].IDidx), static_cast<int>(player.SpdList[0]._iMiscId), static_cast<int>(player.SpdList[1]._itype), player.SpdList[1]._iCurs);
 		if (player.plractive)
-			std::printf("PLAYER %u at %d,%d level %d mode %d hp %d exp %u gold %d local %d spell %d type %d\n", static_cast<unsigned>(i + 1), player.position.tile.x, player.position.tile.y, player.plrlevel, static_cast<int>(player._pmode), player._pHitPoints >> 6, static_cast<unsigned>(player._pExperience), player._pGold, IsLocalPlayer(player) ? 1 : 0,
-			    static_cast<int>(player._pRSpell), static_cast<int>(player._pRSplType));
+			std::printf("PLAYER %u at %d,%d level %d mode %d hp %d exp %u gold %d local %d spell %d type %d mana %d\n", static_cast<unsigned>(i + 1), player.position.tile.x, player.position.tile.y, player.plrlevel, static_cast<int>(player._pmode), player._pHitPoints >> 6, static_cast<unsigned>(player._pExperience), player._pGold, IsLocalPlayer(player) ? 1 : 0,
+			    static_cast<int>(player._pRSpell), static_cast<int>(player._pRSplType), player._pMana >> 6);
 	}
 }
 

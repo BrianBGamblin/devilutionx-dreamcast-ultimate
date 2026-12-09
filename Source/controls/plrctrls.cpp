@@ -398,12 +398,21 @@ void CheckPlayerNearby()
 			continue;
 		const int mx = player.position.future.x;
 		const int my = player.position.future.y;
-		if (dPlayer[mx][my] == 0
+		// (Resurrect aims at the fallen only, everything else at those standing: with three heroes
+		// a friend standing nearer than the body took the spell, which then did nothing. A body is
+		// found as the mouse cursor finds it, by the tile's DeadPlayer flag: a hero who walked
+		// over it took its place in dPlayer.)
+		const bool here = player.hasNoLife()
+		    ? player.plractive && player.isOnActiveLevel() && TileContainsDeadPlayer(player.position.tile)
+		    : dPlayer[mx][my] != 0;
+		if (!here
 		    || !IsTileLit(player.position.future)
-		    || (player.hasNoLife() && spl != SpellID::Resurrect))
+		    || player.hasNoLife() != (spl == SpellID::Resurrect))
 			continue;
 
-		if (myPlayer.UsesRangedWeapon() || HasRangedSpell() || spl == SpellID::HealOther) {
+		// (Resurrect is cast from afar like Heal Other: the melee search below has no reach at
+		// all, so a hero with a sword could never point it at a fallen friend.)
+		if (myPlayer.UsesRangedWeapon() || HasRangedSpell() || spl == SpellID::HealOther || spl == SpellID::Resurrect) {
 			newDdistance = GetDistanceRanged(player.position.future);
 		} else {
 			newDdistance = GetDistance(player.position.future, distance);

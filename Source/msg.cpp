@@ -29,6 +29,7 @@
 #include "automap.h"
 #include "config.h"
 #include "control/control.hpp"
+#include "controls/local_coop.hpp"
 #include "dead.h"
 #include "engine/backbuffer_state.hpp"
 #include "engine/random.hpp"
@@ -1921,7 +1922,10 @@ size_t OnResurrect(const TCmdParam1 &message, Player &caster)
 
 	SpawnResurrectBeam(caster, target);
 
-	if (&target == MyPlayer && target._pHitPoints <= 0) {
+	// (whoever plays the target says it is alive again: in local co-op a fallen hero is never
+	// MyPlayer, the panel goes to a hero still standing, so it says so as itself)
+	if (IsLocalPlayer(target) && target._pHitPoints <= 0) {
+		const LocalPlayerScope scope(target);
 		NetSendCmd(true, CMD_PLRALIVE);
 	}
 

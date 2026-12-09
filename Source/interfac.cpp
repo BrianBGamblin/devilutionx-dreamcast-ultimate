@@ -875,6 +875,26 @@ void TestToughHero(int spellSet)
 		StartPlayerKill(*MyPlayer, DeathReason::MonsterOrTrap);
 		return;
 	}
+	// (-107: every fallen hero's place in dPlayer is cleared, as when a hero walks over the body and on)
+	if (spellSet == -107) {
+		for (const Player &player : Players) {
+			if (player.plractive && player.isOnActiveLevel() && player.hasNoLife() && dPlayer[player.position.tile.x][player.position.tile.y] != 0) {
+				dPlayer[player.position.tile.x][player.position.tile.y] = 0;
+				std::printf("BODY of player %d left out of dPlayer\n", static_cast<int>(player.getId()) + 1);
+			}
+		}
+		return;
+	}
+	// (-106: the first other hero played on this console dies, as to a monster)
+	if (spellSet == -106) {
+		for (Player &player : Players) {
+			if (&player != MyPlayer && player.plractive && IsLocalPlayer(player)) {
+				StartPlayerKill(player, DeathReason::MonsterOrTrap);
+				break;
+			}
+		}
+		return;
+	}
 	// (-102: the game stops for 2.5 seconds, for the stall line under the FPS figure)
 	if (spellSet == -102) {
 		thd_sleep(2500);
@@ -1014,8 +1034,9 @@ void TestToughHero(int spellSet)
 		    SpellSelectFlag ? 1 : 0, HelpFlag ? 1 : 0, gmenu_is_active() ? 1 : 0, LocalCoopStripTop(), LocalCoopSmallPanels() ? 1 : 0);
 		return;
 	}
-	if (spellSet >= 5 && spellSet <= 8) {
-		static const SpellID Pointed[4] = { SpellID::ItemRepair, SpellID::StaffRecharge, SpellID::Identify, SpellID::Telekinesis };
+	// (9: resurrect)
+	if (spellSet >= 5 && spellSet <= 9) {
+		static const SpellID Pointed[5] = { SpellID::ItemRepair, SpellID::StaffRecharge, SpellID::Identify, SpellID::Telekinesis, SpellID::Resurrect };
 		const SpellID spell = Pointed[spellSet - 5];
 		for (Player &player : Players) {
 			if (!player.plractive || !IsLocalPlayer(player))

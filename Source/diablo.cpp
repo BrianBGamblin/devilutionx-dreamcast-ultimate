@@ -272,6 +272,7 @@ void LeaveGameOutOfMemory()
 	NewCursor(CURSOR_NONE);
 	FreeGame();
 	if (gbIsMultiplayer) {
+		LocalCoopRestartFallen();
 		pfile_write_hero(/*writeGameData=*/false);
 		sfile_write_stash();
 	}
@@ -1046,6 +1047,7 @@ void RunGameLoop(interface_mode uMsg)
 #endif
 
 	if (gbIsMultiplayer) {
+		LocalCoopRestartFallen();
 		pfile_write_hero(/*writeGameData=*/false);
 		sfile_write_stash();
 	}
@@ -3362,9 +3364,19 @@ void LoadGameLevelSyncPlayerEntry(lvl_entry lvldir)
 			if (player._pHitPoints > 0) {
 				if (lvldir != ENTRY_LOAD)
 					SyncInitPlrPos(player);
-			} else {
+			} else if (lvldir == ENTRY_LOAD || !IsLocalPlayer(player)) {
 				dFlags[player.position.tile.x][player.position.tile.y] |= DungeonFlag::DeadPlayer;
 			}
+		}
+	}
+	// Local co-op: a fallen hero the party carried here lies on a free tile next to them (after
+	// the heroes standing, whom a body does not keep off a tile), where Resurrect can find it.
+	if (lvldir == ENTRY_LOAD)
+		return;
+	for (Player &player : Players) {
+		if (player.plractive && player.isOnActiveLevel() && IsLocalPlayer(player) && player._pHitPoints <= 0) {
+			SyncInitPlrPos(player);
+			dFlags[player.position.tile.x][player.position.tile.y] |= DungeonFlag::DeadPlayer;
 		}
 	}
 }

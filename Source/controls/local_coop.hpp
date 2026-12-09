@@ -78,6 +78,12 @@ void LocalCoopFollow(const Player &leader);
 void LocalCoopArrive();
 
 /**
+ * Call when the game is left, before the heroes are saved: a fallen hero leaves as if it had
+ * restarted in town (one point of life, no mana), so it does not come back dead next time.
+ */
+void LocalCoopRestartFallen();
+
+/**
  * The main panel, its side panels, the shops and the full control scheme belong to one hero
  * at a time: MyPlayer outside any scope. Another local hero asks for them with Start on its
  * controller (pressed and let go without a trigger: Start + L and Start + R are the holder's
@@ -146,6 +152,7 @@ inline bool LocalCoopView(Point &, Displacement &) { return false; }
 inline bool LocalCoopMayStep(const Player &, Point) { return true; }
 inline void LocalCoopFollow(const Player &) { }
 inline void LocalCoopArrive() { }
+inline void LocalCoopRestartFallen() { }
 inline void LocalCoopRequestPanel(const Player &) { }
 inline void LocalCoopRequestPanelCursor(const Player &, int) { }
 inline void LocalCoopDrawHud(const Surface &) { }

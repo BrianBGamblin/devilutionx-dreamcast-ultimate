@@ -3114,7 +3114,7 @@ StartPlayerKill(Player &player, DeathReason deathReason)
 	}
 
 	// Local co-op: a fallen hero keeps its gold and gear; it is out of the fight until the
-	// party changes level (LocalCoopFollow) or somebody casts Resurrect.
+	// party reaches town (LocalCoopFollow) or somebody casts Resurrect.
 	const bool dropGold = !IsLocalCoopActive() && (!gbIsMultiplayer || !(player.isOnLevel(16) || player.isOnArenaLevel()));
 	const bool dropItems = dropGold && deathReason == DeathReason::MonsterOrTrap;
 	const bool dropEar = dropGold && deathReason == DeathReason::Player;
