@@ -820,6 +820,8 @@ void ShowProgress(interface_mode uMsg)
 }
 
 #ifdef __DREAMCAST__
+void DcPrintSpeechState(SfxID nSFX);
+
 namespace dc {
 
 void TestGotoLevel(int level)
@@ -938,6 +940,48 @@ void TestToughHero(int spellSet)
 		}
 		CalcPlrInv(player, true);
 		std::printf("GEAR on, graphic %d\n", player._pgfxnum);
+		return;
+	}
+	// (-108: the Lazarus quest as it stands when the red portal is open, and the hero goes through it)
+	if (spellSet == -108) {
+		Quests[Q_BETRAYER]._qactive = QUEST_ACTIVE;
+		Quests[Q_BETRAYER]._qvar1 = 3;
+		setlvltype = Quests[Q_BETRAYER]._qlvltype;
+		StartNewLvl(*MyPlayer, WM_DIABSETLVL, SL_VILEBETRAYER);
+		return;
+	}
+	// (-109: in Lazarus' chamber the hero stands on the last circle with its books read: the circle sends him on)
+	if (spellSet == -109) {
+		Player &player = *MyPlayer;
+		const Point to { 35, 36 };
+		for (int i = 0; i < ActiveObjectCount; i++) {
+			Object &object = Objects[ActiveObjects[i]];
+			if (object.position == to)
+				object._oVar5 = 3;
+		}
+		dPlayer[player.position.tile.x][player.position.tile.y] = 0;
+		PlrClrTrans(player.position.tile);
+		player.position.tile = to;
+		player.position.future = to;
+		player.position.old = to;
+		PlrDoTrans(to);
+		player.occupyTile(to, false);
+		ChangeLightXY(player.lightId, to);
+		ChangeVisionXY(player.getId(), to);
+		ViewPosition = to;
+		return;
+	}
+	// (-110: where the Lazarus talk stands)
+	if (spellSet == -110) {
+		const Monster *lazarus = FindUniqueMonster(UniqueMonsterType::Lazarus);
+		std::printf("LAZ qvar1 %d hero %d,%d greeting playing %d qtext %d",
+		    static_cast<int>(Quests[Q_BETRAYER]._qvar1), MyPlayer->position.tile.x, MyPlayer->position.tile.y,
+		    effect_is_playing(SfxID::LazarusGreeting) ? 1 : 0, qtextflag ? 1 : 0);
+		if (lazarus != nullptr)
+			std::printf(" goal %d mode %d talk %d hp %d at %d,%d", static_cast<int>(lazarus->goal), static_cast<int>(lazarus->mode),
+			    static_cast<int>(lazarus->talkMsg), lazarus->hitPoints >> 6, lazarus->position.tile.x, lazarus->position.tile.y);
+		std::printf("\n");
+		DcPrintSpeechState(SfxID::LazarusGreeting);
 		return;
 	}
 	// (-2 to -9: the hero stands at one of 8 arches spread over the level, see-through as he

@@ -253,6 +253,11 @@ struct SfxLoadRequest {
 	uint32_t streamSerial = 0;
 	char path[120] = {};
 	bool stream = false;
+	/**
+	 * A speech line (StreamPlay asked), whether or not its file is read as a stream: this build
+	 * reads none as a stream, and the speech rules below went by `stream`, so they never applied.
+	 */
+	bool speech = false;
 	int volume = 0;
 	int pan = 0;
 	int userVolume = 0;
@@ -321,7 +326,7 @@ void *SfxLoadThread(void *)
 				std::memcpy(path, oldest->path, sizeof(path));
 				stream = oldest->stream;
 				// a speech line that another has replaced meanwhile is not worth the drive's time
-				wanted = !stream || oldest->streamSerial == WantedStreamSerial;
+				wanted = !oldest->speech || oldest->streamSerial == WantedStreamSerial;
 			}
 		}
 		mutex_unlock(&SfxLoadMutex);
@@ -375,29 +380,31 @@ bool LoadsInBackground()
 	return gbRunGame && !BackgroundLoadsPaused && *GetOptions().Dreamcast.backgroundSounds;
 }
 
-void RequestSfxLoad(TSFX *sfx, bool stream, int volume, int pan, int userVolume)
+/** Whether the sound is now on its way (false: it is not played this time). */
+bool RequestSfxLoad(TSFX *sfx, bool stream, int volume, int pan, int userVolume)
 {
 	MarkSfxUsed(sfx);
 	const size_t index = GetSfxIndex(sfx);
 	if (index < SfxLoadRetryAfterMs.size() && SDL_GetTicks() < SfxLoadRetryAfterMs[index])
-		return;
+		return false;
 	StartSfxLoadThread();
 	if (SfxLoadThreadHandle == nullptr)
-		return;
+		return false;
 	const bool speech = (sfx->bFlags & sfx_STREAM) != 0;
 	EvictLeastRecentlyUsedSounds(sfx, speech, speech ? DreamcastMaxLoadedSpeech : DreamcastMaxLoadedEffects - 1);
 	if (sfx->pszName.size() >= sizeof(SfxLoadRequest::path))
-		return;
+		return false;
 	mutex_lock(&SfxLoadMutex);
 	bool queued = false;
 	SfxLoadRequest *freeSlot = nullptr;
 	for (SfxLoadRequest &request : SfxLoadQueue) {
 		if (request.id == 0)
 			freeSlot = &request;
-		else if (request.index == index && request.tableSerial == SfxTableSerial && (!stream || request.streamSerial == WantedStreamSerial))
+		else if (request.index == index && request.tableSerial == SfxTableSerial && (!speech || request.streamSerial == WantedStreamSerial))
 			queued = true;
 	}
 	// (a full table: the sound is not played this time)
+	const bool onItsWay = queued || freeSlot != nullptr;
 	if (freeSlot == nullptr)
 		queued = true;
 	if (!queued) {
@@ -410,6 +417,7 @@ void RequestSfxLoad(TSFX *sfx, bool stream, int volume, int pan, int userVolume)
 		request.streamSerial = WantedStreamSerial;
 		std::memcpy(request.path, sfx->pszName.c_str(), sfx->pszName.size() + 1);
 		request.stream = stream;
+		request.speech = speech;
 		request.volume = volume;
 		request.pan = pan;
 		request.userVolume = userVolume;
@@ -418,6 +426,7 @@ void RequestSfxLoad(TSFX *sfx, bool stream, int volume, int pan, int userVolume)
 	mutex_unlock(&SfxLoadMutex);
 	if (!queued)
 		sem_signal(&SfxLoadWake);
+	return onItsWay;
 }
 
 /** Once a frame: takes over what the thread has loaded and plays what is still wanted. */
@@ -442,21 +451,21 @@ void FinishBackgroundLoads()
 		if (done.tableSerial != SfxTableSerial || done.index >= sgSFX.size())
 			continue;
 		TSFX &sfx = sgSFX[done.index];
-		const bool latestSpeech = done.stream && done.streamSerial == WantedStreamSerial;
+		const bool latestSpeech = done.speech && done.streamSerial == WantedStreamSerial;
 		if (latestSpeech)
 			PendingStreamSfx = nullptr;
 		if (done.result == nullptr) {
-			if (done.index < SfxLoadRetryAfterMs.size() && (!done.stream || latestSpeech))
+			if (done.index < SfxLoadRetryAfterMs.size() && (!done.speech || latestSpeech))
 				SfxLoadRetryAfterMs[done.index] = SDL_GetTicks() + DreamcastMissingLoadRetryMs;
 			continue;
 		}
-		if (sfx.pSnd != nullptr || (done.stream && !latestSpeech))
+		if (sfx.pSnd != nullptr || (done.speech && !latestSpeech))
 			continue;
 		sfx.pSnd = std::move(done.result);
 		SfxBackgroundLoads++;
 		if (!sfx.pSnd->DSB.IsLoaded())
 			continue;
-		if (done.stream) {
+		if (done.speech) {
 			sfx.pSnd->DSB.PlayWithVolumeAndPan(done.volume, sound_get_or_set_sound_volume(1), done.pan);
 			sgpStreamSFX = &sfx;
 		} else if (SDL_GetTicks() - done.requestedMs <= LateEffectMs && gbSoundOn) {
@@ -488,8 +497,8 @@ void StreamPlay(TSFX *pSFX, int lVolume, int lPan)
 #ifdef __DREAMCAST__
 		if (pSFX->pSnd == nullptr && LoadsInBackground()) {
 			// (stream_stop above has already made every earlier request stale)
-			PendingStreamSfx = pSFX;
-			RequestSfxLoad(pSFX, AllowStreaming, lVolume, lPan, 0);
+			// (a line that could not be asked for is not on its way: what waits for its end would wait for ever)
+			PendingStreamSfx = RequestSfxLoad(pSFX, AllowStreaming, lVolume, lPan, 0) ? pSFX : nullptr;
 			return;
 		}
 		if (!LoadSfxForPlayback(pSFX, AllowStreaming))
@@ -731,6 +740,25 @@ bool effect_is_playing(SfxID nSFX)
 
 	return false;
 }
+
+#ifdef __DREAMCAST__
+/** Test runs: where a speech line stands. */
+void DcPrintSpeechState(SfxID nSFX)
+{
+	TSFX *sfx = &sgSFX[static_cast<int16_t>(nSFX)];
+	std::printf("SPEECH pending %d loaded %d playing %d current %d wanted serial %u ticks %u\n",
+	    sfx == PendingStreamSfx ? 1 : 0, sfx->pSnd != nullptr ? 1 : 0,
+	    sfx->pSnd != nullptr && sfx->pSnd->isPlaying() ? 1 : 0, sfx == sgpStreamSFX ? 1 : 0,
+	    static_cast<unsigned>(WantedStreamSerial), static_cast<unsigned>(SDL_GetTicks()));
+	mutex_lock(&SfxLoadMutex);
+	for (const SfxLoadRequest &request : SfxLoadQueue) {
+		if (request.id != 0)
+			std::printf("SPEECH queue id %u index %u taken %d finished %d stream %d serial %u\n", static_cast<unsigned>(request.id),
+			    static_cast<unsigned>(request.index), request.taken ? 1 : 0, request.finished ? 1 : 0, request.stream ? 1 : 0, static_cast<unsigned>(request.streamSerial));
+	}
+	mutex_unlock(&SfxLoadMutex);
+}
+#endif
 
 void stream_stop()
 {
