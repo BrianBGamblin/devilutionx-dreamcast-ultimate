@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 
 #include "automap.h"
 #include "utils/palette_blending.hpp"
@@ -29,6 +30,8 @@ uint32_t *MapPixels = nullptr;
 unsigned NumMapPixels = 0;
 bool MapRecording = false;
 bool MapPixelsOverflowed = false;
+/** The pixels are in rows, left to right: see SortMapPixels. */
+bool MapPixelsInRows = false;
 Point MapOrigin;
 #endif
 
@@ -203,15 +206,64 @@ bool MapRecordBegin(Point origin)
 		MapPixels = static_cast<uint32_t *>(std::malloc(MaxMapPixels * sizeof(uint32_t)));
 	NumMapPixels = 0;
 	MapPixelsOverflowed = false;
+	MapPixelsInRows = false;
 	MapOrigin = origin;
 	MapRecording = MapPixels != nullptr;
 	return MapRecording;
+}
+
+/**
+ * Puts the remembered pixels in rows, left to right within a row, and where one place was
+ * drawn more than once keeps the order they were drawn in (so the last one wins, as on the
+ * screen). In the order they were drawn, MapReplay did its whole work for every single pixel,
+ * all over the picture: 3.7 ms a frame for a level seen whole, the largest part of what the
+ * map cost. In rows, neighbours are drawn as one stretch.
+ * Two passes of a counting sort, through a second table that is given back at once. Without
+ * memory for that the pixels stay as they are and MapReplay takes the slow way.
+ */
+void SortMapPixels()
+{
+	MapPixelsInRows = false;
+	if (NumMapPixels == 0) {
+		MapPixelsInRows = true;
+		return;
+	}
+	auto *other = static_cast<uint32_t *>(std::malloc(NumMapPixels * sizeof(uint32_t)));
+	if (other == nullptr)
+		return;
+	static uint16_t count[4096 + 1];
+	const auto pass = [](const uint32_t *from, uint32_t *to, unsigned number, unsigned shift) {
+		std::memset(count, 0, sizeof(count));
+		for (unsigned i = 0; i < number; i++)
+			count[((from[i] >> shift) & 0xFFF) + 1]++;
+		for (unsigned i = 1; i <= 4096; i++)
+			count[i] = static_cast<uint16_t>(count[i] + count[i - 1]);
+		for (unsigned i = 0; i < number; i++)
+			to[count[(from[i] >> shift) & 0xFFF]++] = from[i];
+	};
+	pass(MapPixels, other, NumMapPixels, 0);
+	pass(other, MapPixels, NumMapPixels, 12);
+	std::free(other);
+	// A place drawn more than once: only the last one shows. (Not for the see-through map,
+	// where each one is mixed with what is under it, so all of them count.)
+	if (GetAutomapType() != AutomapType::Transparent) {
+		unsigned kept = 0;
+		for (unsigned i = 0; i < NumMapPixels; i++) {
+			if (i + 1 < NumMapPixels && ((MapPixels[i] ^ MapPixels[i + 1]) & 0xFFFFFF) == 0)
+				continue;
+			MapPixels[kept++] = MapPixels[i];
+		}
+		NumMapPixels = kept;
+	}
+	MapPixelsInRows = true;
 }
 
 bool MapRecordEnd()
 {
 	const bool complete = MapRecording && !MapPixelsOverflowed;
 	MapRecording = false;
+	if (complete)
+		SortMapPixels();
 	return complete;
 }
 
@@ -243,6 +295,58 @@ void MapReplay(const Surface &out, Point origin)
 	const int markX = out.region.x + left;
 	const int markY = out.region.y + top;
 	const bool marking = dc::ChipMarkOn;
+	if (MapPixelsInRows) {
+		// A row at a time: its place in the picture is worked out once, and each of its pixels
+		// is one test and one byte. The squares for the chip are the ones between the row's
+		// first and last pixel on the picture.
+		const uint32_t *const end = pixel + NumMapPixels;
+		while (pixel != end) {
+			const uint32_t row = *pixel & 0xFFF000;
+			const unsigned y = static_cast<unsigned>(baseY + static_cast<int>(row >> 12));
+			if (y >= height) {
+				do {
+					pixel++;
+				} while (pixel != end && (*pixel & 0xFFF000) == row);
+				continue;
+			}
+			uint8_t *const target = corner + static_cast<int>(y) * pitch;
+			unsigned first = width;
+			unsigned last = 0;
+			if (seeThrough) {
+				do {
+					const uint32_t word = *pixel++;
+					const unsigned x = static_cast<unsigned>(baseX + static_cast<int>(word & 0xFFF));
+					if (x < width) {
+						target[x] = paletteTransparencyLookup[word >> 24][target[x]];
+						if (first == width)
+							first = x;
+						last = x;
+					}
+				} while (pixel != end && (*pixel & 0xFFF000) == row);
+			} else {
+				do {
+					const uint32_t word = *pixel++;
+					const unsigned x = static_cast<unsigned>(baseX + static_cast<int>(word & 0xFFF));
+					if (x < width) {
+						target[x] = static_cast<uint8_t>(word >> 24);
+						if (first == width)
+							first = x;
+						last = x;
+					}
+				} while (pixel != end && (*pixel & 0xFFF000) == row);
+			}
+			if (marking && first != width) {
+				const unsigned sy = static_cast<unsigned>(markY + static_cast<int>(y));
+				if (sy < 480) {
+					const int firstSquare = std::max(markX + static_cast<int>(first), 0) >> 5;
+					const int lastSquare = std::min(markX + static_cast<int>(last), 639) >> 5;
+					if (firstSquare <= lastSquare)
+						dc::ChipTouched[sy >> 5] |= (0xFFFFFFFFU >> (31 - (lastSquare - firstSquare))) << firstSquare;
+				}
+			}
+		}
+		return;
+	}
 	for (const uint32_t *end = pixel + NumMapPixels; pixel != end; pixel++) {
 		const unsigned x = static_cast<unsigned>(baseX + static_cast<int>(*pixel & 0xFFF));
 		const unsigned y = static_cast<unsigned>(baseY + static_cast<int>((*pixel >> 12) & 0xFFF));
