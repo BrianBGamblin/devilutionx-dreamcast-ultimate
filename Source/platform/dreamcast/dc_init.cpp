@@ -14,7 +14,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <dc/maple.h>
+#include <cstring>
 #include <dc/maple/vmu.h>
+#include <dc/vmufs.h>
+#include <kos/fs.h>
 #include <kos.h>
 
 // KOS asserts print no registers. Report where the current thread was plus the code addresses on
@@ -226,17 +229,94 @@ void *GameThread = nullptr;
 static bool g_vmuAvailable = false;
 static char g_vmuPath[32] = "/vmu/a1/";
 
+static VmuCard g_vmuCard = { 0, 1 };
+
+int ListVmuCards(VmuCard *cards, int max)
+{
+	int count = 0;
+	for (int i = 0; count < max; i++) {
+		const maple_device_t *vmu = maple_enum_type(i, MAPLE_FUNC_MEMCARD);
+		if (vmu == nullptr)
+			break;
+		cards[count++] = { vmu->port, vmu->unit };
+	}
+	return count;
+}
+
+VmuCard CurrentVmuCard()
+{
+	return g_vmuCard;
+}
+
+bool UseVmuCard(VmuCard card)
+{
+	const maple_device_t *vmu = maple_enum_dev(card.port, card.unit);
+	if (vmu == nullptr || (vmu->info.functions & MAPLE_FUNC_MEMCARD) == 0)
+		return false;
+	g_vmuCard = card;
+	snprintf(g_vmuPath, sizeof(g_vmuPath), "/vmu/%c%d/", 'a' + card.port, card.unit);
+	g_vmuAvailable = true;
+	return true;
+}
+
+int VmuFreeBlocks()
+{
+	return g_vmuAvailable ? VmuFreeBlocksOf(g_vmuCard) : 0;
+}
+
+int VmuFreeBlocksOf(VmuCard card)
+{
+	maple_device_t *vmu = maple_enum_dev(card.port, card.unit);
+	if (vmu == nullptr || (vmu->info.functions & MAPLE_FUNC_MEMCARD) == 0)
+		return 0;
+	const int blocks = vmufs_free_blocks(vmu);
+	return blocks > 0 ? blocks : 0;
+}
+
+/** What a card holds of ours: 2 the settings file (the card chosen for the game), 1 a save, 0 nothing. */
+static int VmuCardHolds(VmuCard card)
+{
+	char dir[16];
+	snprintf(dir, sizeof(dir), "/vmu/%c%d", 'a' + card.port, card.unit);
+	const file_t fd = fs_open(dir, O_RDONLY | O_DIR);
+	if (fd == FILEHND_INVALID)
+		return 0;
+	int holds = 0;
+	while (const dirent_t *entry = fs_readdir(fd)) {
+		if (strcmp(entry->name, VmuSettingsFile) == 0) {
+			holds = 2;
+			break;
+		}
+		if (strncmp(entry->name, "dvx_", 4) == 0)
+			holds = 1;
+	}
+	fs_close(fd);
+	return holds;
+}
+
+/**
+ * The card the game uses: the one that holds its settings (a card kept for the game is found
+ * in whatever slot it is, whatever else is plugged in), else the first with a save of ours,
+ * else the first card. The Memory Card setting moves the settings file, and so this choice.
+ */
 static bool CheckVmuAvailable()
 {
-	maple_device_t *vmu = maple_enum_type(0, MAPLE_FUNC_MEMCARD);
-	if (vmu) {
-		snprintf(g_vmuPath, sizeof(g_vmuPath), "/vmu/%c%d/",
-		    'a' + vmu->port, vmu->unit);
-		g_vmuAvailable = true;
-		return true;
-	}
+	VmuCard cards[8];
+	const int count = ListVmuCards(cards, 8);
 	g_vmuAvailable = false;
-	return false;
+	if (count == 0)
+		return false;
+	int best = 0;
+	int bestHolds = -1;
+	for (int i = 0; i < count; i++) {
+		const int holds = count > 1 ? VmuCardHolds(cards[i]) : 0;
+		if (holds > bestHolds) {
+			best = i;
+			bestHolds = holds;
+		}
+	}
+	printf("MEMCARD %d found, using port %c slot %d\n", count, 'A' + cards[best].port, cards[best].unit);
+	return UseVmuCard(cards[best]);
 }
 
 bool IsVmuAvailable()

@@ -875,6 +875,27 @@ enum class DcFlickerFilter : uint8_t {
 	PanelAndMenusStrong,
 };
 
+/**
+ * The memory card the saves and settings are on: a list of the cards plugged in. Not a value in
+ * the settings file: the card that holds the settings file is the one in use, and choosing
+ * another moves that file there (options.cpp).
+ */
+class OptionEntryMemoryCard : public OptionEntryListBase {
+public:
+	OptionEntryMemoryCard();
+
+	void LoadFromIni(std::string_view category) override;
+	void SaveToIni(std::string_view category) const override;
+
+	[[nodiscard]] size_t GetListSize() const override;
+	[[nodiscard]] std::string_view GetListDescription(size_t index) const override;
+	[[nodiscard]] size_t GetActiveListIndex() const override;
+	void SetActiveListIndex(size_t index) override;
+
+private:
+	mutable std::string descriptions_[8];
+};
+
 struct DreamcastOptions : OptionCategoryBase {
 	DreamcastOptions();
 	std::vector<OptionEntryBase *> GetEntries() override;
@@ -905,6 +926,8 @@ struct DreamcastOptions : OptionCategoryBase {
 	OptionEntryInt<int> soundLevel;
 	/** Life and mana bars on the memory card's screen. */
 	OptionEntryBoolean vmuScreen;
+	/** Which memory card the saves and settings are on. */
+	OptionEntryMemoryCard memoryCard;
 	/** Sounds and death animations in spare video memory (dc_vram_heap.hpp). Next start. */
 	OptionEntryBoolean videoMemory;
 	/** Tear-free picture through three frame buffers (dc_video.cpp). Next start. */

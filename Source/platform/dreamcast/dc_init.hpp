@@ -42,6 +42,27 @@ bool IsVmuAvailable();
  */
 const char *GetVmuPath();
 
+/** A memory card in a controller: port 0 to 3 (A to D), slot 1 or 2. */
+struct VmuCard {
+	int port;
+	int unit;
+};
+/** The memory cards plugged in now, in the order of the ports. Returns how many (at most `max`). */
+int ListVmuCards(VmuCard *cards, int max);
+/** The card the saves and settings are on (IsVmuAvailable() false: none). */
+VmuCard CurrentVmuCard();
+/**
+ * Saves and settings go to this card from now on. False, and nothing changes, if no card is
+ * there. The caller drops what the save store holds of the old card (SaveStoreCardChanged).
+ */
+bool UseVmuCard(VmuCard card);
+/** Blocks free on the card in use (0 without one). */
+int VmuFreeBlocks();
+/** Blocks free on a card (0 if it is not there). */
+int VmuFreeBlocksOf(VmuCard card);
+/** Name of the settings file on a card: the card that holds it is the one the game uses. */
+constexpr const char *VmuSettingsFile = "dvx_cfg.he";
+
 /**
  * Fallbacks chosen by holding a button on controller A while the game starts, for finding out
  * on a real console which of the hardware tricks misbehaves:

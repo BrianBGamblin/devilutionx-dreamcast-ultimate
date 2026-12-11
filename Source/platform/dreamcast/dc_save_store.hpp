@@ -55,6 +55,12 @@ void SaveStoreCompact();
  */
 std::string SaveStoreTakeProblem();
 
+/**
+ * Another memory card is in use (dc_init.hpp, UseVmuCard): everything held of the old one is
+ * dropped, to be read from the new one when next asked for. Not during a game.
+ */
+void SaveStoreCardChanged();
+
 /** Test hook: pretend the card has at most this many blocks available (negative = no limit). */
 void SaveStoreTestLimitBlocks(int blocks);
 

@@ -971,6 +971,16 @@ void TestToughHero(int spellSet)
 		ViewPosition = to;
 		return;
 	}
+	// (-111: the Memory Card setting moves on to the next card in its list)
+	if (spellSet == -111) {
+		auto &card = GetOptions().Dreamcast.memoryCard;
+		const size_t size = card.GetListSize();
+		std::printf("MEMCARD list of %u, active %u\n", static_cast<unsigned>(size), static_cast<unsigned>(card.GetActiveListIndex()));
+		if (size > 0)
+			card.SetActiveListIndex((card.GetActiveListIndex() + 1) % size);
+		std::printf("MEMCARD now active %u: %s\n", static_cast<unsigned>(card.GetActiveListIndex()), std::string(card.GetListDescription(card.GetActiveListIndex())).c_str());
+		return;
+	}
 	// (-110: where the Lazarus talk stands)
 	if (spellSet == -110) {
 		const Monster *lazarus = FindUniqueMonster(UniqueMonsterType::Lazarus);

@@ -277,10 +277,10 @@ void ShowStartupReport(const VideoMemoryTest &test, bool wait)
 	ScreenReportLine("Heap in video memory: %s", DisableVramHeap ? "OFF" : "on");
 	ScreenReportLine("Page flipping:        %s", DisablePageFlip ? "OFF" : "on");
 	ScreenReportLine("Display: %s", (vid_mode->flags & VID_INTERLACE) != 0 ? "interlaced (TV cable)" : "progressive (VGA)");
-	if (maple_device_t *card = maple_enum_type(0, MAPLE_FUNC_MEMCARD); card != nullptr)
-		ScreenReportLine("Memory card: %d of 200 blocks free", vmufs_free_blocks(card));
+	if (IsVmuAvailable())
+		ScreenReportLine("Memory card: port %c slot %d, %d of 200 blocks free", 'A' + CurrentVmuCard().port, CurrentVmuCard().unit, VmuFreeBlocks());
 	else
-		ScreenReportLine("Memory card: none in controller A");
+		ScreenReportLine("Memory card: none");
 	ScreenReportLine(" ");
 	ScreenReportLine("At start-up hold: X = no video-memory heap");
 	ScreenReportLine("  Y = no page flipping, B = this report");

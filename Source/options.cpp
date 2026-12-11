@@ -52,6 +52,9 @@
 #ifdef __DREAMCAST__
 #include <memory>
 
+#include <kos/fs.h>
+
+#include "platform/dreamcast/dc_init.hpp"
 #include "platform/dreamcast/dc_save_store.hpp"
 #endif
 
@@ -842,6 +845,7 @@ DreamcastOptions::DreamcastOptions()
     , rumble("Rumble", OptionEntryFlags::None, N_("Rumble"), N_("A Jump Pack shakes when your hero is hurt."), true)
     , soundLevel("Sound Level", OptionEntryFlags::None, N_("Console Sound Level"), N_("Turn down (in dB) if the music crackles or distorts on your television or sound system: some setups distort the loudest music at full level. Turn the television up to make up for it."), -6, { 0, -3, -6, -9, -12 })
     , vmuScreen("VMU Screen", OptionEntryFlags::None, N_("VMU Screen"), N_("Shows your life and mana on the memory card's screen."), true)
+    , memoryCard()
     , videoMemory("Video Memory", OptionEntryFlags::CantChangeInGame, N_("Use Video Memory"), N_("Keeps sounds and death animations in spare video memory. Turn off only if sounds or corpses look or sound wrong; deep levels will then run out of memory. Takes effect at the next start."), true)
     , pageFlipping("Page Flipping", OptionEntryFlags::CantChangeInGame, N_("Page Flipping"), N_("Draws without tearing. Turn off only if the picture is wrong. Takes effect at the next start."), true)
     , backgroundSounds("Background Sounds", OptionEntryFlags::None, N_("Background Sounds"), N_("A sound heard for the first time loads while the game goes on, and plays a moment late. Off: the game waits for it, as earlier discs did."), true)
@@ -860,6 +864,100 @@ DreamcastOptions::DreamcastOptions()
     , steady30("Steady 30 FPS", OptionEntryFlags::Invisible, N_("Steady 30 FPS"), N_("Shows every frame for the same length of time, 30 a second, instead of as many as the console manages. Smoother when it cannot hold 60. Needs Page Flipping."), false)
 {
 }
+OptionEntryMemoryCard::OptionEntryMemoryCard()
+    : OptionEntryListBase("Memory Card", OptionEntryFlags::CantChangeInGame, N_("Memory Card"), N_("The card your heroes are saved on. A full game takes most of a card, so one kept for this game is best. Heroes stay on the card they were saved on."))
+{
+}
+
+void OptionEntryMemoryCard::LoadFromIni(std::string_view category)
+{
+	// (not a value in the file: the card that holds the file is the one in use)
+}
+
+void OptionEntryMemoryCard::SaveToIni(std::string_view category) const
+{
+}
+
+size_t OptionEntryMemoryCard::GetListSize() const
+{
+	dc::VmuCard cards[8];
+	// (without a card in use the list starts with "None")
+	return static_cast<size_t>(dc::ListVmuCards(cards, 8)) + (dc::IsVmuAvailable() ? 0 : 1);
+}
+
+std::string_view OptionEntryMemoryCard::GetListDescription(size_t index) const
+{
+	if (!dc::IsVmuAvailable()) {
+		if (index == 0)
+			return _("None");
+		index--;
+	}
+	dc::VmuCard cards[8];
+	const size_t count = static_cast<size_t>(dc::ListVmuCards(cards, 8));
+	if (index >= count)
+		return _("None");
+	const char port[2] = { static_cast<char>('A' + cards[index].port), '\0' };
+	descriptions_[index] = fmt::format(fmt::runtime(_(/* TRANSLATORS: a memory card's place: the controller's port (A to D) and the slot in the controller (1 or 2) */ "Port {:s}, slot {:d}")), port, cards[index].unit);
+	return descriptions_[index];
+}
+
+size_t OptionEntryMemoryCard::GetActiveListIndex() const
+{
+	if (!dc::IsVmuAvailable())
+		return 0;
+	dc::VmuCard cards[8];
+	const int count = dc::ListVmuCards(cards, 8);
+	const dc::VmuCard current = dc::CurrentVmuCard();
+	for (int i = 0; i < count; i++) {
+		if (cards[i].port == current.port && cards[i].unit == current.unit)
+			return static_cast<size_t>(i);
+	}
+	return 0;
+}
+
+void OptionEntryMemoryCard::SetActiveListIndex(size_t index)
+{
+	const bool hadCard = dc::IsVmuAvailable();
+	if (!hadCard) {
+		if (index == 0)
+			return;
+		index--;
+	}
+	dc::VmuCard cards[8];
+	const size_t count = static_cast<size_t>(dc::ListVmuCards(cards, 8));
+	if (index >= count || !ini.has_value())
+		return;
+	const dc::VmuCard old = dc::CurrentVmuCard();
+	const dc::VmuCard chosen = cards[index];
+	if (hadCard && chosen.port == old.port && chosen.unit == old.unit)
+		return;
+	if (!dc::UseVmuCard(chosen))
+		return;
+	dc::SaveStoreCardChanged();
+	// The settings go to the chosen card first: the card that holds them is the one the game
+	// uses from the next start on. Only then are they taken off the old card. Without room for
+	// them (6 blocks) everything stays as it was.
+	std::string contents = ini->serialize();
+	const bool written = dc::SaveStoreWrite(DreamcastSettingsArchive, "ini", reinterpret_cast<const std::byte *>(contents.data()), contents.size())
+	    && dc::SaveStoreCommit(DreamcastSettingsArchive);
+	std::printf("MEMCARD setting: port %c slot %d %s\n", 'A' + chosen.port, chosen.unit, written ? "in use" : "has no room for the settings");
+	if (!written) {
+		dc::SaveStoreCardChanged();
+		if (!hadCard || !dc::UseVmuCard(old))
+			DreamcastSettingsOnCard.clear();
+		return;
+	}
+	DreamcastSettingsOnCard = std::move(contents);
+	ini->markAsUnchanged();
+	if (hadCard) {
+		char path[32];
+		std::snprintf(path, sizeof(path), "/vmu/%c%d/%s", 'a' + old.port, old.unit, dc::VmuSettingsFile);
+		fs_unlink(path);
+		std::printf("MEMCARD setting: port %c slot %d now has %d blocks free\n", 'A' + old.port, old.unit, dc::VmuFreeBlocksOf(old));
+	}
+	NotifyValueChanged();
+}
+
 std::vector<OptionEntryBase *> DreamcastOptions::GetEntries()
 {
 	return {
@@ -878,6 +976,7 @@ std::vector<OptionEntryBase *> DreamcastOptions::GetEntries()
 		&rumble,
 		&soundLevel,
 		&vmuScreen,
+		&memoryCard,
 		&videoMemory,
 		&pageFlipping,
 		&backgroundSounds,

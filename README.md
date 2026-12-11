@@ -80,7 +80,10 @@ open for anyone to fix, extend or take further.
   to fit in memory.
 - **Memory:** the game is fitted into the console's 16 MB. Recoloured monsters share one set of
   sprites, and frames go straight to video memory through the CPU's store queues.
-- **VMU:** saves and settings go to the memory card, compressed so a whole game fits.
+- **VMU:** saves and settings go to the memory card, compressed so a whole game fits. A full
+  game takes most of one card (up to about 170 of its 200 blocks), so a card kept just for this
+  game is best. With more than one card plugged in, **Settings > Dreamcast > Memory Card** picks
+  the one to use; the game remembers it, in whichever slot the card is.
 - **Restored:** the intro videos, the stash and the extra Hellfire content that earlier ports
   left out.
 

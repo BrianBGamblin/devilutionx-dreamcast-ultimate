@@ -12548,6 +12548,16 @@ msgstr "Pantalla de la VMU"
 msgid "Shows your life and mana on the memory card's screen."
 msgstr "Muestra tu vida y tu maná en la pantalla de la tarjeta de memoria."
 
+msgid "Memory Card"
+msgstr "Tarjeta de memoria"
+
+msgid "The card your heroes are saved on. A full game takes most of a card, so one kept for this game is best. Heroes stay on the card they were saved on."
+msgstr "La tarjeta donde se guardan tus héroes. Una partida completa ocupa casi toda una tarjeta: lo mejor es una solo para este juego. Los héroes se quedan en la tarjeta donde se guardaron."
+
+#. TRANSLATORS: a memory card's place: the controller's port (A to D) and the slot in the controller (1 or 2)
+msgid "Port {:s}, slot {:d}"
+msgstr "Puerto {:s}, ranura {:d}"
+
 msgid "Use Video Memory"
 msgstr "Usar memoria de vídeo"
 

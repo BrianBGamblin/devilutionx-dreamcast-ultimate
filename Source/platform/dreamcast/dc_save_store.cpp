@@ -259,11 +259,7 @@ size_t BlocksOnCard(const std::string &fileName)
 
 size_t FreeBlocksOnCard()
 {
-	maple_device_t *vmu = maple_enum_type(0, MAPLE_FUNC_MEMCARD);
-	if (vmu == nullptr)
-		return 0;
-	const int freeBlocks = vmufs_free_blocks(vmu);
-	return freeBlocks > 0 ? static_cast<size_t>(freeBlocks) : 0;
+	return static_cast<size_t>(VmuFreeBlocks());
 }
 
 /** Free blocks on the card, counting the blocks the file being replaced gives back. */
@@ -586,6 +582,16 @@ std::string SaveStoreTakeProblem()
 	}
 	LevelsLeftOut.clear();
 	return result;
+}
+
+void SaveStoreCardChanged()
+{
+	Archives.clear();
+	Archives.shrink_to_fit();
+	CardDirectory.clear();
+	CardDirectoryKnown = false;
+	LastProblem.clear();
+	LevelsLeftOut.clear();
 }
 
 void SaveStoreTestLimitBlocks(int blocks)
