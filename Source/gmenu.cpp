@@ -229,6 +229,7 @@ void gmenu_set_items(TMenuItem *pItem, void (*gmFunc)())
 {
 	PauseMode = 0;
 	isDraggingSlider = false;
+	const bool menuWasOpen = sgpCurrentMenu != nullptr;
 	sgpCurrentMenu = pItem;
 	gmenu_current_option = gmFunc;
 	if (gmenu_current_option != nullptr) {
@@ -243,6 +244,15 @@ void gmenu_set_items(TMenuItem *pItem, void (*gmFunc)())
 	// BUGFIX: OOB access when sgCurrentMenuIdx is 0; should be set to NULL instead. (fixed)
 	sgpCurrItem = sgCurrentMenuIdx > 0 ? &sgpCurrentMenu[sgCurrentMenuIdx - 1] : nullptr;
 	GmenuUpDown(true);
+#ifdef __DREAMCAST__
+	// Settings are saved when a menu closes, not whenever "close the menu" is called with none
+	// open: a hero's death and its Resurrect both do that (every one of them in local co-op), and
+	// a save that has something new to write holds the game for seconds while the card is written.
+	if (!menuWasOpen)
+		return;
+#else
+	(void)menuWasOpen;
+#endif
 	if (sgpCurrentMenu == nullptr && !demo::IsRunning()) {
 		SaveOptions();
 	}

@@ -8,6 +8,7 @@
 #include <SDL.h>
 #endif
 
+#include "control/control.hpp"
 #include "controls/control_mode.hpp"
 #include "controls/controller_motion.h"
 #ifndef USE_SDL1
@@ -191,6 +192,27 @@ bool GetGameAction(const SDL_Event &event, ControllerButtonEvent ctrlEvent, Game
 
 	if (PadMenuNavigatorActive || PadHotspellMenuActive)
 		return false;
+
+	// A gold amount box is open (drop from a pile, withdraw from the stash). A pad cannot type the
+	// amount: the d-pad counts it (GoldAmountMove), the two action buttons take it, the cancel
+	// button closes the box, and no other button acts under it.
+	if ((DropGoldFlag || IsWithdrawGoldOpen) && !gmenu_is_active() && ctrlEvent.button != ControllerButton_NONE
+	    && IsNoneOf(ctrlEvent.button, ControllerButton_BUTTON_DPAD_UP, ControllerButton_BUTTON_DPAD_DOWN, ControllerButton_BUTTON_DPAD_LEFT, ControllerButton_BUTTON_DPAD_RIGHT)) {
+		const PadmapperOptions::Action *bound = GetOptions().Padmapper.findAction(ctrlEvent.button, IsControllerButtonPressed);
+		if (bound != nullptr) {
+			// (called here, not sent as Enter and Escape: Escape closes the inventory as well)
+			const std::string_view name { bound->key };
+			const bool take = name == "PrimaryAction" || name == "SecondaryAction";
+			if (!ctrlEvent.up && (take || name == "CancelAction")) {
+				const SDL_Keycode key = take ? SDLK_RETURN : SDLK_ESCAPE;
+				if (DropGoldFlag)
+					control_drop_gold(key);
+				else
+					WithdrawGoldKeyPress(key);
+			}
+			return true;
+		}
+	}
 
 	SDL_Keycode translation = SDLK_UNKNOWN;
 

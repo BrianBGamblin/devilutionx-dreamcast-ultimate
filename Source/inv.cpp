@@ -2165,6 +2165,13 @@ bool UseInvItem(int cii)
 
 	CloseGoldDrop();
 
+	// With a pad a Resurrect scroll goes to the nearest fallen hero: with nobody lying there it
+	// would be read for nothing.
+	if (item->isScrollOf(SpellID::Resurrect) && ControlMode != ControlTypes::KeyboardAndMouse && FindFallenHeroNearby() == nullptr) {
+		player.Say(HeroSpeech::ICantCastThatHere);
+		return true;
+	}
+
 	if (item->isScroll() && leveltype == DTYPE_TOWN && !GetSpellData(item->_iSpell).isAllowedInTown()) {
 		return true;
 	}

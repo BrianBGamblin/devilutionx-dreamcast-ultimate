@@ -78,6 +78,13 @@ enum class CoopAction : uint8_t {
 void CoopPerform(CoopAction action);
 
 /**
+ * The fallen hero nearest to MyPlayer on this level, for Resurrect cast with a pad; nullptr if
+ * nobody lies there. Searched by itself: the pad's aim follows the readied spell (a scroll used
+ * from the inventory is not that) and, in town, gives way to a towner standing near.
+ */
+const Player *FindFallenHeroNearby();
+
+/**
  * What a local co-op hero's B button would act on now, aimed as CoopPerform aims: the first line the
  * main panel's text box would show about it, and its colour (empty when there is nothing). The
  * caller has made that hero MyPlayer (LocalPlayerScope). Nothing of player 1's is disturbed.

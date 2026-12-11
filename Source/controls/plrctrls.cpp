@@ -1524,10 +1524,51 @@ void StoreMove(AxisDirection moveDir)
 		StoreDown();
 }
 
+/**
+ * The gold amount boxes (drop from a pile, withdraw from the stash) are typed into, and a pad has
+ * no digits: the d-pad counts instead. Up and down go by 1, right and left by 100. Held, a
+ * direction repeats, and up and down go by 10 after two seconds.
+ */
+void GoldAmountMove(AxisDirection moveDir)
+{
+	static AxisDirection held { AxisDirectionX_NONE, AxisDirectionY_NONE };
+	static uint32_t heldSince, lastStep, lastCall;
+	const uint32_t now = SDL_GetTicks();
+	// (called every frame while a box is open: a gap means the box was closed in between)
+	if (now - lastCall > 250)
+		held = { AxisDirectionX_NONE, AxisDirectionY_NONE };
+	lastCall = now;
+	if (moveDir.x != held.x || moveDir.y != held.y) {
+		held = moveDir;
+		heldSince = now;
+	} else if (now - heldSince < 400 || now - lastStep < (moveDir.y != AxisDirectionY_NONE ? 60U : 150U)) {
+		return;
+	}
+	lastStep = now;
+	int delta = 0;
+	if (moveDir.y == AxisDirectionY_UP)
+		delta = now - heldSince > 2000 ? 10 : 1;
+	else if (moveDir.y == AxisDirectionY_DOWN)
+		delta = now - heldSince > 2000 ? -10 : -1;
+	else if (moveDir.x == AxisDirectionX_RIGHT)
+		delta = 100;
+	else if (moveDir.x == AxisDirectionX_LEFT)
+		delta = -100;
+	if (delta == 0)
+		return;
+	if (DropGoldFlag)
+		GoldDropPadAdjust(delta);
+	else
+		GoldWithdrawPadAdjust(delta);
+}
+
 using HandleLeftStickOrDPadFn = void (*)(devilution::AxisDirection);
 
 HandleLeftStickOrDPadFn GetLeftStickOrDPadGameUIHandler()
 {
+	if (DropGoldFlag || IsWithdrawGoldOpen) {
+		return &GoldAmountMove;
+	}
 	if (SpellSelectFlag) {
 		return &HotSpellMove;
 	}
@@ -1771,6 +1812,26 @@ void CoopWalkInDir(Player &player, AxisDirection dir)
 	WalkInDir(player, dir);
 }
 
+const Player *FindFallenHeroNearby()
+{
+	const Player *found = nullptr;
+	int best = 0;
+	for (const Player &player : Players) {
+		if (&player == MyPlayer || !player.plractive || !player.isOnActiveLevel() || player._pLvlChanging || !player.hasNoLife())
+			continue;
+		// (a body is where the tile's DeadPlayer flag says: a hero who walked over it took its
+		// place in dPlayer)
+		if (!TileContainsDeadPlayer(player.position.tile) || (leveltype != DTYPE_TOWN && !IsTileLit(player.position.tile)))
+			continue;
+		const int distance = GetDistanceRanged(player.position.tile);
+		if (found == nullptr || distance < best) {
+			found = &player;
+			best = distance;
+		}
+	}
+	return found;
+}
+
 void CoopPerform(CoopAction action)
 {
 	// Everything the auto-aim and the panels keep in globals belongs to player 1: put it
@@ -1834,10 +1895,13 @@ void CoopPerform(CoopAction action)
 		UseBeltItem(BeltItemType::Mana);
 		break;
 	case CoopAction::HealOther:
-	case CoopAction::Resurrect:
 		FindActor();
 		if (PlayerUnderCursor != nullptr)
-			NetSendCmdParam1(true, action == CoopAction::HealOther ? CMD_HEALOTHER : CMD_RESURRECT, PlayerUnderCursor->getId());
+			NetSendCmdParam1(true, CMD_HEALOTHER, PlayerUnderCursor->getId());
+		break;
+	case CoopAction::Resurrect:
+		if (const Player *fallen = FindFallenHeroNearby(); fallen != nullptr)
+			NetSendCmdParam1(true, CMD_RESURRECT, fallen->getId());
 		break;
 	case CoopAction::Telekinesis:
 		// (what DoTelekinesis does, without its change of the cursor on screen)
@@ -2375,13 +2439,22 @@ void PerformSpellAction()
 
 	const Player &myPlayer = *MyPlayer;
 	const SpellID spl = myPlayer._pRSpell;
-	if ((PlayerUnderCursor == nullptr && (spl == SpellID::Resurrect || spl == SpellID::HealOther))
+	const Player *const fallen = spl == SpellID::Resurrect ? FindFallenHeroNearby() : nullptr;
+	if ((spl == SpellID::Resurrect && fallen == nullptr)
+	    || (PlayerUnderCursor == nullptr && spl == SpellID::HealOther)
 	    || (ObjectUnderCursor == nullptr && spl == SpellID::TrapDisarm)) {
 		myPlayer.Say(HeroSpeech::ICantCastThatHere);
 		return;
 	}
 
 	UpdateSpellTarget(myPlayer._pRSpell);
+	if (fallen != nullptr) {
+		// Resurrect is cast at the body's tile. (The aim may hold nothing to cast at: no tile at
+		// all in town, where the cast was then dropped, or a towner standing near.)
+		PlayerUnderCursor = nullptr;
+		pcursmonst = -1;
+		cursPosition = fallen->position.tile;
+	}
 	CheckPlrSpell(false);
 	if (PlayerUnderCursor != nullptr)
 		LastPlayerAction = PlayerActionType::SpellPlayerTarget;

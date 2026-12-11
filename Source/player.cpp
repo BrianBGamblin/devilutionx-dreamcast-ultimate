@@ -3114,7 +3114,7 @@ StartPlayerKill(Player &player, DeathReason deathReason)
 	}
 
 	// Local co-op: a fallen hero keeps its gold and gear; it is out of the fight until the
-	// party reaches town (LocalCoopFollow) or somebody casts Resurrect.
+	// whole party restarts in town (LocalCoopFollow) or somebody casts Resurrect.
 	const bool dropGold = !IsLocalCoopActive() && (!gbIsMultiplayer || !(player.isOnLevel(16) || player.isOnArenaLevel()));
 	const bool dropItems = dropGold && deathReason == DeathReason::MonsterOrTrap;
 	const bool dropEar = dropGold && deathReason == DeathReason::Player;
@@ -3382,7 +3382,7 @@ void RestartTownLvl(Player &player)
 
 	if (&player == MyPlayer) {
 		player._pInvincible = true;
-		LocalCoopFollow(player);
+		LocalCoopFollow(player, /*restartInTown=*/true);
 		SDL_Event event;
 		CustomEventToSdlEvent(event, WM_DIABRETOWN);
 		SDL_PushEvent(&event);

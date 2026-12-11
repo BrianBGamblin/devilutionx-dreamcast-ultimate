@@ -212,5 +212,7 @@ void control_drop_gold(SDL_Keycode vkey);
 void OpenGoldDrop(int8_t invIndex, int max);
 void CloseGoldDrop();
 bool HandleGoldDropTextInputEvent(const SDL_Event &event);
+/** With a pad there are no digits to type: the amount in the gold box goes up or down by `delta`, within the pile. */
+void GoldDropPadAdjust(int delta);
 
 } // namespace devilution

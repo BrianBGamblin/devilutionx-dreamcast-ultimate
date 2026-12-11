@@ -971,6 +971,23 @@ void TestToughHero(int spellSet)
 		ViewPosition = to;
 		return;
 	}
+	// (-112: the hero with the panel reads a Resurrect scroll from the last belt place, as the pad
+	// does from the belt; -113: whether a scroll is still there)
+	if (spellSet == -112 || spellSet == -113) {
+		Player &player = *MyPlayer;
+		Item &item = player.SpdList[MaxBeltItems - 1];
+		if (spellSet == -112) {
+			if (item.isEmpty()) {
+				InitializeItem(item, IDI_RESURRECT);
+				item._iStatFlag = true;
+			}
+			const bool read = UseInvItem(INVITEM_BELT_FIRST + MaxBeltItems - 1);
+			std::printf("SCROLL Resurrect read: %d\n", read ? 1 : 0);
+		} else {
+			std::printf("SCROLL in the last belt place: %d\n", item.isEmpty() ? 0 : 1);
+		}
+		return;
+	}
 	// (-111: the Memory Card setting moves on to the next card in its list)
 	if (spellSet == -111) {
 		auto &card = GetOptions().Dreamcast.memoryCard;

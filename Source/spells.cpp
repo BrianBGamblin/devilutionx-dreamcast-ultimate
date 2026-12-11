@@ -257,6 +257,7 @@ void ApplyResurrect(Player &target)
 	ClrPlrPath(target);
 	target.destAction = ACTION_NONE;
 	target._pInvincible = false;
+	target.carriedFallen = false;
 	SyncInitPlrPos(target);
 
 	int hp = 10 << 6;

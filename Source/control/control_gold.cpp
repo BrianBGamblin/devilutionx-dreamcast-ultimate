@@ -1,6 +1,9 @@
 #include "control.hpp"
 #include "control_chat.hpp"
 
+#include <algorithm>
+#include <cstdio>
+
 #include "DiabloUI/text_input.hpp"
 #include "engine/render/clx_render.hpp"
 #include "inv.h"
@@ -8,6 +11,7 @@
 #include "utils/format_int.hpp"
 #include "utils/log.hpp"
 #include "utils/sdl_compat.h"
+#include "utils/str_cat.hpp"
 
 namespace devilution {
 
@@ -136,6 +140,16 @@ void CloseGoldDrop()
 bool HandleGoldDropTextInputEvent(const SDL_Event &event)
 {
 	return HandleInputEvent(event, GoldDropInputState);
+}
+
+void GoldDropPadAdjust(int delta)
+{
+	if (!GoldDropInputState)
+		return;
+	GoldDropInputState->assign(StrCat(std::clamp(GoldDropInputState->value() + delta, 0, GetGoldDropMax())));
+#ifdef __DREAMCAST__
+	std::printf("GOLDBOX %d of %d\n", GoldDropInputState->value(), GetGoldDropMax());
+#endif
 }
 
 } // namespace devilution

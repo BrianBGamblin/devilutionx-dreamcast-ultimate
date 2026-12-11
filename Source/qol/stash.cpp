@@ -687,6 +687,13 @@ bool HandleGoldWithdrawTextInputEvent(const SDL_Event &event)
 	return HandleNumberInputEvent(event, *GoldWithdrawInputState);
 }
 
+void GoldWithdrawPadAdjust(int delta)
+{
+	if (!GoldWithdrawInputState)
+		return;
+	GoldWithdrawInputState->assign(StrCat(std::clamp(GoldWithdrawInputState->value() + delta, 0, GoldWithdrawInputState->max())));
+}
+
 bool AutoPlaceItemInStash(Player &player, const Item &item, bool persistItem)
 {
 	if (!IsItemAllowedInStash(item))

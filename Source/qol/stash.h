@@ -96,6 +96,8 @@ void WithdrawGoldKeyPress(SDL_Keycode vkey);
 void DrawGoldWithdraw(const Surface &out);
 void CloseGoldWithdraw();
 bool HandleGoldWithdrawTextInputEvent(const SDL_Event &event);
+/** With a pad there are no digits to type: the amount in the withdraw box goes up or down by `delta`. */
+void GoldWithdrawPadAdjust(int delta);
 
 /**
  * @brief Checks whether the given item can be placed on the specified player's stash.

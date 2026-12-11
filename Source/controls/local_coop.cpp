@@ -286,6 +286,7 @@ void Join(uint8_t pnum, const HeroChoice &choice)
 		HasSave[MyPlayerId] = true;
 	}
 	Joined[pnum] = true;
+	player.carriedFallen = false;
 	HasSave[pnum] = hasSave;
 	SaveNumbers[pnum] = saveNumber;
 	OnExit[pnum] = true;
@@ -434,6 +435,7 @@ namespace {
 /** Diablo's "Restart in Town" for a fallen hero: one point of life and no mana (RestartTownLvl). */
 void GetUpAsInTown(Player &player)
 {
+	player.carriedFallen = false;
 	SetPlayerHitPoints(player, 64);
 	player._pMana = 0;
 	player._pManaBase = player._pMana - (player._pMaxMana - player._pMaxManaBase);
@@ -454,7 +456,7 @@ void LocalCoopRestartFallen()
 	}
 }
 
-void LocalCoopFollow(const Player &leader)
+void LocalCoopFollow(const Player &leader, bool restartInTown)
 {
 	if (JoinedCount == 0)
 		return;
@@ -468,11 +470,14 @@ void LocalCoopFollow(const Player &leader)
 		}
 		ClrPlrPath(player);
 		player.destAction = ACTION_NONE;
-		if (player.hasNoLife() && leader.plrlevel == 0 && !leader.plrIsOnSetLevel) {
-			// A fallen hero gets back up only in town. Carried to another dungeon level, it still
-			// lies there until somebody casts Resurrect.
+		// The whole party fell and restarts in town: everybody gets up there. Otherwise a fallen
+		// hero is carried along as it lies, to another dungeon level or to town (where nobody
+		// counts as fallen but a hero carried in: Player::hasNoLife), until somebody casts
+		// Resurrect.
+		const bool fallen = player.hasNoLife();
+		if (fallen && restartInTown)
 			GetUpAsInTown(player);
-		}
+		player.carriedFallen = fallen && !restartInTown;
 		player.plrlevel = leader.plrlevel;
 		player.plrIsOnSetLevel = leader.plrIsOnSetLevel;
 		player._pLvlChanging = true;

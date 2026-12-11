@@ -2753,9 +2753,13 @@ void AddResurrect(Missile &missile, AddMissileParameter & /*parameter*/)
 			CoopPerform(CoopAction::Resurrect);
 			return;
 		}
+		if (ControlMode != ControlTypes::KeyboardAndMouse) {
+			// (with a pad there is no cursor to point with: the nearest fallen hero it is)
+			if (const Player *fallen = FindFallenHeroNearby(); fallen != nullptr)
+				NetSendCmdParam1(true, CMD_RESURRECT, fallen->getId());
+			return;
+		}
 		NewCursor(CURSOR_RESURRECT);
-		if (ControlMode != ControlTypes::KeyboardAndMouse)
-			TryIconCurs();
 	}
 }
 

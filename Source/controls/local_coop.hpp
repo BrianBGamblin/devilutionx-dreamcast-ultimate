@@ -70,9 +70,10 @@ bool LocalCoopMayStep(const Player &player, Point tile);
 
 /**
  * One screen, one level: call when a local hero starts a level change (stairs, portal, restart
- * in town). Every other local hero is taken along.
+ * in town). Every other local hero is taken along. A fallen one is taken along fallen, to town
+ * as well; with `restartInTown` (the whole party fell and restarts in town) it gets up too.
  */
-void LocalCoopFollow(const Player &leader);
+void LocalCoopFollow(const Player &leader, bool restartInTown = false);
 
 /** Call when the new level is loaded: the heroes who were taken along arrive too. */
 void LocalCoopArrive();
@@ -150,7 +151,7 @@ inline bool IsLocalCoopActive() { return false; }
 inline bool LocalCoopAllDead() { return true; }
 inline bool LocalCoopView(Point &, Displacement &) { return false; }
 inline bool LocalCoopMayStep(const Player &, Point) { return true; }
-inline void LocalCoopFollow(const Player &) { }
+inline void LocalCoopFollow(const Player &, bool = false) { }
 inline void LocalCoopArrive() { }
 inline void LocalCoopRestartFallen() { }
 inline void LocalCoopRequestPanel(const Player &) { }

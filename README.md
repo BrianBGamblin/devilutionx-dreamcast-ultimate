@@ -45,6 +45,12 @@ In the game, **Settings → Dreamcast** has the console's own options (picture s
 lighting, sound level, a speed meter). Press **Start on a second or third controller** in town or a
 dungeon to join with another hero.
 
+In co-op a fallen hero stays down, in the dungeon and in town, until someone casts **Resurrect**
+(Adria sells the scrolls). If the whole party falls, *Restart in Town* brings everyone back with
+1 life. To take part of a gold pile, press **Y** on it in the inventory and set the amount with the
+d-pad (up and down by 1, left and right by 100; hold to repeat), then **B** or **Y** to take it,
+**A** to cancel.
+
 ## Help test multiplayer
 
 Multiplayer is the part that most needs players. Single player has been played on a real
