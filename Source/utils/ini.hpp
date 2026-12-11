@@ -87,6 +87,11 @@ public:
 
 	void set(std::string_view section, std::string_view key, std::span<const std::string> value);
 	void set(std::string_view section, std::string_view key, std::string &&value);
+	/**
+	 * @brief Gives the value of a key room for `capacity` characters now, so that later changes
+	 * of it up to that length do not allocate. Creates the key, empty, if it is not there.
+	 */
+	void reserveValue(std::string_view section, std::string_view key, size_t capacity);
 	void set(std::string_view section, std::string_view key, std::string_view value);
 	void set(std::string_view section, std::string_view key, const char *value)
 	{

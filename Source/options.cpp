@@ -309,6 +309,11 @@ void LoadOptions()
 #ifdef __DREAMCAST__
 	ini->getUtf8Buf("Dreamcast", "Warm Sounds", options.Dreamcast.warmSounds, sizeof(options.Dreamcast.warmSounds));
 	ini->getUtf8Buf("Dreamcast", "Warm Spells", options.Dreamcast.warmMissiles, sizeof(options.Dreamcast.warmMissiles));
+	// These two grow during play. Their room is taken now, at the start: a value that grew in the
+	// middle of a game was a new block at the heap's end that stayed there after a quit and split
+	// the room the next game's town needs.
+	ini->reserveValue("Dreamcast", "Warm Sounds", sizeof(options.Dreamcast.warmSounds));
+	ini->reserveValue("Dreamcast", "Warm Spells", sizeof(options.Dreamcast.warmMissiles));
 	Log("Remembered from the memory card: sounds '{}', spell graphics '{}'", options.Dreamcast.warmSounds, options.Dreamcast.warmMissiles);
 #endif
 	ini->getUtf8Buf("Controller", "Mapping", options.Controller.szMapping, sizeof(options.Controller.szMapping));

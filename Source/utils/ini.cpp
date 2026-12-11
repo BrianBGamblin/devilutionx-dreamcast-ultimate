@@ -324,6 +324,15 @@ void Ini::set(std::string_view section, std::string_view key, Ini::Values &&valu
 		if (equal) return;
 	}
 
+	// One value for one value, comment kept: written into the string that is there. A long
+	// value then stays where it is in memory for as long as it fits (see reserveValue), instead
+	// of being a new block wherever the heap ends at the moment of every change.
+	if (original.size() == 1 && updated.size() == 1 && !updated[0].comment.has_value()) {
+		original[0].value.assign(updated[0].value);
+		changed_ = true;
+		return;
+	}
+
 	// Preserve existing comments where not overriden.
 	for (size_t i = 0, n = std::min(original.size(), updated.size()); i < n; ++i) {
 		if (!updated[i].comment.has_value() && original[i].comment.has_value()) {
@@ -332,6 +341,26 @@ void Ini::set(std::string_view section, std::string_view key, Ini::Values &&valu
 	}
 	it->second.values = std::move(values);
 	changed_ = true;
+}
+
+void Ini::reserveValue(std::string_view section, std::string_view key, size_t capacity)
+{
+	for (int attempt = 0; attempt < 2; attempt++) {
+		const auto sectionIt = data_.sections.find(section);
+		if (sectionIt != data_.sections.end()) {
+			if (const auto it = sectionIt->second.entries.find(key); it != sectionIt->second.entries.end()) {
+				const std::span<Value> values = it->second.values.get();
+				if (values.size() == 1)
+					values[0].value.reserve(capacity);
+				return;
+			}
+		}
+		// (not there yet: an empty value, which is not a change worth a write, and then its room:
+		// the value is copied on its way in, so room given before would be lost)
+		const bool changed = changed_;
+		set(section, key, std::string());
+		changed_ = changed;
+	}
 }
 
 void Ini::set(std::string_view section, std::string_view key, std::span<const std::string> strings)

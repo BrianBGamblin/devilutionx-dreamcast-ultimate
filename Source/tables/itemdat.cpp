@@ -705,9 +705,12 @@ void LoadItemAffixesDat(std::string_view filename, std::vector<PLStruct> &out)
 
 } // namespace
 
+void ReserveDroppableItemList(size_t itemCount); // items.cpp
+
 void LoadItemData()
 {
 	LoadItemDat();
+	ReserveDroppableItemList(AllItemsList.size());
 	LoadUniqueItemDat();
 	LoadItemAffixesDat("txtdata\\items\\item_prefixes.tsv", ItemPrefixes);
 	LoadItemAffixesDat("txtdata\\items\\item_suffixes.tsv", ItemSuffixes);

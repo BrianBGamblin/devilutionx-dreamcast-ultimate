@@ -776,6 +776,8 @@ void PumpInputScript()
 				uintptr_t chunk = ((reinterpret_cast<uintptr_t>(&::end) / 4) * 4 + 4 + 7) & ~uintptr_t { 7 };
 				unsigned listed = 0;
 				unsigned smallAtTop = 0;
+				unsigned afterFree = 0; // (in-use blocks just above a large free one: what splits the room)
+				uintptr_t topBlocks[12] = {};
 				while (chunk + 16 <= heapTop && listed < 80) {
 					const uint32_t size = *reinterpret_cast<const uint32_t *>(chunk + 4) & ~uint32_t { 7 };
 					if (size < 16 || chunk + size > heapTop) {
@@ -815,6 +817,7 @@ void PumpInputScript()
 							std::printf("HEAPMAP %p %u used\n", reinterpret_cast<void *>(chunk + 8), static_cast<unsigned>(size - 8));
 						listed++;
 					} else if (inUse && atTop) {
+						topBlocks[smallAtTop % 12] = chunk + 8; // (the highest twelve)
 						if (smallAtTop++ < 12) {
 							describe("small at top");
 							// (a block of up to 2 KB: all of it, 16 words a line, to know it by its pattern)
@@ -828,12 +831,30 @@ void PumpInputScript()
 								}
 							}
 						}
+					} else if (inUse && afterFree > 0) {
+						afterFree--;
+						describe("above free room");
 					} else if (!inUse && size >= 256 * 1024) {
 						std::printf("HEAPMAP %p %u free\n", reinterpret_cast<void *>(chunk + 8), static_cast<unsigned>(size));
+						afterFree = 8;
 					}
 					chunk = next;
 				}
 				std::printf("HEAPMAP end: %u small blocks in use in the top megabyte\n", smallAtTop);
+				// Who holds each of them: every word in the program's data and the heap that is the
+				// block's address (the linker map names a place in the data; in the heap, the words
+				// around it say what kind of thing the holder is).
+				for (unsigned i = 0; i < smallAtTop && i < 12; i++) {
+					unsigned shown = 0;
+					for (uintptr_t at = 0x8c010000; at + 4 <= heapTop && shown < 4; at += 4) {
+						if (*reinterpret_cast<const uint32_t *>(at) != topBlocks[i] || at == reinterpret_cast<uintptr_t>(&topBlocks[i]))
+							continue;
+						const auto *w = reinterpret_cast<const uint32_t *>(at);
+						std::printf("HEAPMAP   %p is held at %p: %08x %08x %08x [%08x] %08x %08x %08x\n", reinterpret_cast<void *>(topBlocks[i]), reinterpret_cast<void *>(at),
+						    static_cast<unsigned>(w[-3]), static_cast<unsigned>(w[-2]), static_cast<unsigned>(w[-1]), static_cast<unsigned>(w[0]), static_cast<unsigned>(w[1]), static_cast<unsigned>(w[2]), static_cast<unsigned>(w[3]));
+						shown++;
+					}
+				}
 				// Every open stdio file (SDL opens the game's files through it): its 1 KB buffer is a
 				// block in the heap for as long as the file stays open. Its size names it (OPEN lines).
 				for (struct _glue *glue = &__sglue; glue != nullptr; glue = glue->_next) {

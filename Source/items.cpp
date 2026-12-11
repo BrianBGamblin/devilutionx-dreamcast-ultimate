@@ -1351,9 +1351,15 @@ struct WeightedItemIndex {
 	unsigned cumulativeWeight;
 };
 
+// The work list of GetItemIndexForDroppableItem. It is kept between calls, so it is given its full
+// size when the item table is loaded (ReserveDroppableItemList): grown on first use instead, it
+// lands wherever the heap happens to end in the middle of a game and stays there for good, and
+// on the Dreamcast that split the room the next game's town needs after a quit.
+std::vector<WeightedItemIndex> DroppableItemList;
+
 _item_indexes GetItemIndexForDroppableItem(bool considerDropRate, tl::function_ref<bool(const ItemData &item)> isItemOkay)
 {
-	static std::vector<WeightedItemIndex> ril;
+	std::vector<WeightedItemIndex> &ril = DroppableItemList;
 	ril.clear();
 
 	unsigned cumulativeWeight = 0;
@@ -2372,6 +2378,11 @@ std::string GetTranslatedItemNameMagical(const Item &item, bool hellfireItem, bo
 }
 
 } // namespace
+
+void ReserveDroppableItemList(size_t itemCount)
+{
+	DroppableItemList.reserve(itemCount);
+}
 
 bool IsItemAvailable(int i)
 {

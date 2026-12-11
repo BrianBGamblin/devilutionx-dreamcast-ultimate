@@ -1532,24 +1532,35 @@ void StoreMove(AxisDirection moveDir)
 void GoldAmountMove(AxisDirection moveDir)
 {
 	static AxisDirection held { AxisDirectionX_NONE, AxisDirectionY_NONE };
-	static uint32_t heldSince, lastStep, lastCall;
+	static uint32_t heldMs, sinceStepMs, lastCall;
 	const uint32_t now = SDL_GetTicks();
-	// (called every frame while a box is open: a gap means the box was closed in between)
-	if (now - lastCall > 250)
-		held = { AxisDirectionX_NONE, AxisDirectionY_NONE };
+	// Called every frame while a box is open. The time a direction has been held is counted in
+	// frames of at most 50 ms, so that a slow frame (or the box closed in between) is not taken
+	// for a long hold: one tap is one step, whatever the frame took.
+	const uint32_t gap = now - lastCall;
 	lastCall = now;
+	if (gap > 250) {
+		heldMs = 0;
+		sinceStepMs = 0;
+		if (moveDir.x == held.x && moveDir.y == held.y)
+			return;
+	}
+	const uint32_t dt = gap < 50 ? gap : 50;
 	if (moveDir.x != held.x || moveDir.y != held.y) {
 		held = moveDir;
-		heldSince = now;
-	} else if (now - heldSince < 400 || now - lastStep < (moveDir.y != AxisDirectionY_NONE ? 60U : 150U)) {
-		return;
+		heldMs = 0;
+	} else {
+		heldMs += dt;
+		sinceStepMs += dt;
+		if (heldMs < 400 || sinceStepMs < (moveDir.y != AxisDirectionY_NONE ? 60U : 150U))
+			return;
 	}
-	lastStep = now;
+	sinceStepMs = 0;
 	int delta = 0;
 	if (moveDir.y == AxisDirectionY_UP)
-		delta = now - heldSince > 2000 ? 10 : 1;
+		delta = heldMs > 2000 ? 10 : 1;
 	else if (moveDir.y == AxisDirectionY_DOWN)
-		delta = now - heldSince > 2000 ? -10 : -1;
+		delta = heldMs > 2000 ? -10 : -1;
 	else if (moveDir.x == AxisDirectionX_RIGHT)
 		delta = 100;
 	else if (moveDir.x == AxisDirectionX_LEFT)
