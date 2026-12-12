@@ -915,7 +915,7 @@ void TestToughHero(int spellSet)
 	}
 	// (-105: the game's own thread asks for more than the console has: the error screen)
 	if (spellSet == -105) {
-		static volatile std::byte *TooLarge = nullptr;
+		static std::byte *volatile TooLarge = nullptr; // (the pointer is the volatile thing, or the request may be optimized away)
 		TooLarge = new std::byte[64U << 20];
 		return;
 	}

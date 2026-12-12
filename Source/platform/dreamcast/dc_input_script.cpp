@@ -751,7 +751,7 @@ void PumpInputScript()
 			const VramHeapStats vram = GetVramHeapStats();
 			std::printf("MEM t=%u arena=%d used=%d free=%d game_stack_peak=%u vram_used=%u vram_free=%u vram_largest=%u\n", static_cast<unsigned>(now), mi.arena, mi.uordblks, mi.fordblks,
 			    static_cast<unsigned>(GameStackPeak()), static_cast<unsigned>(vram.used), static_cast<unsigned>(vram.free), static_cast<unsigned>(vram.largestFree));
-			if (entry.code == 2) {
+			if (entry.code == 2 || entry.code == 3) {
 				// (`m 2`) the largest block one allocation can get (what a big file load needs), found
 				// by trying: KOS prints "Out of memory" for each try that does not fit, which the
 				// verify scripts count as a failure, so only on request
@@ -843,8 +843,9 @@ void PumpInputScript()
 				std::printf("HEAPMAP end: %u small blocks in use in the top megabyte\n", smallAtTop);
 				// Who holds each of them: every word in the program's data and the heap that is the
 				// block's address (the linker map names a place in the data; in the heap, the words
-				// around it say what kind of thing the holder is).
-				for (unsigned i = 0; i < smallAtTop && i < 12; i++) {
+				// around it say what kind of thing the holder is). Only for `m 3`: the search takes
+				// seconds, which makes a script's next presses late.
+				for (unsigned i = 0; entry.code == 3 && i < smallAtTop && i < 12; i++) {
 					unsigned shown = 0;
 					for (uintptr_t at = 0x8c010000; at + 4 <= heapTop && shown < 4; at += 4) {
 						if (*reinterpret_cast<const uint32_t *>(at) != topBlocks[i] || at == reinterpret_cast<uintptr_t>(&topBlocks[i]))

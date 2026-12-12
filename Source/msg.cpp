@@ -2797,6 +2797,15 @@ void delta_init()
 	LocalLevels.clear();
 }
 
+void DeltaRelease()
+{
+	// (clear() keeps the storage, which a game allocates wherever the heap has room at that moment:
+	// kept through the menu it sits in the middle of the next game's memory)
+	// (swapped with an empty one: `= {}` is an assignment from an empty list, which keeps it too)
+	decltype(DeltaLevels)().swap(DeltaLevels);
+	decltype(LocalLevels)().swap(LocalLevels);
+}
+
 void DeltaClearLevel(uint8_t level)
 {
 	DeltaLevels.erase(level);

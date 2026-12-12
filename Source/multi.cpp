@@ -828,6 +828,9 @@ void NetClose()
 		Players.clear();
 		MyPlayer = nullptr;
 	}
+#ifdef __DREAMCAST__
+	DeltaRelease();
+#endif
 }
 
 bool NetInit(bool bSinglePlayer)

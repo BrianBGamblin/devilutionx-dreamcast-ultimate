@@ -725,6 +725,8 @@ void run_delta_info();
 void DeltaExportData(uint8_t pnum);
 void DeltaSyncJunk();
 void delta_init();
+/** @brief Gives back the memory the level changes of the game just left are kept in. */
+void DeltaRelease();
 void DeltaClearLevel(uint8_t level);
 void delta_kill_monster(const Monster &monster, Point position, const Player &player);
 void delta_monster_hp(const Monster &monster, const Player &player);
