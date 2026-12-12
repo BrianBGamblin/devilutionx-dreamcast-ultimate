@@ -516,6 +516,9 @@ bool InitMulti(GameData *gameData)
 			return false;
 		}
 
+		// A game that goes straight on to the next one (out of memory, new game) chooses no
+		// connection again: NetClose took the last one away (when it was the console's own).
+		SNetRemakeProvider();
 		RegisterNetEventHandlers();
 		if (UiSelectGame(gameData, &playerId))
 			break;
@@ -818,6 +821,7 @@ void NetClose()
 	}
 
 	sgbNetInited = false;
+	const bool ownConnection = IsLoopback; // (SNetLeaveGame clears it)
 	nthread_cleanup();
 	tmsg_cleanup();
 	UnregisterNetEventHandlers();
@@ -833,7 +837,10 @@ void NetClose()
 	// The connection too (the next game makes its own): its message queue's two small blocks sat at
 	// the top of the heap through the menu and caught what the menu loaded and keeps (a sound of
 	// 56 bytes), and the next game's town then went above that, with a hole of 1.6 MB under it.
-	SNetDestroy();
+	// Only the console's own (one console, one or more pads): a link to another console stays as
+	// it was, the next game may go on over it. InitMulti makes the own one again when it is gone.
+	if (ownConnection)
+		SNetDestroy();
 #endif
 }
 

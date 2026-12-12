@@ -64,6 +64,8 @@ struct DvlNetLatencies {
 
 bool SNetCreateGame(const char *pszGameName, const char *pszGamePassword, char *GameTemplateData, int GameTemplateSize, int *playerID);
 bool SNetDestroy();
+/** Makes the connection of the provider chosen last again, if SNetDestroy took it away. */
+void SNetRemakeProvider();
 
 /*  SNetDropPlayer @ 106
  *

@@ -102,6 +102,15 @@ bool SNetDestroy()
 	return true;
 }
 
+void SNetRemakeProvider()
+{
+#if !defined(NONET) || defined(DC_LINK)
+	std::lock_guard<SdlMutex> lg(storm_net_mutex);
+#endif
+	if (dvlnet_inst == nullptr)
+		dvlnet_inst = net::abstract_net::MakeNet(provider);
+}
+
 bool SNetDropPlayer(uint8_t playerid, leaveinfo_t flags)
 {
 #if !defined(NONET) || defined(DC_LINK)
