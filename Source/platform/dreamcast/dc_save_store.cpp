@@ -465,7 +465,8 @@ void SaveStoreCompact()
 	Archives = std::move(moved);
 	std::vector<std::string> names(CardDirectory.begin(), CardDirectory.end());
 	CardDirectory = std::move(names);
-	LevelsLeftOut.shrink_to_fit();
+	// (a copy of the right size: without exceptions shrink_to_fit() does nothing)
+	std::vector<int>(LevelsLeftOut).swap(LevelsLeftOut);
 }
 
 void SaveStoreTrim(std::string_view keep)
@@ -586,8 +587,7 @@ std::string SaveStoreTakeProblem()
 
 void SaveStoreCardChanged()
 {
-	Archives.clear();
-	Archives.shrink_to_fit();
+	std::vector<Archive>().swap(Archives); // (shrink_to_fit() does nothing without exceptions)
 	CardDirectory.clear();
 	CardDirectoryKnown = false;
 	LastProblem.clear();

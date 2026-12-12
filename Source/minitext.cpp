@@ -128,8 +128,9 @@ void FreeQuestText()
 	pTextBoxCels = std::nullopt;
 	// (the last text's lines too: made in a deep level, they sat at the top of the heap after the
 	// game ended, in the way of the next game's large files)
-	TextLines.clear();
-	TextLines.shrink_to_fit();
+	// (swapped with an empty one: without exceptions, as this is built, the library's
+	// shrink_to_fit() does nothing, and the lines stayed for good)
+	std::vector<std::string>().swap(TextLines);
 }
 
 void InitQuestText()

@@ -830,6 +830,10 @@ void NetClose()
 	}
 #ifdef __DREAMCAST__
 	DeltaRelease();
+	// The connection too (the next game makes its own): its message queue's two small blocks sat at
+	// the top of the heap through the menu and caught what the menu loaded and keeps (a sound of
+	// 56 bytes), and the next game's town then went above that, with a hole of 1.6 MB under it.
+	SNetDestroy();
 #endif
 }
 
