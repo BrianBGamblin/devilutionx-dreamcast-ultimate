@@ -110,9 +110,11 @@ std::string GetStashSavePath()
 {
 #ifdef __DREAMCAST__
 	// Flat file for stash on Dreamcast
-	return StrCat(paths::PrefPath(), "dvx_",
-	    gbIsSpawn ? "stash_sp" : "stash",
-	    gbIsHellfire ? "h_" : "_");
+	// The memory card file takes its name from the first 9 characters ("dvx_stash.he"), so each
+	// game's stash needs a name of its own within those: up to 1.4.4 Diablo, Hellfire and the
+	// shareware game wrote one file between them.
+	return StrCat(paths::PrefPath(),
+	    gbIsSpawn ? (gbIsHellfire ? "dvx_stsph_" : "dvx_stsp_") : (gbIsHellfire ? "dvx_sthf_" : "dvx_stash_"));
 #else
 	return StrCat(paths::PrefPath(),
 	    gbIsSpawn ? "stash_spawn" : "stash",
@@ -665,7 +667,17 @@ std::optional<SaveReader> OpenSaveArchive(uint32_t saveNum)
 
 std::optional<SaveReader> OpenStashArchive()
 {
+#ifdef __DREAMCAST__
+	// Not CreateSaveReader: it takes only an archive with a hero in it, and the stash has none
+	// (up to 1.4.4 the stash was written to the card and never read back).
+	SaveReader reader(GetStashSavePath());
+	// A Hellfire stash from before it had a file of its own is in the file Diablo's is in.
+	if (gbIsHellfire && !gbIsSpawn && !reader.HasFile("spstashitems") && !reader.HasFile("mpstashitems"))
+		return SaveReader(StrCat(paths::PrefPath(), "dvx_stash_"));
+	return reader;
+#else
 	return CreateSaveReader(GetStashSavePath());
+#endif
 }
 
 std::unique_ptr<std::byte[]> ReadArchive(SaveReader &archive, const char *pszName, size_t *pdwLen)

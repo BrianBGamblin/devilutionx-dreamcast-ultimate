@@ -919,8 +919,10 @@ void GameEventHandler(const SDL_Event &event, uint16_t modState)
 			// arrived in town. After the load, not before it: what the save keeps in memory
 			// would otherwise be allocated on top of the old level and stay there, in the way
 			// of the town's 2.3 MB tile set.
-			if (gbIsMultiplayer && gbRunGame && leveltype == DTYPE_TOWN)
+			if (gbIsMultiplayer && gbRunGame && leveltype == DTYPE_TOWN) {
 				pfile_write_hero();
+				sfile_write_stash();
+			}
 #endif
 
 			PrepareForFadeIn();

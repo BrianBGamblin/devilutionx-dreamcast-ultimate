@@ -2443,6 +2443,11 @@ void LoadStash()
 	auto itemCount = file.NextLE<uint32_t>();
 	if (!IsStashSizeValid(file.Size(), pages, itemCount)) {
 		Stash = {};
+#ifdef __DREAMCAST__
+		// Up to 1.4.4 Diablo and Hellfire wrote one stash file between them, and their items differ
+		// in size: this is the other game's stash, not a damaged one.
+		return;
+#endif
 		EventPlrMsg(_("Stash size invalid. If you attempt to access your stash, data will be overwritten!!"), UiFlags::ColorRed);
 		return;
 	}

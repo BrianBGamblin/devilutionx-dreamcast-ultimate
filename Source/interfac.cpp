@@ -66,6 +66,7 @@
 #include "loadsave.h"
 #include "multi.h"
 #include "pfile.h"
+#include "qol/stash.h"
 #include "plrmsg.h"
 #include "utils/log.hpp"
 #include "utils/sdl_compat.h"
@@ -986,6 +987,21 @@ void TestToughHero(int spellSet)
 		} else {
 			std::printf("SCROLL in the last belt place: %d\n", item.isEmpty() ? 0 : 1);
 		}
+		return;
+	}
+	// (-114: a healing potion and 123 gold go into the town stash, as putting them there by hand
+	// does; -115: what the stash holds)
+	if (spellSet == -114 || spellSet == -115) {
+		if (spellSet == -114) {
+			Item item;
+			InitializeItem(item, IDI_HEAL);
+			const bool placed = AutoPlaceItemInStash(*MyPlayer, item, /*persistItem=*/true);
+			Stash.gold += 123;
+			Stash.dirty = true;
+			std::printf("STASH put: %d\n", placed ? 1 : 0);
+		}
+		std::printf("STASH items %u gold %d first %d\n", static_cast<unsigned>(Stash.stashList.size()), Stash.gold,
+		    Stash.stashList.empty() ? -1 : static_cast<int>(Stash.stashList[0].IDidx));
 		return;
 	}
 	// (-111: the Memory Card setting moves on to the next card in its list)
