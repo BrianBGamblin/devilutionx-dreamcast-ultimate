@@ -3371,8 +3371,9 @@ void LoadGameLevelSyncPlayerEntry(lvl_entry lvldir)
 			}
 		}
 	}
-	// Local co-op: a fallen hero the party carried here lies on a free tile next to them (after
-	// the heroes standing, whom a body does not keep off a tile), where Resurrect can find it.
+	// Local co-op: a fallen hero lies on the level where it fell, on its own tile or a free one
+	// next to it (after the heroes standing, whom a body does not keep off a tile), where
+	// Resurrect can find it.
 	if (lvldir == ENTRY_LOAD)
 		return;
 	for (Player &player : Players) {

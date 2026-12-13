@@ -340,10 +340,11 @@ public:
 	/** @brief True when the player is transitioning between levels */
 	bool _pLvlChanging;
 	/**
-	 * Local co-op: the party carried this hero along fallen (LocalCoopFollow). Nobody counts as
-	 * fallen in town otherwise; a hero carried there fallen does, until Resurrect.
+	 * Local co-op: this hero fell and the party went on without it (LocalCoopFollow): it lies
+	 * on its level until Resurrect. Nobody counts as fallen while the game is in town
+	 * otherwise; this hero does.
 	 */
-	bool carriedFallen = false;
+	bool leftFallen = false;
 
 	int8_t _pArmorClass;
 	int8_t _pMagResist;
@@ -910,7 +911,7 @@ public:
 	{
 		if (_pHitPoints >> 6 > 0)
 			return false;
-		return leveltype != DTYPE_TOWN || carriedFallen;
+		return leveltype != DTYPE_TOWN || leftFallen;
 	}
 
 	bool hasNoMana() const

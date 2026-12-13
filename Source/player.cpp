@@ -2933,8 +2933,9 @@ void InitPlayer(Player &player, bool firstTime)
 
 		player._pdir = Direction::South;
 
-		// Every local hero comes in where the level's entrance put the view.
-		if (IsLocalPlayer(player) && (!firstTime || leveltype != DTYPE_TOWN)) {
+		// Every local hero comes in where the level's entrance put the view. (Not a fallen one:
+		// it was on this level before the party and lies where it fell.)
+		if (IsLocalPlayer(player) && (!firstTime || leveltype != DTYPE_TOWN) && !player.hasNoLife()) {
 			player.position.tile = ViewPosition;
 		}
 

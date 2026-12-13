@@ -55,6 +55,7 @@
 #include "plrmsg.h"
 #include "qol/chatlog.h"
 #include "qol/stash.h"
+#include "levels/setmaps.h"
 #include "stores.h"
 #include "spells.h"
 #include "utils/language.h"
@@ -286,7 +287,7 @@ void Join(uint8_t pnum, const HeroChoice &choice)
 		HasSave[MyPlayerId] = true;
 	}
 	Joined[pnum] = true;
-	player.carriedFallen = false;
+	player.leftFallen = false;
 	HasSave[pnum] = hasSave;
 	SaveNumbers[pnum] = saveNumber;
 	OnExit[pnum] = true;
@@ -435,7 +436,7 @@ namespace {
 /** Diablo's "Restart in Town" for a fallen hero: one point of life and no mana (RestartTownLvl). */
 void GetUpAsInTown(Player &player)
 {
-	player.carriedFallen = false;
+	player.leftFallen = false;
 	SetPlayerHitPoints(player, 64);
 	player._pMana = 0;
 	player._pManaBase = player._pMana - (player._pMaxMana - player._pMaxManaBase);
@@ -470,14 +471,18 @@ void LocalCoopFollow(const Player &leader, bool restartInTown)
 		}
 		ClrPlrPath(player);
 		player.destAction = ACTION_NONE;
-		// The whole party fell and restarts in town: everybody gets up there. Otherwise a fallen
-		// hero is carried along as it lies, to another dungeon level or to town (where nobody
-		// counts as fallen but a hero carried in: Player::hasNoLife), until somebody casts
-		// Resurrect.
+		// The whole party fell and restarts in town: everybody gets up there, wherever it lay.
+		// Otherwise a fallen hero stays where it fell, on that level, as in Diablo's own
+		// multiplayer (Yuri Pourre's suggestion): the party has to come back to it and cast
+		// Resurrect. It counts as fallen while the party is in town too (Player::hasNoLife).
 		const bool fallen = player.hasNoLife();
 		if (fallen && restartInTown)
 			GetUpAsInTown(player);
-		player.carriedFallen = fallen && !restartInTown;
+		player.leftFallen = fallen && !restartInTown;
+		if (player.leftFallen) {
+			std::printf("COOP player %d stays fallen on level %d\n", static_cast<int>(player.getId()) + 1, static_cast<int>(player.plrlevel));
+			continue;
+		}
 		player.plrlevel = leader.plrlevel;
 		player.plrIsOnSetLevel = leader.plrIsOnSetLevel;
 		player._pLvlChanging = true;
@@ -1171,7 +1176,18 @@ void UpdateTargetText()
 	for (size_t pnum = 0; pnum < count; pnum++) {
 		Player &player = Players[pnum];
 		const bool shown = SmallPanelsUp || (strips && &player != MyPlayer && !StripHidden[pnum]);
-		if (!shown || !OnSharedScreen(player)) {
+		if (shown && player.plractive && IsLocalPlayer(player) && player.leftFallen && !player.isOnActiveLevel()) {
+			// fallen on another level: where the party has to go to bring this hero back
+			if (player.plrIsOnSetLevel)
+				TargetText[pnum] = std::string(_(QuestLevelNames[player.plrlevel]));
+			else if (player.plrlevel > 20)
+				TargetText[pnum] = fmt::format(fmt::runtime(_("Level: Crypt {:d}")), player.plrlevel - 20);
+			else if (player.plrlevel > 16)
+				TargetText[pnum] = fmt::format(fmt::runtime(_("Level: Nest {:d}")), player.plrlevel - 16);
+			else
+				TargetText[pnum] = fmt::format(fmt::runtime(_("Level: {:d}")), player.plrlevel);
+			TargetColor[pnum] = UiFlags::ColorRed;
+		} else if (!shown || !OnSharedScreen(player)) {
 			TargetText[pnum].clear();
 		} else if (&player == MyPlayer && SpellSelectFlag) {
 			// the quick spell list is open: the spell picked in it, as the main panel's text box would say
@@ -1458,7 +1474,8 @@ void LocalCoopProcessInput()
 	if (PanelRequest >= 0) {
 		Player &player = Players[PanelRequest];
 		PanelRequest = -1;
-		if (player.plractive && &player != MyPlayer) {
+		// (a hero lying fallen on another level cannot hold the panel)
+		if (player.plractive && &player != MyPlayer && player.isOnActiveLevel()) {
 			if (PanelIsFree()) {
 				GivePanelTo(player);
 			} else {
