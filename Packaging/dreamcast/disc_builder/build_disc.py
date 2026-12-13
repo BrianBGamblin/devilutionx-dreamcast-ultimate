@@ -46,6 +46,10 @@ class BuildError(Exception):
 
 def kit_dir():
     if getattr(sys, 'frozen', False):
+        # the Mac app carries game/ and tools/ inside itself; the Windows kit has them beside the .exe
+        inside = getattr(sys, '_MEIPASS', '')
+        if inside and os.path.isdir(os.path.join(inside, 'game')):
+            return inside
         return os.path.dirname(sys.executable)
     return os.path.dirname(os.path.abspath(__file__))
 
