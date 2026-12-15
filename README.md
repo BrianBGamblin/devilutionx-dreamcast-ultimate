@@ -48,7 +48,8 @@ dungeon to join with another hero.
 In co-op a fallen hero stays on the level where they fell, and the party can go on without them. To
 bring them back, someone has to return to that level and use **Resurrect** (Adria sells the
 scrolls); the fallen hero's panel names the level. If the whole party falls, *Restart in Town*
-brings everyone back with 1 life. To take part of a gold pile, press **Y** on it in the inventory and set the amount with the
+brings everyone back with 1 life, and what each hero was wearing stays on the floor where they fell,
+to be fetched (the inventory, belt and gold are kept). To take part of a gold pile, press **Y** on it in the inventory and set the amount with the
 d-pad (up and down by 1, left and right by 100; hold to repeat), then **B** or **Y** to take it,
 **A** to cancel.
 
