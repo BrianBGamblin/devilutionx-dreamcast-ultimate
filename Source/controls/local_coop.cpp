@@ -445,6 +445,36 @@ void GetUpAsInTown(Player &player)
 
 } // namespace
 
+namespace {
+/** Heroes whose equipment was left in the dungeon by the restart in town now under way. */
+bool GearLeft[MAX_PLRS];
+} // namespace
+
+void LocalCoopLeaveGear()
+{
+	if (JoinedCount == 0)
+		return;
+	for (Player &player : Players) {
+		if (!player.plractive || !IsLocalPlayer(player))
+			continue;
+		if (player.plrlevel == 0 && !player.plrIsOnSetLevel)
+			continue;
+		int left = 0;
+		for (Item &item : player.InvBody) {
+			// (a level whose floor is full keeps nothing more: the hero keeps that piece)
+			if (item.isEmpty() || !DeltaLeaveItem(item, player.position.tile, player))
+				continue;
+			item.clear();
+			left++;
+		}
+		std::printf("COOP player %d leaves %d worn items on level %d at %d,%d\n", static_cast<int>(player.getId()) + 1, left, static_cast<int>(player.plrlevel), player.position.tile.x, player.position.tile.y);
+		if (left == 0)
+			continue;
+		CalcPlrInv(player, false);
+		GearLeft[player.getId()] = true; // said in town (LocalCoopArrive): a line shown now is gone before the loading screen is
+	}
+}
+
 void LocalCoopRestartFallen()
 {
 	if (JoinedCount == 0)
@@ -501,6 +531,13 @@ void LocalCoopArrive()
 			continue;
 		const LocalPlayerScope scope(player);
 		NetSendCmdLocParam2(true, CMD_PLAYER_JOINLEVEL, player.position.tile, player.plrlevel, player.plrIsOnSetLevel ? 1 : 0);
+	}
+	for (size_t pnum = 0; pnum < MAX_PLRS; pnum++) {
+		if (!GearLeft[pnum])
+			continue;
+		GearLeft[pnum] = false;
+		if (Players[pnum].plractive)
+			EventPlrMsg(fmt::format(fmt::runtime(_("{:s}: your equipment lies where you fell")), Players[pnum]._pName), UiFlags::ColorRed);
 	}
 	// (a hero put down on a way out has to step off it before it counts)
 	for (size_t pnum = 0; pnum < MAX_PLRS; pnum++) {
@@ -1299,6 +1336,12 @@ void LocalCoopTestDump()
 		if (player.plractive)
 			std::printf("PLAYER %u at %d,%d level %d mode %d hp %d exp %u gold %d local %d spell %d type %d mana %d\n", static_cast<unsigned>(i + 1), player.position.tile.x, player.position.tile.y, player.plrlevel, static_cast<int>(player._pmode), player._pHitPoints >> 6, static_cast<unsigned>(player._pExperience), player._pGold, IsLocalPlayer(player) ? 1 : 0,
 			    static_cast<int>(player._pRSpell), static_cast<int>(player._pRSplType), player._pMana >> 6);
+		if (player.plractive) {
+			int worn = 0;
+			for (const Item &item : player.InvBody)
+				worn += item.isEmpty() ? 0 : 1;
+			std::printf("COOPGEAR %u worn %d floor %d\n", static_cast<unsigned>(i + 1), worn, static_cast<int>(ActiveItemCount));
+		}
 	}
 }
 
@@ -1342,6 +1385,8 @@ void LocalCoopReset()
 	for (bool &joined : Joined)
 		joined = false;
 	JoinedCount = 0;
+	for (bool &left : GearLeft)
+		left = false;
 	for (uint32_t &buttons : LastButtons)
 		buttons = 0;
 	for (bool &startAlone : StartAlone)

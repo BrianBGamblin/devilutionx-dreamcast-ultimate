@@ -2913,6 +2913,26 @@ void DeltaAddItem(int ii)
 	}
 }
 
+bool DeltaLeaveItem(const Item &item, Point position, const Player &player)
+{
+	if (!gbIsMultiplayer)
+		return false;
+	TCmdPItem message {};
+	message.bCmd = CMD_SPAWNITEM;
+	message.x = position.x;
+	message.y = position.y;
+	PrepareItemForNetwork(item, message);
+	DeltaPutItem(message, position, player);
+	for (const TCmdPItem &entry : GetDeltaLevel(player).item) {
+		if (entry.bCmd == TCmdPItem::DroppedItem
+		    && entry.def.wIndx == message.def.wIndx
+		    && entry.def.wCI == message.def.wCI
+		    && entry.def.dwSeed == message.def.dwSeed)
+			return true;
+	}
+	return false;
+}
+
 void DeltaSaveLevel()
 {
 	if (!gbIsMultiplayer)

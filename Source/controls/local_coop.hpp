@@ -75,6 +75,13 @@ bool LocalCoopMayStep(const Player &player, Point tile);
  */
 void LocalCoopFollow(const Player &leader, bool restartInTown = false);
 
+/**
+ * The whole party fell and restarts in town (rhyon1024-max's rule): what each hero wears and
+ * holds stays on the floor where that hero fell, to be fetched; the inventory and belt are kept.
+ * Call before the heroes leave their levels.
+ */
+void LocalCoopLeaveGear();
+
 /** Call when the new level is loaded: the heroes who were taken along arrive too. */
 void LocalCoopArrive();
 

@@ -12413,6 +12413,9 @@ msgstr "{:s} se une al grupo"
 msgid "{:s} has the panel"
 msgstr "{:s} tiene el panel"
 
+msgid "{:s}: your equipment lies where you fell"
+msgstr "{:s}: tu equipo quedó donde caíste"
+
 msgid "{:s}: the panel is in use"
 msgstr "{:s}: el panel está en uso"
 

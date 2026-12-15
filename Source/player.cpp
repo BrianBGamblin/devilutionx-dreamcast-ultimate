@@ -3368,6 +3368,8 @@ StartNewLvl(Player &player, interface_mode fom, int lvl)
 
 void RestartTownLvl(Player &player)
 {
+	if (&player == MyPlayer)
+		LocalCoopLeaveGear();
 	InitLevelChange(player);
 
 	player.setLevel(0);

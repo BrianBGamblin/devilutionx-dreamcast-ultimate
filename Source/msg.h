@@ -735,6 +735,12 @@ uint8_t GetLevelForMultiplayer(const Player &player);
 bool IsValidLevelForMultiplayer(uint8_t level);
 bool IsValidLevel(uint8_t level, bool isSetLevel);
 void DeltaAddItem(int ii);
+/**
+ * Local co-op: lays an item on the floor of the level the hero is on, which need not be the level
+ * in play, as a dropped item does (it is there when the level is next entered).
+ * @return false if that level's item list is full; the item is then not laid down.
+ */
+bool DeltaLeaveItem(const Item &item, Point position, const Player &player);
 void DeltaSaveLevel();
 void DeltaLoadLevel();
 /** @brief Clears last sent player command for the local player. This is used when a game tick changes. */
