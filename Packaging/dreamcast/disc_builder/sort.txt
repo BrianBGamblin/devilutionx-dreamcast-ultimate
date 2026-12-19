@@ -934,3 +934,14 @@ diabdat/music/dlvld.wav 999068
 hellfire/nlevels/towndata/town.cel 999067
 hellfire/nlevels/l5data/l5.cel 999066
 hellfire/music/dlvle.wav 999065
+devilutionx/ui_art/gamblin.clx 1000010
+devilutionx/ui_art/gamblin.pal 1000009
+mods/Hellfire/ui_art/hf_titlew.clx 1000008
+hellfire/ui_art/hf_logo1.pal 1000007
+diabdat/ui_art/title.clx 1000006
+diabdat/ui_art/title.pal 1000005
+diabdat/ui_art/logo.clx 1000004
+hellfire/ui_art/hf_logo1.clx 1000003
+diabdat/gendata/logo.smk 999074
+hellfire/gendata/logo.smk 999074
+hellfire/gendata/hellfire.smk 999074
