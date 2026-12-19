@@ -605,6 +605,9 @@ void StartHangWatchdog()
 			// 2097152: the game in Spanish (the language a player reported with)
 			if ((code & 2097152) != 0)
 				forceLocale = "es";
+			// 4194304: every CLX file comes off the disc damaged the first time (the second read
+			// cures it); 8388608: the title art is damaged at every read (it is left out)
+			TestDamageClx = (code & 4194304) != 0 ? 1 : (code & 8388608) != 0 ? 2 : 0;
 			std::printf("SAFE MODE from script: vram heap %s, page flip %s\n", DisableVramHeap ? "off" : "on", DisablePageFlip ? "off" : "on");
 		}
 		if (type == 'p') {
@@ -751,6 +754,7 @@ void PumpInputScript()
 			const VramHeapStats vram = GetVramHeapStats();
 			std::printf("MEM t=%u arena=%d used=%d free=%d game_stack_peak=%u vram_used=%u vram_free=%u vram_largest=%u\n", static_cast<unsigned>(now), mi.arena, mi.uordblks, mi.fordblks,
 			    static_cast<unsigned>(GameStackPeak()), static_cast<unsigned>(vram.used), static_cast<unsigned>(vram.free), static_cast<unsigned>(vram.largestFree));
+			std::printf("DISC damaged CLX reads %u, files given up %u\n", DamagedClxReads, DamagedClxGivenUp);
 			if (entry.code == 2 || entry.code == 3) {
 				// (`m 2`) the largest block one allocation can get (what a big file load needs), found
 				// by trying: KOS prints "Out of memory" for each try that does not fit, which the

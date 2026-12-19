@@ -122,6 +122,16 @@ void LeaveLoad();
 bool LoadGaveUp();
 /** Set when an allocation failed for good: the error screen then says so. */
 extern bool OutOfMemoryNoted;
+/** The size of that allocation in bytes: the error screen shows it (a size far beyond the console's memory was read from damaged data). */
+extern size_t FailedRequestBytes;
+/**
+ * Test scripts: CLX files come off the disc damaged. 1: at the first read of each (the second
+ * read cures it), 2: the title art at every read (it is left out). Defined in engine/load_clx.cpp.
+ */
+extern int TestDamageClx;
+/** Reads of a CLX file that gave damaged data, and files given up after the last attempt. */
+extern unsigned DamagedClxReads;
+extern unsigned DamagedClxGivenUp;
 /** Test scripts: the next large file of a level load asks for more than the console has. */
 extern bool TestFileLoadTooLarge;
 

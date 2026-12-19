@@ -9,6 +9,7 @@
 #include <csetjmp>
 #include <exception>
 #include <new>
+#include <cstdlib>
 #include <malloc.h>
 #include <unistd.h>
 #include <cstdint>
@@ -129,8 +130,8 @@ void abort(void)
 	if (devilution::dc::OutOfMemoryNoted) {
 		// (a failed `new` ends here too: the game is built without exceptions)
 		static char what[56];
-		const struct mallinfo mi = mallinfo();
-		snprintf(what, sizeof(what), "main memory ran out (%d KB free in pieces)", mi.fordblks / 1024);
+		snprintf(what, sizeof(what), "no room for %u KB (%u KB spare in all)",
+		    static_cast<unsigned>(devilution::dc::FailedRequestBytes / 1024), static_cast<unsigned>(devilution::dc::MainMemorySpare() / 1024));
 		DcAssertHandler("out of memory", 0, what, from, "");
 	} else {
 		DcAssertHandler("abort", 0, "abort() called: damaged heap or a library's check", from, "");
@@ -429,6 +430,7 @@ bool OnLoaderThread()
 }
 
 bool OutOfMemoryNoted = false;
+size_t FailedRequestBytes = 0;
 bool TestFileLoadTooLarge = false;
 
 namespace {
@@ -506,5 +508,29 @@ int RunWithGameStack(int (*fn)(int, char **), int argc, char **argv)
 
 } // namespace dc
 } // namespace devilution
+
+/*
+ * The C++ library's operator new throws when it finds no room, and this build has no exceptions:
+ * the throw ended in the unwinder's abort, with nothing known about the request. This one follows
+ * the same protocol (the new-handler lets something go and the request is tried again) and, with
+ * no handler left, notes how much was asked for: the error screen shows it. A size far beyond
+ * the console's memory means the size itself was read from damaged data.
+ */
+void *operator new(std::size_t size)
+{
+	if (size == 0)
+		size = 1;
+	for (;;) {
+		if (void *block = std::malloc(size); block != nullptr)
+			return block;
+		const std::new_handler handler = std::get_new_handler();
+		if (handler == nullptr) {
+			devilution::dc::FailedRequestBytes = size;
+			devilution::dc::OutOfMemoryNoted = true;
+			abort();
+		}
+		handler();
+	}
+}
 
 #endif

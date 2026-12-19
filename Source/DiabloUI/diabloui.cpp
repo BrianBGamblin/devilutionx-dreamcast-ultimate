@@ -833,7 +833,10 @@ void LoadBackgroundArt(const char *pszFile, int frames)
 		return;
 
 #ifdef __DREAMCAST__
-	bgArtCache.emplace(std::move(key), CachedBackground { ArtBackground->clone(), logical_palette });
+	// Not the large ones: Hellfire's title flames are 2.5 MB and are seen once per start; a
+	// second copy of them stayed in memory for the whole session.
+	if (ClxSpriteList { *ArtBackground }.dataSize() <= 512 * 1024)
+		bgArtCache.emplace(std::move(key), CachedBackground { ArtBackground->clone(), logical_palette });
 #endif
 
 	UpdateSystemPalette(logical_palette);

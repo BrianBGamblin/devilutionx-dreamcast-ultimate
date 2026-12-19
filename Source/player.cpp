@@ -2539,6 +2539,7 @@ void OutOfRoomForFile(const char *path, std::size_t bytes)
 	// A level being loaded: given up, and the game goes back to the menu (does not return).
 	LeaveLoad();
 	OutOfMemoryNoted = true;
+	FailedRequestBytes = bytes;
 	abort();
 }
 

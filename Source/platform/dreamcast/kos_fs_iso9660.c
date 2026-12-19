@@ -1156,6 +1156,16 @@ static const uint8_t *dc_ra_get(iso_fd_t *fd, uint32_t sector) {
     return w->data;
 }
 
+/* DevilutionX Dreamcast: forget every sector of file data kept here (the read-ahead windows
+   and the sector cache), so the next read of a file comes from the drive again. For a file
+   that read back damaged and is read once more (engine/load_clx.cpp). */
+void dc_iso_forget_data(void) {
+    mutex_lock(&fh_mutex);
+    dc_ra_clear();
+    bclear_cache(dcache);
+    mutex_unlock(&fh_mutex);
+}
+
 /* Read from a file */
 static ssize_t iso_read(void * h, void *buf, size_t bytes) {
     int rv, c;
