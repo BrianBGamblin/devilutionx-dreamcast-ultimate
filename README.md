@@ -53,6 +53,15 @@ to be fetched (the inventory, belt and gold are kept). To take part of a gold pi
 d-pad (up and down by 1, left and right by 100; hold to repeat), then **B** or **Y** to take it,
 **A** to cancel.
 
+## Also from us: Resident Evil on the Dreamcast
+
+If you like this one, have a look at **Resident Evil 1: Ultimate Dreamcast Edition**: the 1996 game
+on a real Dreamcast, with lamps that flicker, storms outside the windows, pictures at twice the
+detail, Director's Cut and Saturn content, and a new scenario, The Lost Brothers. It is free too,
+and works the same way: you make the disc from your own copy of the game.
+
+**[github.com/BrianBGamblin/resident-evil-1-ultimate-dreamcast-edition](https://github.com/BrianBGamblin/resident-evil-1-ultimate-dreamcast-edition)**
+
 ## Help test multiplayer
 
 Multiplayer is the part that most needs players. Single player has been played on a real
