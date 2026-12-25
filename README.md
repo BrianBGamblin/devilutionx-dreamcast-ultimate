@@ -56,9 +56,10 @@ d-pad (up and down by 1, left and right by 100; hold to repeat), then **B** or *
 ## Also from us: Resident Evil on the Dreamcast
 
 If you like this one, have a look at **Resident Evil 1: Ultimate Dreamcast Edition**: the 1996 game
-on a real Dreamcast, with lamps that flicker, storms outside the windows, pictures at twice the
-detail, Director's Cut and Saturn content, and a new scenario, The Lost Brothers. It is free too,
-and works the same way: you make the disc from your own copy of the game.
+on a real Dreamcast, with lamps that flicker, storms outside the windows, the Saturn version's
+Battle Game, and a new scenario, The Lost Brothers. Sharper pictures and Director's Cut content are
+optional extras. It is free too, and you make the disc from your own copy of the game. It is built
+with a script, so it takes a little more setup than this one; the page has the steps.
 
 **[github.com/BrianBGamblin/resident-evil-1-ultimate-dreamcast-edition](https://github.com/BrianBGamblin/resident-evil-1-ultimate-dreamcast-edition)**
 
