@@ -53,7 +53,7 @@ to be fetched (the inventory, belt and gold are kept). To take part of a gold pi
 d-pad (up and down by 1, left and right by 100; hold to repeat), then **B** or **Y** to take it,
 **A** to cancel.
 
-## Also from us: Resident Evil on the Dreamcast
+## Also from us: more games for the Dreamcast
 
 If you like this one, have a look at **Resident Evil 1: Ultimate Dreamcast Edition**: the 1996 game
 on a real Dreamcast, with lamps that flicker, storms outside the windows, the Saturn version's
@@ -62,6 +62,12 @@ optional extras. It is free too, and you make the disc from your own copy of the
 with a script, so it takes a little more setup than this one; the page has the steps.
 
 **[github.com/BrianBGamblin/resident-evil-1-ultimate-dreamcast-edition](https://github.com/BrianBGamblin/resident-evil-1-ultimate-dreamcast-edition)**
+
+And **Golden Axe: The Revenge of Death Adder - Dreamcast Edition**: Sega's 1992 arcade game running
+natively on the Dreamcast, for up to four players. It is free, and one double-click builds the disc
+on your Windows PC from your own arcade ROM set.
+
+**[github.com/BrianBGamblin/golden-axe-revenge-of-death-adder-dreamcast](https://github.com/BrianBGamblin/golden-axe-revenge-of-death-adder-dreamcast)**
 
 ## Help test multiplayer
 
