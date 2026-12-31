@@ -438,35 +438,145 @@ void SaveStoreRemove(std::string_view archive, const char *name)
 	MarkChanged(target, name);
 }
 
-void SaveStoreCompact()
+namespace {
+
+/** Counts the bytes of what is put (no buffer), or copies them to the buffer. */
+struct PutBytes {
+	std::byte *to;
+	size_t size = 0;
+
+	void Bytes(const void *data, size_t count)
+	{
+		if (to != nullptr && count != 0)
+			std::memcpy(to + size, data, count);
+		size += count;
+	}
+	void Number(uint32_t value)
+	{
+		Bytes(&value, sizeof(value));
+	}
+	void Text(const std::string &text)
+	{
+		Number(static_cast<uint32_t>(text.size()));
+		Bytes(text.data(), text.size());
+	}
+};
+
+struct TakeBytes {
+	const std::byte *from;
+
+	void Bytes(void *data, size_t count)
+	{
+		if (count != 0)
+			std::memcpy(data, from, count);
+		from += count;
+	}
+	uint32_t Number()
+	{
+		uint32_t value;
+		Bytes(&value, sizeof(value));
+		return value;
+	}
+	std::string Text()
+	{
+		const uint32_t length = Number();
+		std::string text(reinterpret_cast<const char *>(from), length);
+		from += length;
+		return text;
+	}
+};
+
+void PutSaveStore(PutBytes &out)
 {
-	// (a game played on alone and quit left a level's packed data and an archive's entry list on
-	// top of the heap: the next game's largest piece was a third smaller than after power-on)
-	std::vector<Archive> moved;
-	moved.reserve(Archives.size());
+	out.Number(static_cast<uint32_t>(Archives.size()));
 	for (const Archive &archive : Archives) {
-		Archive &copy = moved.emplace_back();
-		copy.dir = archive.dir;
-		copy.entries.reserve(archive.entries.size());
+		out.Text(archive.dir);
+		out.Bytes(archive.dirty, sizeof(archive.dirty));
+		out.Number(archive.written ? 1 : 0);
+		out.Number(static_cast<uint32_t>(archive.entries.size()));
 		for (const Entry &entry : archive.entries) {
-			Entry &made = copy.entries.emplace_back();
-			made.name = entry.name;
-			made.packedSize = entry.packedSize;
-			made.rawSize = entry.rawSize;
-			made.best = entry.best;
-			if (entry.packed != nullptr) {
-				made.packed.reset(new std::byte[entry.packedSize > 0 ? entry.packedSize : 1]);
-				std::memcpy(made.packed.get(), entry.packed.get(), entry.packedSize);
+			out.Text(entry.name);
+			out.Number(entry.packedSize);
+			out.Number(entry.rawSize);
+			out.Number(entry.best ? 1 : 0);
+			out.Number(entry.packed != nullptr ? 1 : 0);
+			if (entry.packed != nullptr)
+				out.Bytes(entry.packed.get(), entry.packedSize);
+		}
+	}
+	out.Number(static_cast<uint32_t>(CardDirectory.size()));
+	for (const std::string &name : CardDirectory)
+		out.Text(name);
+	out.Number(static_cast<uint32_t>(LevelsLeftOut.size()));
+	for (const int level : LevelsLeftOut)
+		out.Number(static_cast<uint32_t>(level));
+}
+
+void TakeSaveStore(TakeBytes &in)
+{
+	const uint32_t archives = in.Number();
+	Archives.reserve(archives);
+	for (uint32_t i = 0; i < archives; i++) {
+		Archive &archive = Archives.emplace_back();
+		archive.dir = in.Text();
+		in.Bytes(archive.dirty, sizeof(archive.dirty));
+		archive.written = in.Number() != 0;
+		const uint32_t entries = in.Number();
+		archive.entries.reserve(entries);
+		for (uint32_t j = 0; j < entries; j++) {
+			Entry &entry = archive.entries.emplace_back();
+			entry.name = in.Text();
+			entry.packedSize = in.Number();
+			entry.rawSize = in.Number();
+			entry.best = in.Number() != 0;
+			if (in.Number() != 0) {
+				entry.packed.reset(new std::byte[entry.packedSize > 0 ? entry.packedSize : 1]);
+				in.Bytes(entry.packed.get(), entry.packedSize);
 			}
 		}
-		std::copy(std::begin(archive.dirty), std::end(archive.dirty), std::begin(copy.dirty));
-		copy.written = archive.written;
 	}
-	Archives = std::move(moved);
-	std::vector<std::string> names(CardDirectory.begin(), CardDirectory.end());
-	CardDirectory = std::move(names);
-	// (a copy of the right size: without exceptions shrink_to_fit() does nothing)
-	std::vector<int>(LevelsLeftOut).swap(LevelsLeftOut);
+	const uint32_t names = in.Number();
+	CardDirectory.reserve(names);
+	for (uint32_t i = 0; i < names; i++)
+		CardDirectory.emplace_back(in.Text());
+	const uint32_t levels = in.Number();
+	LevelsLeftOut.reserve(levels);
+	for (uint32_t i = 0; i < levels; i++)
+		LevelsLeftOut.push_back(static_cast<int>(in.Number()));
+}
+
+} // namespace
+
+void SaveStoreCompact()
+{
+	// What a game saved was packed while its level was loaded, so it sits high in the heap, and it
+	// is kept (the card is slow to read). Made again piece by piece, a new piece went to the gap
+	// that fitted it best, which now and then was a small one between the old pieces, as high as
+	// they were: the next game's free memory was in two pieces (a co-op town after a single player
+	// game: 4.1 MB in one piece, not 5.7). So all of it goes into one block first, the pieces are
+	// given back, and they are made again once the heap has joined what is free: with the old
+	// pieces gone there is no gap up there, only the heap's open end, which is used last.
+	PutBytes count { nullptr };
+	PutSaveStore(count);
+	std::byte *kept = static_cast<std::byte *>(std::malloc(count.size));
+	if (kept == nullptr)
+		return;
+	PutBytes out { kept };
+	PutSaveStore(out);
+
+	// (shrink_to_fit() does nothing without exceptions)
+	std::vector<Archive>().swap(Archives);
+	std::vector<std::string>().swap(CardDirectory);
+	std::vector<int>().swap(LevelsLeftOut);
+	// A small block that is given back is kept as it is for the next request of its size
+	// (dlmalloc's "fast bins"); a request for a large block makes the heap join what is free.
+	// (volatile: the compiler takes out a request whose block is given straight back)
+	void *volatile joined = std::malloc(4096);
+	std::free(joined);
+
+	TakeBytes in { kept };
+	TakeSaveStore(in);
+	std::free(kept);
 }
 
 void SaveStoreTrim(std::string_view keep)

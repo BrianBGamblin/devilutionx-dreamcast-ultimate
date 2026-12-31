@@ -41,6 +41,8 @@ void sound_init();
  * during play). Leaving a menu or the game saves it in any case.
  */
 void DcWarmCheckpoint();
+/** Where the records of the menu's two sounds are in memory, for the test rig's heap report (null: not loaded). */
+void DcMenuSoundRecords(const void **move, const void **select);
 /** Loads an effect (and the ones it alternates with) now, if spare video memory has room. */
 void DcPreloadSfx(SfxID id);
 /**

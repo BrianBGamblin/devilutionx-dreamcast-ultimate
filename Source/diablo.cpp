@@ -251,10 +251,10 @@ void FreeGame()
 	music_stop();
 #ifdef __DREAMCAST__
 	// The sound effects the game kept (their samples are in video memory, their records in the
-	// main heap where the last level put them, high up): the menu loads its own two again, and
-	// the next game its own early in its first level's loading.
+	// main heap where the last level put them, high up). The menu's own two are loaded again when
+	// all of the game is given back (StartGame), and the next game's early in its first level's
+	// loading.
 	effects_cleanup_sfx(false);
-	ui_sound_init();
 #endif
 }
 
@@ -2870,10 +2870,14 @@ bool StartGame(bool bNewGame, bool bSinglePlayer)
 		// The session is over: the menus answer to the first controller again (in co-op they
 		// followed the panel's holder, and a second player who held it left them on pad 2).
 		LocalCoopReset();
-#ifdef __DREAMCAST__
-		dc::SaveStoreCompact();
-#endif
 		UnloadFonts();
+#ifdef __DREAMCAST__
+		// What outlives the game is made again here, after everything of the game is given back,
+		// the fonts too: made earlier, a piece of it now and then took a small gap between blocks
+		// about to go, high in the heap, and the next game's free memory was in two pieces.
+		dc::SaveStoreCompact();
+		ui_sound_init();
+#endif
 
 		// If the player left the game into the main menu,
 		// initialize main menu resources.

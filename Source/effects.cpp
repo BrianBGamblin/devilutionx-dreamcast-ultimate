@@ -923,6 +923,16 @@ void DcSfxCounts(unsigned *asked, unsigned *started, unsigned *busy, unsigned *l
 	*late = SfxBackgroundLate;
 }
 
+void DcMenuSoundRecords(const void **move, const void **select)
+{
+	const auto record = [](SfxID id) -> const void * {
+		const size_t index = static_cast<size_t>(id);
+		return index < sgSFX.size() ? sgSFX[index].pSnd.get() : nullptr;
+	};
+	*move = record(SfxID::MenuMove);
+	*select = record(SfxID::MenuSelect);
+}
+
 unsigned DcAlwaysLoadedMissing()
 {
 	unsigned missing = 0;

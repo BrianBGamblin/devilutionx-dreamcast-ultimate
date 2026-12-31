@@ -29,6 +29,7 @@ namespace devilution {
 // effects.h (which this directory's include path cannot take in whole)
 void DcBackgroundSoundStats(unsigned *loads, unsigned *late, unsigned *stackPeak);
 unsigned DcAlwaysLoadedMissing();
+void DcMenuSoundRecords(const void **move, const void **select);
 } // namespace devilution
 
 #include <algorithm>
@@ -772,6 +773,12 @@ void PumpInputScript()
 				}
 				std::printf("MEMPIECE largest %u KB, spare in all %u KB, heap top %p\n", static_cast<unsigned>(lo / 1024),
 				    static_cast<unsigned>(MainMemorySpare() / 1024), sbrk(0));
+				{
+					const void *menuMove = nullptr;
+					const void *menuSelect = nullptr;
+					DcMenuSoundRecords(&menuMove, &menuSelect);
+					std::printf("MENUSOUNDS records at %p and %p\n", menuMove, menuSelect);
+				}
 				// The heap's blocks in address order (KOS's malloc is dlmalloc 2.7 on one contiguous
 				// heap starting just after the program, at `end` rounded as KOS's sbrk does): every
 				// block in use of 16 KB or more, and every one in the top megabyte, which is what
