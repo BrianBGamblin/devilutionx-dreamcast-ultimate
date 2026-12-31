@@ -1110,6 +1110,19 @@ bool HandleMouseEventList(const SDL_Event &event, UiList *uiList)
 	lastListClickIndex = index;
 	lastListClickTicks = ticksNow;
 
+#ifdef __DREAMCAST__
+	// One click picks an entry, as in the lists that show nothing about the highlighted entry
+	// (the main menu). Here the first click only highlighted, and the second had to follow within
+	// half a second: with a mouse on a console, heroes, the way to play and every setting took
+	// a double click (jmbceloto-stack, a real Dreamcast).
+	(void)doubleClicked;
+	if (hasFocusCallback && SelectedItem != index) {
+		UiFocus(index, true, false);
+		// (an entry that cannot be chosen passes the highlight on to its neighbour)
+		if (SelectedItem != index)
+			return true;
+	}
+#else
 	if (hasFocusCallback && SelectedItem != index) {
 		UiFocus(index, true, false);
 		return true;
@@ -1118,6 +1131,7 @@ bool HandleMouseEventList(const SDL_Event &event, UiList *uiList)
 	if (hasFocusCallback && !doubleClicked) {
 		return true;
 	}
+#endif
 
 	if (HasAnyOf(uiList->GetItem(index)->uiFlags, UiFlags::ElementHidden | UiFlags::ElementDisabled))
 		return false;
