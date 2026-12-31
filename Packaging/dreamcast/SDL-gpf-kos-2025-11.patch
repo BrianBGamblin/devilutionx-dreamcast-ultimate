@@ -1,5 +1,5 @@
 diff --git a/include/SDL_dreamcast.h b/include/SDL_dreamcast.h
-index 2cb2efc..8330552 100644
+index 2cb2efc8..8330552d 100644
 --- a/include/SDL_dreamcast.h
 +++ b/include/SDL_dreamcast.h
 @@ -15,6 +15,7 @@ typedef enum {
@@ -27,7 +27,7 @@ index 2cb2efc..8330552 100644
  void SDL_DC_RestoreSoundBuffer(void);
  
 diff --git a/src/audio/dc/aica/SDL_dcaudio.c b/src/audio/dc/aica/SDL_dcaudio.c
-index a13cca3..a10c21f 100644
+index a13cca31..a10c21ff 100644
 --- a/src/audio/dc/aica/SDL_dcaudio.c
 +++ b/src/audio/dc/aica/SDL_dcaudio.c
 @@ -34,6 +34,7 @@
@@ -177,7 +177,7 @@ index a13cca3..a10c21f 100644
  }
  
 diff --git a/src/audio/dc/aica/aica.h b/src/audio/dc/aica/aica.h
-index 90ffab6..040d8d2 100644
+index 90ffab68..040d8d24 100644
 --- a/src/audio/dc/aica/aica.h
 +++ b/src/audio/dc/aica/aica.h
 @@ -21,6 +21,7 @@
@@ -224,7 +224,7 @@ index 90ffab6..040d8d2 100644
  		for (i=0; i<0x1800; i++) \
  			if (!(*g2_fifo & 0x11)) break; \
 diff --git a/src/joystick/dc/SDL_sysjoystick.c b/src/joystick/dc/SDL_sysjoystick.c
-index 7423aaa..e50382a 100644
+index 7423aaa2..e50382ab 100644
 --- a/src/joystick/dc/SDL_sysjoystick.c
 +++ b/src/joystick/dc/SDL_sysjoystick.c
 @@ -52,7 +52,7 @@ extern unsigned __sdl_dc_mouse_shift;
@@ -292,7 +292,7 @@ index 7423aaa..e50382a 100644
  	if (cond->joy2x!=prev_joy2x)
  		SDL_PrivateJoystickAxis(joystick, 4, cond->joy2x);
 diff --git a/src/thread/dc/SDL_sysmutex.c b/src/thread/dc/SDL_sysmutex.c
-index 6ce6a8f..7516902 100644
+index 6ce6a8fe..7516902f 100644
 --- a/src/thread/dc/SDL_sysmutex.c
 +++ b/src/thread/dc/SDL_sysmutex.c
 @@ -27,12 +27,17 @@
@@ -350,8 +350,180 @@ index 6ce6a8f..7516902 100644
  	}
  	return 0;
  #endif /* SDL_THREADS_DISABLED */
+diff --git a/src/video/dc/SDL_dcevents.c b/src/video/dc/SDL_dcevents.c
+index b22466b7..924a5b23 100644
+--- a/src/video/dc/SDL_dcevents.c
++++ b/src/video/dc/SDL_dcevents.c
+@@ -37,6 +37,7 @@
+ #include <dc/maple.h>
+ #include <dc/maple/mouse.h>
+ #include <dc/maple/keyboard.h>
++#include <dc/vblank.h>
+ #include <stdio.h>
+ #include <arch/arch.h>
+ #include <arch/timer.h>
+@@ -74,47 +75,123 @@ const static unsigned short sdl_key[] = {
+ // 	SDLK_RCTRL,SDLK_RSHIFT,SDLK_RALT,0 /* S2 */,
+ // };
+ 
+-#define	MOUSE_WHEELUP 	(1<<4)
+-#define	MOUSE_WHEELDOWN	(1<<5)
+-
+-const static char sdl_mousebtn[] = {
+-	MOUSE_LEFTBUTTON,
+-	MOUSE_RIGHTBUTTON,
+-	MOUSE_SIDEBUTTON,
+-	MOUSE_WHEELUP,
+-	MOUSE_WHEELDOWN
++/* The mouse's own buttons (KOS: a bit set = held down) and the number SDL has for each. */
++static const struct {
++	unsigned mask;
++	Uint8 button;
++} mouse_buttons[] = {
++	{ MOUSE_LEFTBUTTON, SDL_BUTTON_LEFT },
++	{ MOUSE_RIGHTBUTTON, SDL_BUTTON_RIGHT },
++	{ MOUSE_SIDEBUTTON, SDL_BUTTON_MIDDLE },
+ };
+ 
++/* What the mouse did since the program last looked, noted at every vertical blank. The mouse
++   reports how far it moved since its last report, 60 times a second: a game that draws 30
++   pictures a second and looks once a picture would lose half of the way, and a quick click. */
++#define MOUSE_STEPS 32
++static struct mouse_step {
++	int dx, dy, dz;
++	unsigned buttons;
++	int only_moves; /* no button and no wheel in it */
++} mouse_steps[MOUSE_STEPS];
++static volatile unsigned mouse_first, mouse_count;
++static unsigned mouse_seen_buttons;
++static int mouse_vblank = -1;
++
++static void mouse_note(uint32_t code, void *data) {
++	maple_device_t *dev;
++	mouse_state_t *state = NULL;
++	struct mouse_step *step;
++	int dx = 0, dy = 0, dz = 0, only_moves;
++	unsigned buttons = 0; /* (a mouse that is pulled out lets go of its buttons) */
++
++	(void)code;
++	(void)data;
++	if ((dev = maple_enum_type(0, MAPLE_FUNC_MOUSE)) != NULL)
++		state = (mouse_state_t *)dev->status;
++	if (state != NULL && dev->status_valid) {
++		buttons = state->buttons;
++		dx = state->dx;
++		dy = state->dy;
++		dz = state->dz;
++		/* counted: the same report must not be counted again if the next one is late */
++		state->dx = state->dy = state->dz = 0;
++	}
++	if (dx == 0 && dy == 0 && dz == 0 && buttons == mouse_seen_buttons)
++		return;
++	/* A move goes on from the move before it. After a button it is a step of its own: the
++	   click belongs where the pointer was, not where it went next. */
++	only_moves = dz == 0 && buttons == mouse_seen_buttons;
++	if (only_moves && mouse_count != 0) {
++		step = &mouse_steps[(mouse_first + mouse_count - 1) % MOUSE_STEPS];
++		if (step->only_moves) {
++			step->dx += dx;
++			step->dy += dy;
++			return;
++		}
++	}
++	if (mouse_count == MOUSE_STEPS) {
++		/* Not looked at for a long time (a loading screen): the oldest two become one. */
++		struct mouse_step *next = &mouse_steps[(mouse_first + 1) % MOUSE_STEPS];
++		next->dx += mouse_steps[mouse_first].dx;
++		next->dy += mouse_steps[mouse_first].dy;
++		mouse_first = (mouse_first + 1) % MOUSE_STEPS;
++		mouse_count--;
++	}
++	step = &mouse_steps[(mouse_first + mouse_count) % MOUSE_STEPS];
++	step->dx = dx;
++	step->dy = dy;
++	step->dz = dz;
++	step->buttons = buttons;
++	step->only_moves = only_moves;
++	mouse_seen_buttons = buttons;
++	mouse_count++;
++}
++
+ static void mouse_update(void) {
+-    maple_device_t *dev;
+-    mouse_state_t *state;
+-	
+-	static int prev_buttons;
+-	int buttons,changed;
+-	int i,dx,dy;
+-	
+-	//DC: Check if any mouse is connected
+-	if(!(dev = maple_enum_type(0, MAPLE_FUNC_MOUSE)) ||
+-       !(state = maple_dev_status(dev)))
+-        return;
+-	
+-	buttons = state->buttons^0xff;
+-	if (state->dz<0) buttons|=MOUSE_WHEELUP;
+-	if (state->dz>0) buttons|=MOUSE_WHEELDOWN;
+-
+-	dx=state->dx>>__sdl_dc_mouse_shift;
+-	dy=state->dy>>__sdl_dc_mouse_shift;
+-	if (dx||dy)
+-		SDL_PrivateMouseMotion(0,1,dx,dy);
+-
+-	changed = buttons^prev_buttons;
+-	for(i=0;i<sizeof(sdl_mousebtn);i++) {
+-		if (changed & sdl_mousebtn[i]) {
+-			//Do not flip state.
+-			SDL_PrivateMouseButton((buttons & sdl_mousebtn[i])?SDL_PRESSED:SDL_RELEASED,i,0,0);
++	static unsigned prev_buttons;
++	static int rest_x, rest_y;
++	const int divide = 1 << __sdl_dc_mouse_shift;
++
++	if (mouse_vblank < 0) {
++		mouse_vblank = vblank_handler_add(mouse_note, NULL);
++		return;
++	}
++	while (mouse_count != 0) {
++		struct mouse_step step;
++		unsigned i, changed;
++		int dx, dy;
++		const int irq = irq_disable();
++		step = mouse_steps[mouse_first];
++		mouse_first = (mouse_first + 1) % MOUSE_STEPS;
++		mouse_count--;
++		irq_restore(irq);
++
++		/* The part of a slow move that is less than a pixel waits for the next one. (A shift
++		   to the right lost it one way and rounded it up the other: the pointer drifted.) */
++		rest_x += step.dx;
++		rest_y += step.dy;
++		dx = rest_x / divide;
++		dy = rest_y / divide;
++		rest_x -= dx * divide;
++		rest_y -= dy * divide;
++		if (dx || dy)
++			SDL_PrivateMouseMotion(0, 1, dx, dy);
++
++		changed = step.buttons ^ prev_buttons;
++		for (i = 0; i < sizeof(mouse_buttons) / sizeof(mouse_buttons[0]); i++) {
++			if (changed & mouse_buttons[i].mask)
++				SDL_PrivateMouseButton((step.buttons & mouse_buttons[i].mask) ? SDL_PRESSED : SDL_RELEASED, mouse_buttons[i].button, 0, 0);
++		}
++		prev_buttons = step.buttons;
++
++		/* the wheel: one press and release a turn, as SDL has it */
++		if (step.dz != 0) {
++			const Uint8 wheel = step.dz < 0 ? SDL_BUTTON_WHEELUP : SDL_BUTTON_WHEELDOWN;
++			SDL_PrivateMouseButton(SDL_PRESSED, wheel, 0, 0);
++			SDL_PrivateMouseButton(SDL_RELEASED, wheel, 0, 0);
+ 		}
+ 	}
+-	prev_buttons = buttons;
+ }
+ 
+ static void keyboard_update(void) {
 diff --git a/src/video/dc/SDL_dcvideo.c b/src/video/dc/SDL_dcvideo.c
-index 13562a2..9f3f059 100644
+index 13562a25..9f3f0595 100644
 --- a/src/video/dc/SDL_dcvideo.c
 +++ b/src/video/dc/SDL_dcvideo.c
 @@ -337,6 +337,16 @@ static void *sdl_dc_memfreed;

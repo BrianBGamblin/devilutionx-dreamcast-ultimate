@@ -41,22 +41,27 @@ if [ ! -f "$DEPS/lib/libbz2.a" ]; then
 fi
 
 # GPF's SDL 1.2 (PVR DMA video, hardware palette) at the tested commit, with this port's changes
-if [ ! -f "$DEPS/lib/libSDL.a" ]; then
+# (built again when those changes are not the ones the library here was made with)
+SDL_PATCH="$HERE/SDL-gpf-kos-2025-11.patch"
+if [ ! -f "$DEPS/lib/libSDL.a" ] || ! cmp -s "$SDL_PATCH" "$DEPS/SDL-made-with.patch"; then
     cd "$DEPS/src"
     if [ ! -d SDL-gpf ]; then
         # long paths: the SDL tree has deep Xcode template folders
         git -c core.longpaths=true -c core.autocrlf=false clone -q -b SDL-dreamhal--GLDC https://github.com/GPF/SDL-1.2 SDL-gpf
         git -C SDL-gpf config core.longpaths true
         git -C SDL-gpf config core.autocrlf false
-        git -C SDL-gpf checkout -q f162f95a6855ef955fd45d1cdb261b8f814c508c
-        git -C SDL-gpf apply "$HERE/SDL-gpf-kos-2025-11.patch"
     fi
+    # (whatever was changed by hand in there is kept as a patch beside it)
+    git -C SDL-gpf diff > "$DEPS/SDL-before-rebuild.patch"
+    git -C SDL-gpf checkout -q -f f162f95a6855ef955fd45d1cdb261b8f814c508c
+    git -C SDL-gpf apply "$SDL_PATCH"
     # Makefile.dc does not quote its install paths: stage in a path without spaces
     STAGE=/tmp/diablo-gpfsdl
     rm -rf $STAGE
     make -C SDL-gpf -f Makefile.dc -j8 INSTALL_LIB_DIR=$STAGE/lib INSTALL_INCLUDE_DIR=$STAGE/include/SDL
     cp $STAGE/lib/libSDL.a "$DEPS/lib/"
     cp $STAGE/include/SDL/*.h "$DEPS/include/SDL/"
+    cp "$SDL_PATCH" "$DEPS/SDL-made-with.patch"
 fi
 
 # the game (unpacked data layout, the default)
