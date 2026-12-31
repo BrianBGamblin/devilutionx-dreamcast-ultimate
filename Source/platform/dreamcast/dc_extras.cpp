@@ -7,6 +7,7 @@
 
 #include "dc_extras.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -245,13 +246,15 @@ void TestSpeedReport()
 
 namespace {
 /**
- * How many display refreshes (60 a second) each frame stays up for. A frame that takes 40 ms
- * to make is shown for 3 refreshes whatever happens, and one that takes 30 for 2: when the
- * cost of a scene sits between two of those steps, frames alternate between them and the
- * motion is uneven. Auto holds every frame for the same time, picked from what frames have
- * been costing, and only changes step when that has clearly moved (the gaps between the
- * numbers below): 20 a second is the rate the game itself runs at, and the one Diablo was
- * drawn at originally.
+ * How many display refreshes (60 a second) each frame stays up for, at least. Frames that take
+ * 30 ms to make come out for 2 refreshes most of the time and for 1 now and then, and that one
+ * is seen as a jerk: Auto holds every frame for 2 there (30 a second), and for 3 from about
+ * 43 ms (20 a second, the rate the game itself runs at and Diablo was drawn at originally).
+ * Only there: where frames are ready well before the held time is over, holding them costs more
+ * than the evenness is worth. (It used to hold from 16 ms on, so a scene the console could show
+ * 55 times a second was shown 30 times, and one it could show 27 times, 20 times: players in
+ * co-op, where frames take longer, found the game much smoother with Frame Pacing off.)
+ * With these numbers Auto never costs more than about one frame in six.
  */
 int FramePacing(DcFramePacing setting)
 {
@@ -274,24 +277,49 @@ int FramePacing(DcFramePacing setting)
 		refreshes = 3;
 		break;
 	case DcFramePacing::Auto: {
-		const uint32_t work = PerfWorkUs();
+		static uint32_t average = 0; // over about a second: one frame costs quite another than the next
+		static int counted = 0;
+		static uint64_t changedMs = 0;
+		uint32_t work = PerfWorkUs();
 		// (not measured yet, or afresh: PerfRestartWork)
 		if (work == 0) {
 			refreshes = 1;
+			average = 0;
+			counted = 0;
+			break;
+		}
+		// The first frames of a level are slow ones: nothing is decided before some have been seen,
+		// and until then the average moves quickly to what the frames cost now.
+		const uint32_t weight = counted < 60 ? 3 : 31;
+		// (one long wait, as when a player joins, says little about the frames after it)
+		if (average != 0)
+			work = std::min(work, average + average / 8);
+		average = average == 0 ? work : (average * weight + work) / (weight + 1);
+		if (counted < 60) {
+			counted++;
 			break;
 		}
 		const int before = refreshes;
-		// A frame has to be ready a little before its turn; the sound thread takes its share too.
-		if (refreshes == 1 && work > 16000)
+		// (the gaps between the numbers keep it from going back and forth)
+		if (refreshes == 1 && average > 29000)
 			refreshes = 2;
-		else if (refreshes == 2 && work > 36500)
+		else if (refreshes == 2 && average > 43000)
 			refreshes = 3;
-		else if (refreshes == 3 && work < 33000)
+		else if (refreshes == 3 && average < 41500)
 			refreshes = 2;
-		else if (refreshes == 2 && work < 14000)
+		else if (refreshes == 2 && average < 27500)
 			refreshes = 1;
-		if (refreshes != before)
-			printf("PACING %d -> %d refreshes a frame, work %u us\n", before, refreshes, static_cast<unsigned>(work));
+		if (refreshes == before)
+			break;
+		// A change of step is seen too: each is kept for some seconds, unless the frames have
+		// become so quick that holding them any longer would be the greater loss.
+		const uint64_t now = timer_ms_gettime64();
+		if (now - changedMs < 4000 && average > (before == 3 ? 39500 : 25500)) {
+			refreshes = before;
+			break;
+		}
+		changedMs = now;
+		printf("PACING %d -> %d refreshes a frame, work %u us\n", before, refreshes, static_cast<unsigned>(average));
 		break;
 	}
 	}

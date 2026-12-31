@@ -12612,8 +12612,8 @@ msgstr "Muestra un informe sobre tu consola y tu tarjeta de memoria cada vez que
 msgid "Frame Pacing"
 msgstr "Ritmo de cuadros"
 
-msgid "How long each picture stays on screen. Auto: when the console cannot keep up, every picture stays the same time (30 or 20 a second) for even motion. OFF: as fast as they come."
-msgstr "Cuánto dura cada imagen en pantalla. Automático: si la consola no da abasto, todas duran lo mismo (30 o 20 por segundo) y el movimiento es regular. APAGADO: tan rápido como llegan."
+msgid "How long each picture stays on screen. Auto: when the console manages about 30 or 20 a second, every picture stays the same time, for even motion. OFF: as fast as they come."
+msgstr "Cuánto dura cada imagen en pantalla. Automático: si la consola ronda las 30 o 20 por segundo, todas duran lo mismo y el movimiento es regular. APAGADO: tan rápido como llegan."
 
 msgid "Auto"
 msgstr "Automático"
