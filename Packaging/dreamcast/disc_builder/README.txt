@@ -30,13 +30,27 @@ PLAYING IT
   Settings -> Dreamcast in the game menu has the console's own options (picture size, frame
   pacing, video chip drawing, lighting, the speed meter). Press Start on a second or third
   controller in town or a dungeon to join with another hero (local co-op).
-
+  A hero who falls in co-op stays on the level where they fell; the others can go on
+  without them. To bring them back, a player has to return to that level and use
+  Resurrect there (Adria sells the scrolls); the fallen hero's panel names the level.
+  If the whole party falls, Restart in Town brings everybody back with 1 life and no
+  mana, and what each hero was wearing stays on the floor where that hero fell: go
+  back for it in the same game (it is lost when the game ends). Inventory, belt and
+  gold are kept.
+  Part of a gold pile: press Y on the gold in the inventory, set the amount with the d-pad
+  (up and down by 1, left and right by 100, hold to repeat), B or Y takes it, A cancels.
   A hero can be played with a Dreamcast keyboard and mouse instead of a controller: with a
   controller plugged in as well, press F2 on the keyboard in town or a dungeon, pick the hero
   with left and right and press Enter. That hero has a pointer of its own: the left button
   walks, attacks, picks up and opens, the right button casts the readied spell, 1 to 8 use the
   belt, F5 to F8 pick a quick spell. Any other key (I, C, B, S, Tab, Esc...) takes the main
   panel for that hero and does what the key does; Start on a controller takes it back.
+
+  Saves go to a memory card (VMU). A full game takes most of a card (up to about 170 of its
+  200 blocks), so a card kept for this game is best. With more than one card plugged in,
+  Settings -> Dreamcast -> Memory Card picks the one the game uses.
+  The town stash is saved to the card with the game (3 blocks or more); Diablo and
+  Hellfire each keep a stash of their own.
 
 ONLINE AND NETWORK PLAY (EXPERIMENTAL)
   With a Broadband Adapter the game can host or join games over a home network, and online
