@@ -45,6 +45,13 @@ In the game, **Settings → Dreamcast** has the console's own options (picture s
 lighting, sound level, a speed meter). Press **Start on a second or third controller** in town or a
 dungeon to join with another hero.
 
+A hero can be played with a **Dreamcast keyboard and mouse** instead of a controller: with a
+controller plugged in as well, press **F2** on the keyboard in town or a dungeon, pick the hero with
+left and right and press Enter. That hero has a pointer of its own: the left button walks, attacks,
+picks up and opens, the right button casts the readied spell, 1 to 8 use the belt, F5 to F8 pick a
+quick spell. Any other key (I, C, B, S, Tab, Esc...) takes the main panel for that hero and does
+what the key does; Start on a controller takes the panel back.
+
 In co-op a fallen hero stays on the level where they fell, and the party can go on without them. To
 bring them back, someone has to return to that level and use **Resurrect** (Adria sells the
 scrolls); the fallen hero's panel names the level. If the whole party falls, *Restart in Town*

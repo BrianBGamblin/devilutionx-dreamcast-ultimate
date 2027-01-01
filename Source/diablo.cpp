@@ -793,6 +793,10 @@ void PrepareForFadeIn()
 void GameEventHandler(const SDL_Event &event, uint16_t modState)
 {
 	[[maybe_unused]] const Options &options = GetOptions();
+	// Local co-op: a keyboard and mouse that play a hero of their own, who does not hold the main
+	// panel, are that hero's and nothing of the panel holder's.
+	if (LocalCoopKeyboardMouseEvent(event))
+		return;
 	StaticVector<ControllerButtonEvent, 4> ctrlEvents = ToControllerButtonEvents(event);
 	for (const ControllerButtonEvent ctrlEvent : ctrlEvents) {
 		GameAction action;
@@ -1926,6 +1930,11 @@ void OptionLanguageCodeChanged()
 const auto OptionChangeHandlerLanguage = (GetOptions().Language.code.SetValueChangedCallback(OptionLanguageCodeChanged), true);
 
 } // namespace
+
+void CoopLeftMouseCmd(bool isShiftHeld)
+{
+	LeftMouseCmd(isShiftHeld);
+}
 
 void InitKeymapActions()
 {

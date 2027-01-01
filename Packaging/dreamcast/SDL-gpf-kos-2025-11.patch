@@ -1,5 +1,5 @@
 diff --git a/include/SDL_dreamcast.h b/include/SDL_dreamcast.h
-index 2cb2efc8..8330552d 100644
+index 2cb2efc8..14ad4d4d 100644
 --- a/include/SDL_dreamcast.h
 +++ b/include/SDL_dreamcast.h
 @@ -15,6 +15,7 @@ typedef enum {
@@ -20,7 +20,7 @@ index 2cb2efc8..8330552d 100644
 +unsigned long long SDL_DC_AudioCpuTime(void);
 +void *SDL_DC_AudioThread(void);
 +
-+/* Which controller port (0-3) joystick 0 reads. Default 0. */
++/* Which controller port (0-3) joystick 0 reads, or -1 for none. Default 0. */
 +void SDL_DC_SetPrimaryPad(int port);
 +
  void SDL_DC_SetSoundBuffer(void *buffer);
@@ -224,7 +224,7 @@ index 90ffab68..040d8d24 100644
  		for (i=0; i<0x1800; i++) \
  			if (!(*g2_fifo & 0x11)) break; \
 diff --git a/src/joystick/dc/SDL_sysjoystick.c b/src/joystick/dc/SDL_sysjoystick.c
-index 7423aaa2..e50382ab 100644
+index 7423aaa2..38ec6073 100644
 --- a/src/joystick/dc/SDL_sysjoystick.c
 +++ b/src/joystick/dc/SDL_sysjoystick.c
 @@ -52,7 +52,7 @@ extern unsigned __sdl_dc_mouse_shift;
@@ -236,7 +236,7 @@ index 7423aaa2..e50382ab 100644
  #define	MAX_HATS	2
  
  #define	JOYNAMELEN	8
-@@ -124,6 +124,14 @@ void SDL_DC_EmulateMouse(SDL_bool value)
+@@ -124,6 +124,16 @@ void SDL_DC_EmulateMouse(SDL_bool value)
  	__sdl_dc_emulate_mouse=(int)value;
  }
  
@@ -244,18 +244,21 @@ index 7423aaa2..e50382ab 100644
 +
 +void SDL_DC_SetPrimaryPad(int port)
 +{
-+	if (port >= 0 && port < 4)
++	/* -1: joystick 0 reads no controller at all (the hero who holds the main panel plays with
++	   the keyboard and mouse); what it held is let go */
++	if (port >= -1 && port < 4)
 +		__sdl_dc_primary_pad=port;
 +}
 +
  
  
  int SDL_SYS_JoystickInit(void)
-@@ -492,7 +500,15 @@ static void joyUpdate(SDL_Joystick *joystick) {
+@@ -492,8 +502,22 @@ static void joyUpdate(SDL_Joystick *joystick) {
  
  
  	//Get buttons of the Controller
 -	maple_device_t * dev = SYS_Joystick_addr[joystick->index];
+-    cond = (cont_state_t *)maple_dev_status(dev);
 +	/* Local co-op: joystick 0 can be given another controller port (the hero who holds the
 +	   main panel plays with the full control scheme); that port's joystick gets port A. */
 +	int port = joystick->index;
@@ -263,12 +266,19 @@ index 7423aaa2..e50382ab 100644
 +		port = __sdl_dc_primary_pad;
 +	else if (port == __sdl_dc_primary_pad)
 +		port = 0;
-+	maple_device_t * dev = maple_enum_type(port, MAPLE_FUNC_CONTROLLER);
-+	if (!dev) return;
-     cond = (cont_state_t *)maple_dev_status(dev);
++	if (port < 0) {
++		/* no controller: everything at rest */
++		static cont_state_t at_rest;
++		cond = &at_rest;
++	} else {
++		maple_device_t * dev = maple_enum_type(port, MAPLE_FUNC_CONTROLLER);
++		if (!dev) return;
++		cond = (cont_state_t *)maple_dev_status(dev);
++	}
  
      if (!cond) return;
-@@ -713,6 +729,22 @@ if (virtual_keyboard_visible) {
+ 
+@@ -713,6 +737,22 @@ if (virtual_keyboard_visible) {
  			}
  		SDL_PrivateJoystickAxis(joystick, 3, cond->ltrig);
      }

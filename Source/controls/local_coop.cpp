@@ -1,6 +1,7 @@
 /**
  * @file controls/local_coop.cpp
- * @brief Several heroes on one console and one screen, each with its own controller
+ * @brief Several heroes on one console and one screen, each with its own controller,
+ * or one of them with the keyboard and mouse
  */
 #include "controls/local_coop.hpp"
 
@@ -15,11 +16,13 @@
 #include <optional>
 #include <string>
 
+#include <SDL.h>
 #include <dc/maple.h>
 #include <dc/maple/controller.h>
 #include <fmt/format.h>
 
 #include "controls/axis_direction.h"
+#include "controls/control_mode.hpp"
 #include "controls/game_controls.h"
 #include "controls/plrctrls.h"
 #include "engine/render/scrollrt.h"
@@ -44,11 +47,14 @@
 #include "minitext.h"
 #include "menu.h"
 #include "missiles.h"
+#include "monster.h"
+#include "objects.h"
 #include "options.h"
 #include "panels/spell_icons.hpp"
 #include "panels/spell_list.hpp"
 #include "pfile.h"
 #include "tables/playerdat.hpp"
+#include "towners.h"
 #include "msg.h"
 #include "multi.h"
 #include "platform/dreamcast/dc_input_script.hpp"
@@ -116,13 +122,52 @@ int PanelCursorPlayer = -1;
 int PanelCursor = CURSOR_HAND;
 int PanelCursorTicks = 0;
 
-/** Buttons held at the previous tick, per controller port, to see presses. */
+/**
+ * Who plays with what. A hero's number is its place in Players[]; the controllers are counted as
+ * KallistiOS counts those plugged in (the first, the second...), which is the hero's number too
+ * until the keyboard and mouse take a hero of their own: that hero's place has no controller, and
+ * the controller that would have had it takes the next free place when it presses Start
+ * (and so does a controller whose place that was, in turn).
+ */
+int SlotPad[MAX_PLRS] = { 0, 1, 2, 3 };
+/** The hero the keyboard and mouse play as their own, or -1: they are the panel holder's, beside its controller. */
+int KbmSlot = -1;
+/** The place whose join box the keyboard has open, or -1. */
+int KbmChoosingSlot = -1;
+/** The key that brings in a hero for the keyboard and mouse. (F2 saves a game for one; a game for several has no use for it.) */
+constexpr SDLKey KbmJoinKey = SDLK_F2;
+
+/** The keyboard and mouse of a hero of their own, while that hero does not hold the main panel. */
+struct KeyboardMouse {
+	CoopPointer pointer;
+	/** Keys pressed since the last tick. */
+	SDLKey keys[8];
+	int keyCount = 0;
+	/** A key that asked for the main panel this tick: pressed again for the hero once it has it. */
+	SDLKey panelKey = SDLK_UNKNOWN;
+	/** What the pointer is on, for the hero's line. */
+	std::string text;
+	UiFlags color {};
+};
+KeyboardMouse Kbm;
+
+/** The place the controller plays, or -1. */
+int SlotOfPad(int padIndex)
+{
+	for (int slot = 0; slot < MAX_PLRS; slot++) {
+		if (SlotPad[slot] == padIndex)
+			return slot;
+	}
+	return -1;
+}
+
+/** Buttons held at the previous tick, per controller, to see presses. */
 uint32_t LastButtons[MAX_PLRS];
 bool LastLeftTrigger[MAX_PLRS];
 bool LastRightTrigger[MAX_PLRS];
 
 /**
- * Per controller port: Start is held and neither trigger has been down with it. Only then
+ * Per controller: Start is held and neither trigger has been down with it. Only then
  * does letting Start go ask for the main panel.
  */
 bool StartAlone[MAX_PLRS];
@@ -182,7 +227,7 @@ constexpr size_t MaxSavedChoices = 8;
 HeroChoice Choices[MaxSavedChoices + 6];
 size_t ChoiceCount = 0;
 
-/** Index into Choices of each controller that is choosing, or -1. */
+/** Index into Choices of each place whose controller (or the keyboard) is choosing, or -1. */
 int Choosing[MAX_PLRS] = { -1, -1, -1, -1 };
 
 bool ChoiceIsTaken(const HeroChoice &choice)
@@ -246,7 +291,7 @@ const char *NewHeroName(HeroClass heroClass, uint8_t pnum)
 	return Names[row][(pnum + SDL_GetTicks()) % 3];
 }
 
-/** The chosen hero for the controller in port `pnum`, standing next to the panel holder. */
+/** The chosen hero for the place `pnum`, standing next to the panel holder. */
 void Join(uint8_t pnum, const HeroChoice &choice)
 {
 	Player &player = Players[pnum];
@@ -348,10 +393,10 @@ bool CameraValid = false;
 
 } // namespace
 
-bool LocalCoopView(Point &viewTile, Displacement &sceneOffset)
+void LocalCoopMoveCamera()
 {
 	if (JoinedCount == 0)
-		return false;
+		return;
 
 	int sumX = 0;
 	int sumY = 0;
@@ -368,8 +413,7 @@ bool LocalCoopView(Point &viewTile, Displacement &sceneOffset)
 	}
 	if (count == 0) {
 		// Nobody left standing: stay where the camera was.
-		if (!CameraValid)
-			return false;
+		return;
 	} else {
 		const Point target { sumX / count, sumY / count };
 		// Follow at once while the heroes walk; glide when the middle jumps (a join, a death).
@@ -384,6 +428,17 @@ bool LocalCoopView(Point &viewTile, Displacement &sceneOffset)
 		}
 		CameraValid = true;
 	}
+}
+
+bool LocalCoopView(Point &viewTile, Displacement &sceneOffset)
+{
+	if (JoinedCount == 0)
+		return false;
+	// (asked before the first frame of a level: the camera goes to the heroes at once)
+	if (!CameraValid)
+		LocalCoopMoveCamera();
+	if (!CameraValid)
+		return false;
 
 	// The tile whose centre is nearest, and what is left over.
 	const int diagonal = CameraPixel.x / (TILE_WIDTH / 2);      // tile.x - tile.y
@@ -545,6 +600,10 @@ void LocalCoopArrive()
 		ExitWaiting[pnum] = false;
 	}
 	CameraValid = false;
+	// (what the keyboard hero's pointer was on stayed on the old level)
+	const Point pointerAt = Kbm.pointer.position;
+	Kbm.pointer = {};
+	Kbm.pointer.position = pointerAt;
 }
 
 namespace {
@@ -558,11 +617,33 @@ bool PanelIsFree()
 
 void GivePanelTo(Player &player)
 {
+	if (KbmSlot >= 0 && KbmSlot == MyPlayerId) {
+		// from the hero on the keyboard and mouse: its pointer stays where it is, as its own,
+		// and a button it holds is not the next holder's
+		Kbm.pointer = {};
+		Kbm.pointer.position = MousePosition;
+		Kbm.keyCount = 0;
+		sgbMouseDown = CLICK_NONE;
+		LastPlayerAction = PlayerActionType::None;
+	}
 	MyPlayer = &player;
 	MyPlayerId = player.getId();
 	InspectPlayer = MyPlayer;
-	// Joystick 0, which the full control scheme listens to, now reads this hero's port.
-	SDL_DC_SetPrimaryPad(MyPlayerId);
+	// Joystick 0, which the full control scheme listens to, now reads this hero's controller;
+	// none at all for the hero on the keyboard and mouse.
+	const bool keyboard = KbmSlot >= 0 && KbmSlot == MyPlayerId;
+	SDL_DC_SetPrimaryPad(keyboard ? -1 : SlotPad[MyPlayerId]);
+	if (KbmSlot >= 0)
+		CoopSetControlMode(keyboard);
+	if (keyboard) {
+		// the game's pointer is this hero's from here on
+		MousePosition = Kbm.pointer.position;
+		SetCursorPos(MousePosition);
+		sgbMouseDown = CLICK_NONE;
+		LastPlayerAction = PlayerActionType::None;
+		Kbm.pointer.down = 0;
+		Kbm.keyCount = 0;
+	}
 	InitLevelCursor();
 	for (uint32_t &buttons : LastButtons)
 		buttons = ~0U; // nothing held right now counts as a new press
@@ -1232,7 +1313,11 @@ void UpdateTargetText()
 			TargetColor[pnum] = UiFlags::ColorWhite;
 		} else if (&player == MyPlayer)
 			CoopTargetLabel(TargetText[pnum], TargetColor[pnum], false); // its controller searched this frame already
-		else
+		else if (static_cast<int>(pnum) == KbmSlot) {
+			// what its own pointer is on (ProcessKeyboardMouse)
+			TargetText[pnum] = Kbm.text;
+			TargetColor[pnum] = Kbm.color;
+		} else
 			due[pnum] = true;
 	}
 	// The others search in turn, one a game tick: each search walks the floor around its hero.
@@ -1278,7 +1363,7 @@ void LocalCoopDrawHud(const Surface &out)
 			    { .flags = UiFlags::ColorWhitegold });
 			DrawString(out, choice.isNew ? std::string(className) : fmt::format(fmt::runtime(_("{:s}, level {:d}")), className, static_cast<int>(choice.hero.level)),
 			    Rectangle { { cx + 4, choiceY + 15 }, { ChoiceWidth - 8, 14 } }, { .flags = UiFlags::ColorWhite });
-			DrawString(out, _("A join   B back"), Rectangle { { cx + 4, choiceY + 28 }, { ChoiceWidth - 8, 14 } }, { .flags = UiFlags::ColorWhite });
+			DrawString(out, static_cast<int>(pnum) == KbmChoosingSlot ? _("Enter join   Esc back") : _("A join   B back"), Rectangle { { cx + 4, choiceY + 28 }, { ChoiceWidth - 8, 14 } }, { .flags = UiFlags::ColorWhite });
 			choiceY += ChoiceHeight + 4;
 			continue;
 		}
@@ -1314,6 +1399,16 @@ void LocalCoopDrawHud(const Surface &out)
 		DrawCachedLine(out, x + 4, y + BoxHeight - StripTargetH - 1, BoxWidth - 8, StripTargetH, BoxWidth - 8, UiFlags::VerticalCenter, true,
 		    TargetText[pnum], TargetColor[pnum], StripLines[pnum]);
 	}
+	// The pointer of the hero on the keyboard and mouse while it does not hold the main panel (the
+	// game's own pointer is the holder's). The view and the row of small panels are drawn again
+	// every frame; the main panel is not, so the pointer stays off it.
+	if (KbmSlot >= 0 && KbmSlot != MyPlayerId && OnSharedScreen(Players[KbmSlot])) {
+		const int bottom = SmallPanelsUp ? out.h() : std::min<int>(out.h(), GetMainPanel().position.y);
+		const Size size = GetInvItemSize(CURSOR_HAND);
+		const Point at = Kbm.pointer.position;
+		if (at.y < bottom)
+			DrawSoftwareCursor(out.subregion(0, 0, out.w(), bottom), at + Displacement { 0, size.height - 1 }, CURSOR_HAND);
+	}
 }
 
 bool LocalCoopAllDead()
@@ -1328,6 +1423,9 @@ bool LocalCoopAllDead()
 void LocalCoopTestDump()
 {
 	std::printf("COOP inspect==my %d my %d\n", InspectPlayer == MyPlayer ? 1 : 0, static_cast<int>(MyPlayerId));
+	std::printf("COOPDEV keyboard hero %d choosing %d pointer %d,%d on %d,%d; controllers of the heroes %d %d %d %d; control mode %d device %d; game pointer %d,%d; store %d\n", KbmSlot + 1, KbmChoosingSlot + 1,
+	    Kbm.pointer.position.x, Kbm.pointer.position.y, Kbm.pointer.tile.x, Kbm.pointer.tile.y, SlotPad[0], SlotPad[1], SlotPad[2], SlotPad[3],
+	    static_cast<int>(ControlMode), static_cast<int>(ControlDevice), MousePosition.x, MousePosition.y, IsPlayerInStore() ? 1 : 0);
 	std::printf("COOPUI holder %d inventory %d cursor %d\n", static_cast<int>(MyPlayerId) + 1, invflag ? 1 : 0, pcurs);
 	for (size_t i = 0; i < Players.size(); i++) {
 		const Player &player = Players[i];
@@ -1343,6 +1441,58 @@ void LocalCoopTestDump()
 			std::printf("COOPGEAR %u worn %d floor %d\n", static_cast<unsigned>(i + 1), worn, static_cast<int>(ActiveItemCount));
 		}
 	}
+}
+
+void LocalCoopTestPointer(int what)
+{
+	if (KbmSlot < 0)
+		return;
+	const Player &player = Players[KbmSlot];
+	Point tile {};
+	int best = INT32_MAX;
+	const auto consider = [&](Point at) {
+		const int distance = player.position.tile.WalkingDistance(at);
+		if (distance < best) {
+			best = distance;
+			tile = at;
+		}
+	};
+	static const char *const Names[] = { "monster", "item", "object", "townsperson" };
+	if (what == 0) {
+		for (size_t i = 0; i < ActiveMonsterCount; i++) {
+			const Monster &monster = Monsters[ActiveMonsters[i]];
+			if (monster.hitPoints > 0 && !monster.isPlayerMinion())
+				consider(monster.position.tile);
+		}
+	} else if (what == 1) {
+		for (int i = 0; i < ActiveItemCount; i++)
+			consider(Items[ActiveItems[i]].position);
+	} else if (what == 2) {
+		for (int i = 0; i < ActiveObjectCount; i++) {
+			const Object &object = Objects[ActiveObjects[i]];
+			if (object.canInteractWith())
+				consider(object.position);
+		}
+	} else if (what == 3) {
+		for (const Towner &towner : Towners)
+			consider(towner.position);
+	} else {
+		return;
+	}
+	if (best == INT32_MAX) {
+		std::printf("COOPTEST no %s for the pointer\n", Names[what]);
+		return;
+	}
+	const int zoom = *GetOptions().Graphics.zoom ? 2 : 1;
+	const Point shown = GetScreenPosition(tile) + Displacement { TILE_WIDTH / 2, -TILE_HEIGHT / 2 };
+	const Point screen { std::clamp<int>(shown.x * zoom, 0, gnScreenWidth - 1), std::clamp<int>(shown.y * zoom, 0, gnScreenHeight - 1) };
+	if (KbmSlot == MyPlayerId) {
+		MousePosition = screen;
+		SetCursorPos(screen);
+	} else {
+		Kbm.pointer.position = screen;
+	}
+	std::printf("COOPTEST pointer of player %d on the %s at %d,%d (screen %d,%d), %d steps away\n", KbmSlot + 1, Names[what], tile.x, tile.y, screen.x, screen.y, best);
 }
 
 LocalPlayerScope::LocalPlayerScope(Player &player)
@@ -1378,6 +1528,11 @@ void LocalCoopReset()
 	PanelRequest = -1;
 	PanelCursorPlayer = -1;
 	SDL_DC_SetPrimaryPad(0);
+	for (int slot = 0; slot < MAX_PLRS; slot++)
+		SlotPad[slot] = slot;
+	KbmSlot = -1;
+	KbmChoosingSlot = -1;
+	Kbm = {};
 	for (bool &hasSave : HasSave)
 		hasSave = false;
 	for (int &choosing : Choosing)
@@ -1410,6 +1565,187 @@ void LocalCoopReset()
 	}
 }
 
+bool LocalCoopKeyboardHeroHolds()
+{
+	return KbmSlot >= 0 && KbmSlot == (ScopeDepth != 0 ? static_cast<int>(ScopeOuterPlayer->getId()) : static_cast<int>(MyPlayerId));
+}
+
+bool LocalCoopKeyboardMouseEvent(const SDL_Event &event)
+{
+	const bool key = event.type == SDL_KEYDOWN || event.type == SDL_KEYUP;
+	const bool mouse = event.type == SDL_MOUSEMOTION || event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP;
+	if ((!key && !mouse) || !gbIsMultiplayer || !IsLoopback || MyPlayer == nullptr || !gbRunGame)
+		return false;
+	const auto noteKey = [&] {
+		if (event.type == SDL_KEYDOWN && Kbm.keyCount < static_cast<int>(std::size(Kbm.keys)))
+			Kbm.keys[Kbm.keyCount++] = event.key.keysym.sym;
+	};
+	if (KbmSlot < 0) {
+		// Not a hero of their own (yet): only the key that brings one in, and the join box's keys.
+		if (!key || (KbmChoosingSlot < 0 && event.key.keysym.sym != KbmJoinKey))
+			return false;
+		noteKey();
+		return true;
+	}
+	if (KbmSlot == MyPlayerId)
+		return false; // that hero holds the main panel: the game's own keyboard and mouse
+
+	// Its own hero, who does not hold the panel: noted here, acted on at the game tick.
+	CoopPointer &pointer = Kbm.pointer;
+	if (key) {
+		const SDLKey sym = event.key.keysym.sym;
+		if (sym == SDLK_LSHIFT || sym == SDLK_RSHIFT)
+			pointer.shift = event.type == SDL_KEYDOWN;
+		else
+			noteKey();
+		return true;
+	}
+	if (event.type == SDL_MOUSEMOTION) {
+		// The mouse says how far it moved. (A test script says where the pointer is.)
+		if (event.motion.xrel != 0 || event.motion.yrel != 0) {
+			pointer.position.x += event.motion.xrel;
+			pointer.position.y += event.motion.yrel;
+		} else {
+			pointer.position = { event.motion.x, event.motion.y };
+		}
+		pointer.position.x = std::clamp<int>(pointer.position.x, 0, gnScreenWidth - 1);
+		pointer.position.y = std::clamp<int>(pointer.position.y, 0, gnScreenHeight - 1);
+		return true;
+	}
+	const bool down = event.type == SDL_MOUSEBUTTONDOWN;
+	if (event.button.button == SDL_BUTTON_LEFT) {
+		if (down && pointer.down == 0) {
+			pointer.down = CLICK_LEFT;
+			pointer.leftPressed = true;
+		} else if (!down && pointer.down == CLICK_LEFT) {
+			pointer.down = 0;
+		}
+	} else if (event.button.button == SDL_BUTTON_RIGHT) {
+		if (down && pointer.down == 0) {
+			pointer.down = CLICK_RIGHT;
+			pointer.rightPressed = true;
+		} else if (!down && pointer.down == CLICK_RIGHT) {
+			pointer.down = 0;
+		}
+	}
+	return true;
+}
+
+namespace {
+
+/** F2 on the keyboard: the join box for a hero played with the keyboard and mouse. */
+void OpenKeyboardJoinBox()
+{
+	// Only beside a hero who has a controller: the keyboard and mouse were that hero's too until now.
+	if (MyPlayer->_pLvlChanging || SlotPad[MyPlayerId] < 0 || !ReadPad(SlotPad[MyPlayerId]).present)
+		return;
+	// The first place nobody plays: the heroes are numbered in the order they came in. (A
+	// controller that would have had that place takes the next free one when it presses Start.)
+	int slot = -1;
+	for (int place = 0; place < MAX_PLRS && slot < 0; place++) {
+		if (place != MyPlayerId && !Joined[place] && !Players[place].plractive && Choosing[place] < 0)
+			slot = place;
+	}
+	if (slot < 0)
+		return;
+	SlotPad[slot] = -1;
+	BuildChoices();
+	Choosing[slot] = NextChoice(static_cast<int>(ChoiceCount) - 1, 1);
+	KbmChoosingSlot = slot;
+	std::printf("COOP keyboard opens the join box for player %d\n", slot + 1);
+}
+
+/** The keys and the mouse of the hero played with them, once a game tick. */
+void ProcessKeyboardMouse()
+{
+	SDLKey keys[std::size(Kbm.keys)];
+	const int keyCount = Kbm.keyCount;
+	std::copy_n(Kbm.keys, keyCount, keys);
+	Kbm.keyCount = 0;
+
+	if (KbmSlot < 0) {
+		for (int i = 0; i < keyCount; i++) {
+			if (KbmChoosingSlot < 0) {
+				if (keys[i] == KbmJoinKey)
+					OpenKeyboardJoinBox();
+				continue;
+			}
+			const int slot = KbmChoosingSlot;
+			int &choosing = Choosing[slot];
+			switch (keys[i]) {
+			case SDLK_LEFT:
+				choosing = NextChoice(choosing, -1);
+				break;
+			case SDLK_RIGHT:
+				choosing = NextChoice(choosing, 1);
+				break;
+			case SDLK_ESCAPE:
+				choosing = -1;
+				KbmChoosingSlot = -1;
+				break;
+			case SDLK_RETURN:
+			case SDLK_KP_ENTER: {
+				const HeroChoice choice = Choices[choosing];
+				choosing = -1;
+				KbmChoosingSlot = -1;
+				if (ChoiceIsTaken(choice) || MyPlayer->_pLvlChanging)
+					break;
+				Join(static_cast<uint8_t>(slot), choice);
+				if (!Joined[slot])
+					break;
+				// From here on the keyboard and mouse are this hero's, and the hero who holds the
+				// panel plays with its controller alone.
+				KbmSlot = slot;
+				Kbm = {};
+				Kbm.pointer.position = MousePosition;
+				sgbMouseDown = CLICK_NONE;
+				LastPlayerAction = PlayerActionType::None;
+				CoopSetControlMode(false);
+				std::printf("COOP keyboard and mouse play player %d\n", slot + 1);
+				return;
+			}
+			default:
+				break;
+			}
+		}
+		// (as for a controller's box: it closes when the party changes level)
+		if (KbmChoosingSlot >= 0 && MyPlayer->_pLvlChanging) {
+			Choosing[KbmChoosingSlot] = -1;
+			KbmChoosingSlot = -1;
+		}
+		return;
+	}
+	if (KbmSlot == MyPlayerId)
+		return;
+
+	Player &player = Players[KbmSlot];
+	const bool able = player.plractive && player.isOnActiveLevel() && !player._pLvlChanging && !player.hasNoLife();
+	if (!able) {
+		const Point at = Kbm.pointer.position;
+		Kbm.pointer = {};
+		Kbm.pointer.position = at;
+		Kbm.text.clear();
+		return;
+	}
+	const LocalPlayerScope scope(player);
+	for (int i = 0; i < keyCount; i++) {
+		const SDLKey sym = keys[i];
+		if (sym >= SDLK_1 && sym <= SDLK_8) {
+			CoopPerform(CoopAction::Belt, sym - SDLK_1);
+		} else if (sym >= SDLK_F5 && sym <= SDLK_F8) {
+			CoopPerform(CoopAction::QuickSpell, sym - SDLK_F5);
+		} else if (sym != KbmJoinKey && sym != SDLK_LCTRL && sym != SDLK_RCTRL && sym != SDLK_LALT && sym != SDLK_RALT && sym != SDLK_CAPSLOCK && sym != SDLK_NUMLOCK) {
+			// Everything else is the main panel's (inventory, character, spell book, quick spells,
+			// the map, the menu): the hero asks for the panel, and has the key when it gets it.
+			LocalCoopRequestPanel(player);
+			Kbm.panelKey = sym;
+		}
+	}
+	CoopPointerTick(Kbm.pointer, Kbm.text, Kbm.color);
+}
+
+} // namespace
+
 void LocalCoopProcessInput()
 {
 	if (!gbIsMultiplayer || !IsLoopback || MyPlayer == nullptr)
@@ -1417,14 +1753,29 @@ void LocalCoopProcessInput()
 
 	// Every controller but the one of the hero who holds the main panel: that one goes
 	// through the full control scheme (joystick 0).
-	for (uint8_t pnum = 0; pnum < Players.size() && pnum < MAX_PLRS; pnum++) {
-		if (pnum == MyPlayerId)
+	for (int padIndex = 0; padIndex < MAX_PLRS; padIndex++) {
+		int slot = SlotOfPad(padIndex);
+		if (slot == MyPlayerId)
 			continue;
-		const PadState pad = ReadPad(pnum);
-		const uint32_t pressed = pad.buttons & ~LastButtons[pnum];
-		LastButtons[pnum] = pad.buttons;
+		const PadState pad = ReadPad(padIndex);
+		const uint32_t pressed = pad.buttons & ~LastButtons[padIndex];
+		LastButtons[padIndex] = pad.buttons;
 		if (!pad.present)
 			continue;
+		if (slot < 0) {
+			// its place went to the hero on the keyboard and mouse: Start takes the next free one
+			if ((pressed & CONT_START) == 0)
+				continue;
+			// (a controller that would have had that place, and has not joined, is sent on the same way)
+			for (int free = 0; free < MAX_PLRS && slot < 0; free++) {
+				if (free != MyPlayerId && free != KbmSlot && free != KbmChoosingSlot && Choosing[free] < 0 && !Joined[free] && !Players[free].plractive)
+					slot = free;
+			}
+			if (slot < 0)
+				continue;
+			SlotPad[slot] = padIndex;
+		}
+		const auto pnum = static_cast<uint8_t>(slot);
 
 		Player &player = Players[pnum];
 		if (!Joined[pnum]) {
@@ -1456,17 +1807,17 @@ void LocalCoopProcessInput()
 		// the panel away from that hero.
 		const bool startHeld = (pad.buttons & CONT_START) != 0;
 		if ((pressed & CONT_START) != 0)
-			StartAlone[pnum] = true;
+			StartAlone[padIndex] = true;
 		if (pad.leftTrigger || pad.rightTrigger)
-			StartAlone[pnum] = false;
+			StartAlone[padIndex] = false;
 		// Start + Y puts this hero's strip away, and brings it back.
 		if (startHeld && (pressed & CONT_Y) != 0) {
-			StartAlone[pnum] = false;
+			StartAlone[padIndex] = false;
 			StripHidden[pnum] = !StripHidden[pnum];
 			std::printf("COOP strip of player %d %s\n", pnum + 1, StripHidden[pnum] ? "hidden" : "shown");
 		}
-		if (!startHeld && StartAlone[pnum]) {
-			StartAlone[pnum] = false;
+		if (!startHeld && StartAlone[padIndex]) {
+			StartAlone[padIndex] = false;
 			LocalCoopRequestPanel(player);
 		}
 		if (!player.plractive || !player.isOnActiveLevel() || player._pLvlChanging || player.hasNoLife())
@@ -1476,10 +1827,10 @@ void LocalCoopProcessInput()
 		CoopWalkInDir(player, PadDirection(pad));
 
 		// The same buttons as player 1's defaults. Held attack repeats; the rest act once.
-		const bool leftTriggerPressed = pad.leftTrigger && !LastLeftTrigger[pnum];
-		const bool rightTriggerPressed = pad.rightTrigger && !LastRightTrigger[pnum];
-		LastLeftTrigger[pnum] = pad.leftTrigger;
-		LastRightTrigger[pnum] = pad.rightTrigger;
+		const bool leftTriggerPressed = pad.leftTrigger && !LastLeftTrigger[padIndex];
+		const bool rightTriggerPressed = pad.rightTrigger && !LastRightTrigger[padIndex];
+		LastLeftTrigger[padIndex] = pad.leftTrigger;
+		LastRightTrigger[padIndex] = pad.rightTrigger;
 		if ((pad.buttons & CONT_B) != 0) {
 			if ((pressed & CONT_B) != 0 || (player._pmode == PM_STAND && player.destAction == ACTION_NONE))
 				CoopPerform(CoopAction::Primary);
@@ -1494,6 +1845,8 @@ void LocalCoopProcessInput()
 		if (rightTriggerPressed && !startHeld)
 			CoopPerform(CoopAction::Mana);
 	}
+
+	ProcessKeyboardMouse();
 
 	if (PanelCursorPlayer >= 0) {
 		Player &player = Players[PanelCursorPlayer];
@@ -1528,6 +1881,19 @@ void LocalCoopProcessInput()
 				std::printf("COOP panel asked by player %d while the holder is busy\n", static_cast<int>(player.getId()) + 1);
 			}
 		}
+	}
+
+	// The key that asked for the panel for the hero on the keyboard: now that it has it, the key
+	// is pressed for it (one press of I hands over the panel and opens the inventory).
+	if (Kbm.panelKey != SDLK_UNKNOWN) {
+		if (KbmSlot >= 0 && KbmSlot == MyPlayerId) {
+			SDL_Event again {};
+			again.type = SDL_KEYDOWN;
+			again.key.state = SDL_PRESSED;
+			again.key.keysym.sym = Kbm.panelKey;
+			SDL_PushEvent(&again);
+		}
+		Kbm.panelKey = SDLK_UNKNOWN;
 	}
 
 	// The holder fell: a hero still standing gets the panel at once. (A fallen holder can open

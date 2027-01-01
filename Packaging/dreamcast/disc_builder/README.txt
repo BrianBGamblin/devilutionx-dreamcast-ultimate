@@ -31,6 +31,13 @@ PLAYING IT
   pacing, video chip drawing, lighting, the speed meter). Press Start on a second or third
   controller in town or a dungeon to join with another hero (local co-op).
 
+  A hero can be played with a Dreamcast keyboard and mouse instead of a controller: with a
+  controller plugged in as well, press F2 on the keyboard in town or a dungeon, pick the hero
+  with left and right and press Enter. That hero has a pointer of its own: the left button
+  walks, attacks, picks up and opens, the right button casts the readied spell, 1 to 8 use the
+  belt, F5 to F8 pick a quick spell. Any other key (I, C, B, S, Tab, Esc...) takes the main
+  panel for that hero and does what the key does; Start on a controller takes it back.
+
 ONLINE AND NETWORK PLAY (EXPERIMENTAL)
   With a Broadband Adapter the game can host or join games over a home network, and online
   through a relay server with a four-letter game code (Multi Player, Ethernet, "Set an online

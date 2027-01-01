@@ -25,6 +25,8 @@
 #include "control/control.hpp"
 #include "controls/input.h"
 #include "controls/local_coop.hpp"
+#include "cursor.h"
+#include "towners.h"
 #include "controls/plrctrls.h"
 #include "gamemenu.h"
 #include "gmenu.h"
@@ -896,6 +898,64 @@ void TestToughHero(int spellSet)
 				break;
 			}
 		}
+		return;
+	}
+	// (-121, -122, -123: the pointer of the hero on the keyboard and mouse goes onto the nearest
+	// monster, item on the floor, object; -128: onto the nearest townsperson; -124 / -125: the
+	// mouse's left button goes down / up where the pointer is; -126 / -127: the right one)
+	if ((spellSet <= -121 && spellSet >= -123) || spellSet == -128) {
+		LocalCoopTestPointer(spellSet == -128 ? 3 : -121 - spellSet);
+		return;
+	}
+	if (spellSet <= -124 && spellSet >= -127) {
+		SDL_Event click {};
+		const bool down = spellSet == -124 || spellSet == -126;
+		click.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+		click.button.button = spellSet >= -125 ? SDL_BUTTON_LEFT : SDL_BUTTON_RIGHT;
+		click.button.state = down ? SDL_PRESSED : SDL_RELEASED;
+		click.button.x = static_cast<Uint16>(MousePosition.x);
+		click.button.y = static_cast<Uint16>(MousePosition.y);
+		SDL_PushEvent(&click);
+		return;
+	}
+	// (-129: every hero played on this console is put down two or three steps from the blacksmith)
+	if (spellSet == -129) {
+		const Towner *smith = nullptr;
+		for (const Towner &towner : Towners) {
+			if (towner._ttype == TOWN_SMITH)
+				smith = &towner;
+		}
+		if (smith == nullptr)
+			return;
+		for (Player &player : Players) {
+			if (!player.plractive || !IsLocalPlayer(player) || !player.isOnActiveLevel())
+				continue;
+			std::optional<Point> to;
+			DoCrawl(2, 4, [&](Displacement displacement) {
+				const Point pos = smith->position + displacement;
+				if (!InDungeonBounds(pos) || dPlayer[pos.x][pos.y] != 0 || dMonster[pos.x][pos.y] != 0 || !IsTileWalkable(pos))
+					return true;
+				to = pos;
+				return false;
+			});
+			if (!to)
+				continue;
+			dPlayer[player.position.tile.x][player.position.tile.y] = 0;
+			ClrPlrPath(player);
+			player.destAction = ACTION_NONE;
+			player.position.tile = *to;
+			player.position.future = *to;
+			player.position.old = *to;
+			player.occupyTile(*to, false);
+			ChangeLightXY(player.lightId, *to);
+			ChangeVisionXY(player.getId(), *to);
+			std::printf("HEROES player %d put at %d,%d by the blacksmith at %d,%d\n", static_cast<int>(player.getId()) + 1, to->x, to->y, smith->position.x, smith->position.y);
+		}
+		return;
+	}
+	// (-120: the pointer's arithmetic checked against the frame, tile by tile: POINTERCHECK)
+	if (spellSet == -120) {
+		TestPointerCheck();
 		return;
 	}
 	// (-102: the game stops for 2.5 seconds, for the stall line under the FPS figure)

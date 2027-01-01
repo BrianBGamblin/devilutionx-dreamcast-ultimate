@@ -42,6 +42,8 @@ enum cursor_id : uint8_t {
 
 extern int pcursmonst;
 extern int8_t pcursinvitem;
+/** Previously highlighted monster */
+extern int pcurstemp;
 extern uint16_t pcursstashitem;
 extern int8_t pcursitem;
 
@@ -71,6 +73,10 @@ void InitLevelCursor();
 void CheckRportal();
 void CheckTown();
 void CheckCursMove();
+#ifdef __DREAMCAST__
+/** Test scripts: whether the pointer picks the tile the frame shows under it (prints POINTERCHECK). */
+void TestPointerCheck();
+#endif
 
 void DrawSoftwareCursor(const Surface &out, Point position, int cursId);
 

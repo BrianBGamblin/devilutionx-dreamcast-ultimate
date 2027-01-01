@@ -20,6 +20,11 @@ namespace devilution {
 
 struct Player;
 struct Surface;
+} // namespace devilution
+
+union SDL_Event;
+
+namespace devilution {
 
 #ifdef __DREAMCAST__
 #define DEVILUTIONX_LOCAL_COOP 1
@@ -61,6 +66,23 @@ private:
  * on and the pixels to shift the scene by. Returns false when co-op is not active.
  */
 bool LocalCoopView(Point &viewTile, Displacement &sceneOffset);
+
+/** Call once before a frame is drawn: the shared camera follows the heroes. */
+void LocalCoopMoveCamera();
+
+/**
+ * A hero can be played with the keyboard and mouse instead of a controller: F2 on the keyboard
+ * opens the join box (left and right pick, Enter joins, Esc closes it). Until then the keyboard
+ * and mouse are the panel holder's, beside its controller, as in a game for one.
+ *
+ * Give every keyboard and mouse event of the game to this first. It returns true when the event
+ * is that hero's own while it does not hold the main panel (or the join box's), and is not to go
+ * anywhere else; false when it is the panel holder's, as always.
+ */
+bool LocalCoopKeyboardMouseEvent(const SDL_Event &event);
+
+/** True while the hero played with the keyboard and mouse holds the main panel. */
+bool LocalCoopKeyboardHeroHolds();
 
 /**
  * The leash: whether a local hero may step onto `tile`. A step that would take the party
@@ -151,12 +173,18 @@ void LocalCoopProcessInput();
 /** Prints a line per active player, for test scripts. */
 void LocalCoopTestDump();
 
+/** Test scripts: the pointer of the hero on the keyboard and mouse goes onto the nearest monster (0), item on the floor (1) or object (2). */
+void LocalCoopTestPointer(int what);
+
 #else
 
 bool IsLocalPlayer(const Player &player);
 inline bool IsLocalCoopActive() { return false; }
 inline bool LocalCoopAllDead() { return true; }
 inline bool LocalCoopView(Point &, Displacement &) { return false; }
+inline void LocalCoopMoveCamera() { }
+inline bool LocalCoopKeyboardMouseEvent(const SDL_Event &) { return false; }
+inline bool LocalCoopKeyboardHeroHolds() { return false; }
 inline bool LocalCoopMayStep(const Player &, Point) { return true; }
 inline void LocalCoopFollow(const Player &, bool = false) { }
 inline void LocalCoopArrive() { }

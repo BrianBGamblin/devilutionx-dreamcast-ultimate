@@ -412,6 +412,14 @@ void Push(const ScriptEntry &entry, bool down)
 		e.button.y = y;
 		break;
 	}
+	case 'd':
+		// the mouse moves by (code, hold - 1000): what a real mouse reports, how far and not where to
+		if (!down)
+			return;
+		e.type = SDL_MOUSEMOTION;
+		e.motion.xrel = static_cast<Sint16>(entry.code);
+		e.motion.yrel = static_cast<Sint16>(static_cast<int>(entry.hold) - 1000);
+		break;
 	default:
 		return;
 	}
@@ -1068,7 +1076,7 @@ void PumpInputScript()
 			std::printf("INPUT t=%u %c %d\n", static_cast<unsigned>(now), entry.type, entry.code);
 			Push(entry, true);
 			entry.pressed = true;
-		} else if (now >= entry.ms + (entry.type == 'c' || entry.type == 'r' ? TapMs : entry.hold)) {
+		} else if (now >= entry.ms + (entry.type == 'c' || entry.type == 'r' || entry.type == 'd' ? TapMs : entry.hold)) {
 			Push(entry, false);
 			entry.done = true;
 		}

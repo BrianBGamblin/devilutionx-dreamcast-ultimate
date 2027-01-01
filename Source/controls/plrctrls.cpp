@@ -502,8 +502,14 @@ void FindTrigger()
 	CheckRportal();
 }
 
+/** True while WalkInDir runs for a local co-op hero's own controller, not the panel holder's. */
+bool CoopWalking = false;
+
 bool IsStandingGround()
 {
+	// (the stand-ground button and toggle are the panel holder's)
+	if (CoopWalking)
+		return false;
 	if (ControlMode == ControlTypes::Gamepad) {
 		const ControllerButtonCombo standGroundCombo = GetOptions().Padmapper.ButtonComboForAction("StandGround");
 		return StandToggle || IsControllerButtonComboPressed(standGroundCombo);
@@ -1472,7 +1478,8 @@ bool IsPathBlocked(Point position, Direction dir)
 void WalkInDir(Player &player, AxisDirection dir)
 {
 	if (dir.x == AxisDirectionX_NONE && dir.y == AxisDirectionY_NONE) {
-		if (ControlMode != ControlTypes::KeyboardAndMouse && player.walkpath[0] != WALK_NONE && player.destAction == ACTION_NONE)
+		// (a co-op hero's own controller stops it whatever the panel holder plays with)
+		if ((CoopWalking || ControlMode != ControlTypes::KeyboardAndMouse) && player.walkpath[0] != WALK_NONE && player.destAction == ACTION_NONE)
 			NetSendCmdLoc(player.getId(), true, CMD_WALKXY, player.position.future); // Stop walking
 		return;
 	}
@@ -1820,7 +1827,19 @@ void LogGamepadChange(GamepadLayout newGamepad)
 
 void CoopWalkInDir(Player &player, AxisDirection dir)
 {
+	CoopWalking = true;
 	WalkInDir(player, dir);
+	CoopWalking = false;
+}
+
+void CoopSetControlMode(bool keyboardAndMouse)
+{
+	const ControlTypes type = keyboardAndMouse ? ControlTypes::KeyboardAndMouse : ControlTypes::Gamepad;
+	ControlDevice = type;
+	if (ControlMode != type) {
+		ControlMode = type;
+		CalculatePanelAreas();
+	}
 }
 
 const Player *FindFallenHeroNearby()
@@ -1843,7 +1862,7 @@ const Player *FindFallenHeroNearby()
 	return found;
 }
 
-void CoopPerform(CoopAction action)
+void CoopPerform(CoopAction action, int param)
 {
 	// Everything the auto-aim and the panels keep in globals belongs to player 1: put it
 	// aside, act with a clean slate, put it back.
@@ -1933,6 +1952,14 @@ void CoopPerform(CoopAction action)
 		if (ObjectUnderCursor != nullptr)
 			NetSendCmdLoc(MyPlayerId, true, CMD_DISARMXY, cursPosition);
 		break;
+	case CoopAction::Belt:
+		if (param >= 0 && param < MaxBeltItems && !MyPlayer->SpdList[param].isEmpty())
+			UseInvItem(INVITEM_BELT_FIRST + param);
+		break;
+	case CoopAction::QuickSpell:
+		if (param >= 0)
+			ToggleSpell(static_cast<size_t>(param));
+		break;
 	}
 
 	pcursmonst = savedMonster;
@@ -1950,6 +1977,139 @@ void CoopPerform(CoopAction action)
 	CharFlag = savedChar;
 	QuestLogIsOpen = savedQuestLog;
 	SpellbookFlag = savedSpellbook;
+	InspectPlayer = savedInspect;
+}
+
+void CoopPointerTick(CoopPointer &pointer, std::string &text, UiFlags &color)
+{
+	// Everything the pointer and the panels keep in globals belongs to the hero who holds the main
+	// panel: put aside, this hero's own put in their place, and put back afterwards.
+	const int savedMonster = pcursmonst;
+	const int savedLastMonster = pcurstemp;
+	const int8_t savedItem = pcursitem;
+	const int8_t savedInvItem = pcursinvitem;
+	const uint16_t savedStashItem = pcursstashitem;
+	Object *const savedObject = ObjectUnderCursor;
+	const Player *const savedPlayer = PlayerUnderCursor;
+	const int savedTrigger = pcurstrig;
+	Missile *const savedMissile = pcursmissile;
+	const quest_id savedQuest = pcursquest;
+	const Point savedPosition = cursPosition;
+	const int savedCursor = pcurs;
+	const PlayerActionType savedLastAction = LastPlayerAction;
+	const bool savedInv = invflag;
+	const bool savedSpellSelect = SpellSelectFlag;
+	const bool savedChar = CharFlag;
+	const bool savedQuestLog = QuestLogIsOpen;
+	const bool savedSpellbook = SpellbookFlag;
+	const bool savedTrigFlag = trigflag;
+	const bool savedMainPanelFlag = MainPanelFlag;
+	const bool savedUniqueBox = ShowUniqueItemInfoBox;
+	StringOrView savedInfo = std::move(InfoString);
+	const UiFlags savedColor = InfoColor;
+	const Point savedMouse = MousePosition;
+	const ControlTypes savedMode = ControlMode;
+	const clicktype savedDown = sgbMouseDown;
+	const GameActionType savedHeld = ControllerActionHeld;
+	Player *const savedInspect = InspectPlayer;
+
+	// The pointer counts on the playfield only: the main panel (or the row of small panels) and
+	// whatever the holder has open at the sides are the holder's.
+	const bool onPlayfield = !GetMainPanel().contains(pointer.position)
+	    && !((savedInv || savedSpellbook) && GetRightPanel().contains(pointer.position))
+	    && !((savedChar || savedQuestLog || IsStashOpen) && GetLeftPanel().contains(pointer.position));
+
+	InspectPlayer = MyPlayer;
+	MousePosition = pointer.position;
+	ControlMode = ControlTypes::KeyboardAndMouse;
+	sgbMouseDown = static_cast<clicktype>(pointer.down);
+	ControllerActionHeld = GameActionType_NONE;
+	LastPlayerAction = static_cast<PlayerActionType>(pointer.lastAction);
+	pcursmonst = pointer.monster;
+	pcurstemp = pointer.lastMonster;
+	pcursitem = pointer.item;
+	ObjectUnderCursor = pointer.object;
+	PlayerUnderCursor = pointer.player;
+	cursPosition = pointer.tile;
+	pcursinvitem = -1;
+	pcursstashitem = StashStruct::EmptyCell;
+	pcurstrig = -1;
+	pcursmissile = nullptr;
+	pcursquest = Q_INVALID;
+	pcurs = CURSOR_HAND;
+	invflag = false;
+	SpellSelectFlag = false;
+	CharFlag = false;
+	QuestLogIsOpen = false;
+	SpellbookFlag = false;
+	trigflag = false;
+	InfoString = StringOrView {};
+	InfoColor = UiFlags::ColorWhite;
+
+	const Player &myPlayer = *MyPlayer;
+	if (!onPlayfield || myPlayer._pInvincible) {
+		pcursmonst = -1;
+		pcursitem = -1;
+		ObjectUnderCursor = nullptr;
+		PlayerUnderCursor = nullptr;
+		cursPosition = { -1, -1 };
+		LastPlayerAction = PlayerActionType::None;
+	} else {
+		CheckCursMove();
+		if (pointer.leftPressed) {
+			LastPlayerAction = PlayerActionType::None;
+			// (a townsperson's talk and shop are the main panel's)
+			if (leveltype == DTYPE_TOWN && pcursmonst != -1)
+				LocalCoopRequestPanel(myPlayer);
+			CoopLeftMouseCmd(pointer.shift);
+		} else if (pointer.rightPressed) {
+			LastPlayerAction = PlayerActionType::None;
+			CheckPlrSpell(pointer.shift);
+		} else {
+			RepeatPlayerAction();
+		}
+	}
+	if (pointer.down == 0)
+		LastPlayerAction = PlayerActionType::None;
+	CoopTargetLabel(text, color, false);
+
+	pointer.monster = pcursmonst;
+	pointer.lastMonster = pcurstemp;
+	pointer.item = pcursitem;
+	pointer.object = ObjectUnderCursor;
+	pointer.player = PlayerUnderCursor;
+	pointer.tile = cursPosition;
+	pointer.lastAction = static_cast<uint8_t>(LastPlayerAction);
+	pointer.leftPressed = false;
+	pointer.rightPressed = false;
+
+	pcursmonst = savedMonster;
+	pcurstemp = savedLastMonster;
+	pcursitem = savedItem;
+	pcursinvitem = savedInvItem;
+	pcursstashitem = savedStashItem;
+	ObjectUnderCursor = savedObject;
+	PlayerUnderCursor = savedPlayer;
+	pcurstrig = savedTrigger;
+	pcursmissile = savedMissile;
+	pcursquest = savedQuest;
+	cursPosition = savedPosition;
+	pcurs = savedCursor;
+	LastPlayerAction = savedLastAction;
+	invflag = savedInv;
+	SpellSelectFlag = savedSpellSelect;
+	CharFlag = savedChar;
+	QuestLogIsOpen = savedQuestLog;
+	SpellbookFlag = savedSpellbook;
+	trigflag = savedTrigFlag;
+	MainPanelFlag = savedMainPanelFlag;
+	ShowUniqueItemInfoBox = savedUniqueBox;
+	InfoString = std::move(savedInfo);
+	InfoColor = savedColor;
+	MousePosition = savedMouse;
+	ControlMode = savedMode;
+	sgbMouseDown = savedDown;
+	ControllerActionHeld = savedHeld;
 	InspectPlayer = savedInspect;
 }
 
@@ -2050,6 +2210,11 @@ void DetectInputMethod(const SDL_Event &event, const ControllerButtonEvent &game
 	ControlTypes inputType = GetInputTypeFromEvent(event);
 
 	if (inputType == ControlTypes::None)
+		return;
+
+	// Local co-op: while the hero on the keyboard and mouse holds the main panel, a controller
+	// (another hero's) does not change the control scheme.
+	if (inputType != ControlTypes::KeyboardAndMouse && LocalCoopKeyboardHeroHolds())
 		return;
 
 #ifdef __vita__

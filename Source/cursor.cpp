@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <limits>
 #include <string_view>
 #include <vector>
@@ -707,6 +708,15 @@ void AlterMousePositionViaPlayer(Point &screenPosition, const Player &myPlayer)
 	screenPosition.x += xo;
 	screenPosition.y += yo;
 
+	// Local co-op: the view is centred between the heroes and shifted by what is left over
+	// (LocalCoopView), not by this hero's steps.
+	Point coopTile;
+	if (Displacement coopOffset; LocalCoopView(coopTile, coopOffset)) {
+		screenPosition.x -= coopOffset.deltaX;
+		screenPosition.y -= coopOffset.deltaY;
+		return;
+	}
+
 	// Adjust for player walking
 	if (myPlayer.isWalking()) {
 		const Displacement offset = GetOffsetForWalking(myPlayer.AnimInfo, myPlayer._pdir, true);
@@ -735,6 +745,10 @@ Point ConvertToTileGrid(Point &screenPosition)
 
 	// Center player tile on screen
 	Point currentTile = ViewPosition;
+	// (local co-op: the tile the shared view is centred on; ViewPosition is that only from one
+	// frame's drawing until the panel holder next stops or turns)
+	Displacement coopOffset;
+	LocalCoopView(currentTile, coopOffset);
 	ShiftGrid(&currentTile, -columns / 2, -lrow / 2);
 
 	// Align grid
@@ -929,5 +943,52 @@ void CheckCursMove()
 	cursPosition = currentTile;
 	DisplayTriggerInfo();
 }
+
+#ifdef __DREAMCAST__
+void TestPointerCheck()
+{
+	// The pointer put on the middle of each tile around the middle of the view, as the frame shows
+	// it: the tile the pointer's arithmetic gives for it has to be that tile.
+	const Point savedMouse = MousePosition;
+	const int zoom = *GetOptions().Graphics.zoom ? 2 : 1;
+	const Rectangle &mainPanel = GetMainPanel();
+	GetScreenPosition(ViewPosition); // (in co-op this makes ViewPosition the shared view's tile)
+	const Point centre = ViewPosition;
+	int checked = 0;
+	int wrong = 0;
+	Point firstTile {};
+	Point firstScreen {};
+	Point firstPicked {};
+	for (int dy = -6; dy <= 6; dy++) {
+		for (int dx = -6; dx <= 6; dx++) {
+			const Point tile = centre + Displacement { dx, dy };
+			const Point shown = GetScreenPosition(tile) + Displacement { TILE_WIDTH / 2, -TILE_HEIGHT / 2 };
+			const Point screen { shown.x * zoom, shown.y * zoom };
+			if (screen.x < 8 || screen.x >= gnScreenWidth - 8 || screen.y < 8 || screen.y >= mainPanel.position.y - 8)
+				continue;
+			MousePosition = screen;
+			Point at = screen;
+			AlterMousePositionViaPanels(at);
+			AlterMousePositionViaScrolling(at, mainPanel);
+			AlterMousePositionViaZoom(at);
+			AlterMousePositionViaPlayer(at, *MyPlayer);
+			bool flipflag = false;
+			Point picked = ConvertToTileGrid(at);
+			ShiftToDiamondGridAlignment(at, picked, flipflag);
+			checked++;
+			if (picked == tile)
+				continue;
+			if (wrong++ == 0) {
+				firstTile = tile;
+				firstScreen = screen;
+				firstPicked = picked;
+			}
+		}
+	}
+	MousePosition = savedMouse;
+	std::printf("POINTERCHECK %d tiles around %d,%d: %d wrong (first: tile %d,%d shown at %d,%d gives %d,%d); holder mode %d\n", checked, centre.x, centre.y, wrong,
+	    firstTile.x, firstTile.y, firstScreen.x, firstScreen.y, firstPicked.x, firstPicked.y, static_cast<int>(MyPlayer->_pmode));
+}
+#endif
 
 } // namespace devilution

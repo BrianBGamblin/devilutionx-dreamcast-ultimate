@@ -12425,6 +12425,9 @@ msgstr "{:s}, nivel {:d}"
 msgid "A join   B back"
 msgstr "A unirse   B volver"
 
+msgid "Enter join   Esc back"
+msgstr "Intro unirse   Esc volver"
+
 msgid "Performance meter"
 msgstr "Medidor de rendimiento"
 

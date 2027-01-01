@@ -88,6 +88,8 @@ extern PlayerActionType LastPlayerAction;
 
 void InitKeymapActions();
 void SetCursorPos(Point position);
+/** A left click on the playfield (walk, attack, pick up, open) for MyPlayer, at what the pointer is on. */
+void CoopLeftMouseCmd(bool isShiftHeld);
 void FreeGameMem();
 #ifdef __DREAMCAST__
 } // namespace devilution

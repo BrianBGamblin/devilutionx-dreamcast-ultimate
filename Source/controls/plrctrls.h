@@ -68,6 +68,9 @@ enum class CoopAction : uint8_t {
 	Resurrect,
 	Telekinesis,
 	Disarm,
+	// A keyboard's own keys: the belt place `param` (0-7), the quick spell `param` (0-3).
+	Belt,
+	QuickSpell,
 };
 
 /**
@@ -75,7 +78,44 @@ enum class CoopAction : uint8_t {
  * (LocalPlayerScope). Aims the way player 1's controller does, at whatever is nearest in
  * front of the hero, without disturbing player 1's own target, cursor or open panels.
  */
-void CoopPerform(CoopAction action);
+void CoopPerform(CoopAction action, int param = 0);
+
+/**
+ * The mouse of a local co-op hero who plays with the keyboard and mouse and does not hold the
+ * main panel: where its own pointer is, its buttons, and what it pointed at at the last tick
+ * (the game keeps all of that in globals, which are the panel holder's).
+ */
+struct CoopPointer {
+	Point position;
+	/** Which button is held: 0 none, 1 left, 2 right (as the game's own sgbMouseDown). */
+	uint8_t down = 0;
+	/** Pressed since the last tick. */
+	bool leftPressed = false;
+	bool rightPressed = false;
+	bool shift = false;
+	/** PlayerActionType of the click being held, for its repeats. */
+	uint8_t lastAction = 0;
+	int monster = -1;
+	int lastMonster = -1;
+	int8_t item = -1;
+	Object *object = nullptr;
+	const Player *player = nullptr;
+	Point tile { -1, -1 };
+};
+
+/**
+ * One game tick of that mouse: finds what the pointer is on, acts on a click (walk, attack, pick
+ * up, open, cast the readied spell with the right button) and repeats a held one, as the game
+ * does for its own mouse; gives the first line the main panel's text box would show. The caller
+ * has made that hero MyPlayer (LocalPlayerScope). Nothing of the panel holder's is disturbed.
+ */
+void CoopPointerTick(CoopPointer &pointer, std::string &text, UiFlags &color);
+
+/**
+ * Local co-op with a hero on the keyboard and mouse: the control scheme is that of the hero who
+ * holds the main panel, whatever was touched last.
+ */
+void CoopSetControlMode(bool keyboardAndMouse);
 
 /**
  * The fallen hero nearest to MyPlayer on this level, for Resurrect cast with a pad; nullptr if

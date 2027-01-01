@@ -2639,6 +2639,7 @@ void DrawAndBlit()
 	}
 
 	LocalCoopUpdateLayout();
+	LocalCoopMoveCamera();
 	const bool smallPanels = LocalCoopSmallPanels();
 
 	int hgt = 0;
