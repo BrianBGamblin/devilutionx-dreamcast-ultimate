@@ -109,6 +109,8 @@ void ClearSText(int s, int e);
 void StartStore(TalkID s);
 void DrawSText(const Surface &out);
 void StoreESC();
+/** For the test script's log: how far the shop's list is scrolled, times 100, plus the line picked. */
+int TestStoreLine();
 void StoreUp();
 void StoreDown();
 void StorePrior();

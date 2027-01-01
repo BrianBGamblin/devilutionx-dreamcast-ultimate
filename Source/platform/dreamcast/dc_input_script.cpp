@@ -412,6 +412,12 @@ void Push(const ScriptEntry &entry, bool down)
 		e.button.y = y;
 		break;
 	}
+	case 'w':
+		// one turn of the wheel, up (1) or down (-1): a button pressed and let go, as SDL 1 has it
+		e.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+		e.button.button = entry.code > 0 ? SDL_BUTTON_WHEELUP : SDL_BUTTON_WHEELDOWN;
+		e.button.state = down ? SDL_PRESSED : SDL_RELEASED;
+		break;
 	case 'd':
 		// the mouse moves by (code, hold - 1000): what a real mouse reports, how far and not where to
 		if (!down)

@@ -2453,6 +2453,11 @@ void StoreESC()
 	}
 }
 
+int TestStoreLine()
+{
+	return ScrollPos * 100 + std::max(CurrentTextLine, 0);
+}
+
 void StoreUp()
 {
 	PlaySFX(SfxID::MenuMove);

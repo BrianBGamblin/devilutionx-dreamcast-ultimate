@@ -161,6 +161,8 @@ void RumbleForDamage(int damage, int maxLife)
 	}
 }
 
+extern "C" void SDL_DC_SetMouseSpeed(int percent);
+
 namespace {
 /** The "Play Hellfire" setting was changed: switch the Hellfire mod with it. */
 void ApplyGameChoice()
@@ -174,6 +176,13 @@ void ApplyGameChoice()
 	LuaReloadActiveMods();
 	std::printf("GAME %s\n", gbIsHellfire ? "Hellfire" : "Diablo");
 }
+
+/** The "Mouse Speed" setting, handed to the mouse driver. */
+void ApplyMouseSpeed()
+{
+	SDL_DC_SetMouseSpeed(*GetOptions().Dreamcast.mouseSpeed);
+	std::printf("MOUSE speed %d\n", *GetOptions().Dreamcast.mouseSpeed);
+}
 } // namespace
 
 void SyncGameChoice()
@@ -182,6 +191,8 @@ void SyncGameChoice()
 	options.Dreamcast.hellfire.SetValue(options.Mods.IsHellfireEnabled());
 	// (the callback is kept by reference: it has to be a function that stays around)
 	options.Dreamcast.hellfire.SetValueChangedCallback(ApplyGameChoice);
+	ApplyMouseSpeed();
+	options.Dreamcast.mouseSpeed.SetValueChangedCallback(ApplyMouseSpeed);
 }
 
 void TestSetPicture(int rows, int shift)

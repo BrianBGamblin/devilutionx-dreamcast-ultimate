@@ -42,7 +42,7 @@ Mac and Linux: run `build_disc.py` from the kit with Python 3 + numpy, with `fla
 `unpack_and_minify_mpq` on the PATH (details in the kit's README.txt).
 
 In the game, **Settings → Dreamcast** has the console's own options (picture size, frame pacing,
-lighting, sound level, a speed meter). Press **Start on a second or third controller** in town or a
+lighting, sound level, mouse speed, a speed meter). Press **Start on a second or third controller** in town or a
 dungeon to join with another hero.
 
 A hero can be played with a **Dreamcast keyboard and mouse** instead of a controller: with a

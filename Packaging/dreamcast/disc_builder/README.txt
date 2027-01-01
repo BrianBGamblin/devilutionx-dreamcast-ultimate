@@ -28,8 +28,9 @@ PLAYING IT
   - Or open it in the Flycast emulator.
 
   Settings -> Dreamcast in the game menu has the console's own options (picture size, frame
-  pacing, video chip drawing, lighting, the speed meter). Press Start on a second or third
-  controller in town or a dungeon to join with another hero (local co-op).
+  pacing, video chip drawing, lighting, the speed meter, the speed of a Dreamcast mouse).
+  Press Start on a second or third controller in town or a dungeon to join with another hero
+  (local co-op).
   A hero who falls in co-op stays on the level where they fell; the others can go on
   without them. To bring them back, a player has to return to that level and use
   Resurrect there (Adria sells the scrolls); the fallen hero's panel names the level.

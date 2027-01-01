@@ -731,8 +731,65 @@ void PressKey(SDL_Keycode vkey, uint16_t modState)
 	}
 }
 
+#if !SDL_VERSION_ATLEAST(2, 0, 0)
+/**
+ * SDL 1 has a turn of the mouse wheel as a button that is pressed and let go at once. It
+ * scrolls what the wheel scrolls in the other versions of the game.
+ */
+bool HandleMouseWheelButton(Uint8 button)
+{
+	if (button != SDL_BUTTON_WHEELUP && button != SDL_BUTTON_WHEELDOWN)
+		return false;
+	const bool up = button == SDL_BUTTON_WHEELUP;
+	if (IsPlayerInStore()) {
+		if (up)
+			StoreUp();
+		else
+			StoreDown();
+	} else if (QuestLogIsOpen) {
+		if (up)
+			QuestlogUp();
+		else
+			QuestlogDown();
+	} else if (HelpFlag) {
+		if (up)
+			HelpScrollUp();
+		else
+			HelpScrollDown();
+	} else if (ChatLogFlag) {
+		if (up)
+			ChatLogScrollUp();
+		else
+			ChatLogScrollDown();
+	} else if (IsStashOpen) {
+		if (up)
+			Stash.PreviousPage();
+		else
+			Stash.NextPage();
+	} else if ((SDL_GetModState() & SDL_KMOD_CTRL) != 0) {
+		if (AutomapActive) {
+			if (up)
+				AutomapZoomIn();
+			else
+				AutomapZoomOut();
+		}
+	} else {
+		KeymapperPress(static_cast<SDL_Keycode>(up ? MouseScrollUpButton : MouseScrollDownButton));
+	}
+#ifdef __DREAMCAST__
+	if (dc::TestScriptOnDisc())
+		std::printf("WHEEL %s: store %d list at %d line %d\n", up ? "up" : "down", IsPlayerInStore() ? 1 : 0, TestStoreLine() / 100, TestStoreLine() % 100);
+#endif
+	return true;
+}
+#endif
+
 void HandleMouseButtonDown(Uint8 button, uint16_t modState)
 {
+#if !SDL_VERSION_ATLEAST(2, 0, 0)
+	if (HandleMouseWheelButton(button))
+		return;
+#endif
 	if (IsPlayerInStore() && (button == SDL_BUTTON_X1
 #if !SDL_VERSION_ATLEAST(2, 0, 0)
 	        || button == 8
@@ -763,6 +820,10 @@ void HandleMouseButtonDown(Uint8 button, uint16_t modState)
 
 void HandleMouseButtonUp(Uint8 button, uint16_t modState)
 {
+#if !SDL_VERSION_ATLEAST(2, 0, 0)
+	if (button == SDL_BUTTON_WHEELUP || button == SDL_BUTTON_WHEELDOWN)
+		return; // (the turn was acted on when it came)
+#endif
 	if (sgbMouseDown == CLICK_LEFT && button == SDL_BUTTON_LEFT) {
 		LastPlayerAction = PlayerActionType::None;
 		sgbMouseDown = CLICK_NONE;

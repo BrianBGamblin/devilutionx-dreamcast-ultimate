@@ -12542,6 +12542,12 @@ msgstr "Vibración"
 msgid "A Jump Pack shakes when your hero is hurt."
 msgstr "Un Jump Pack vibra cuando tu héroe recibe daño."
 
+msgid "Mouse Speed"
+msgstr "Velocidad del ratón"
+
+msgid "How far the pointer moves for the same move of a Dreamcast mouse, in percent. 100 is the speed of earlier versions."
+msgstr "Cuánto se mueve el puntero con el mismo movimiento de un ratón de Dreamcast, en porcentaje. 100 es la velocidad de las versiones anteriores."
+
 msgid "Console Sound Level"
 msgstr "Volumen de la consola"
 

@@ -920,6 +920,8 @@ struct DreamcastOptions : OptionCategoryBase {
 	OptionEntryBoolean performanceMeter;
 	/** Hold Start and move the stick to steer the hand; Start+B and Start+Y click. */
 	OptionEntryBoolean handPointer;
+	/** How far the pointer goes for a move of the mouse, in percent (SDL_DC_SetMouseSpeed). */
+	OptionEntryInt<int> mouseSpeed;
 	/** Jump pack kicks when the hero is hurt. */
 	OptionEntryBoolean rumble;
 	/** dB under full level for everything the sound chip plays (dc_aica_voices.cpp, ChipSetSoundLevel). */

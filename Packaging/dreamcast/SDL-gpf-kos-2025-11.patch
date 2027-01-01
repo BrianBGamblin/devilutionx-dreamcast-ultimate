@@ -1,5 +1,5 @@
 diff --git a/include/SDL_dreamcast.h b/include/SDL_dreamcast.h
-index 2cb2efc8..14ad4d4d 100644
+index 2cb2efc8..4943f86e 100644
 --- a/include/SDL_dreamcast.h
 +++ b/include/SDL_dreamcast.h
 @@ -15,6 +15,7 @@ typedef enum {
@@ -10,7 +10,7 @@ index 2cb2efc8..14ad4d4d 100644
  void SDL_DC_ShowAskHz(SDL_bool value);
  void SDL_DC_Default60Hz(SDL_bool value);
  
-@@ -37,6 +38,15 @@ void SDL_DC_EmulateVirtualKeyboard(SDL_bool value);
+@@ -37,6 +38,18 @@ void SDL_DC_EmulateVirtualKeyboard(SDL_bool value);
  void SDL_DC_EmulateKeyboard(SDL_bool value);
  void SDL_DC_EmulateMouse(SDL_bool value);
  
@@ -22,6 +22,9 @@ index 2cb2efc8..14ad4d4d 100644
 +
 +/* Which controller port (0-3) joystick 0 reads, or -1 for none. Default 0. */
 +void SDL_DC_SetPrimaryPad(int port);
++
++/* How far the pointer goes for what the mouse reports, in percent. Default 100. */
++void SDL_DC_SetMouseSpeed(int percent);
 +
  void SDL_DC_SetSoundBuffer(void *buffer);
  void SDL_DC_RestoreSoundBuffer(void);
@@ -361,7 +364,7 @@ index 6ce6a8fe..7516902f 100644
  	return 0;
  #endif /* SDL_THREADS_DISABLED */
 diff --git a/src/video/dc/SDL_dcevents.c b/src/video/dc/SDL_dcevents.c
-index b22466b7..924a5b23 100644
+index b22466b7..335ed90c 100644
 --- a/src/video/dc/SDL_dcevents.c
 +++ b/src/video/dc/SDL_dcevents.c
 @@ -37,6 +37,7 @@
@@ -372,7 +375,7 @@ index b22466b7..924a5b23 100644
  #include <stdio.h>
  #include <arch/arch.h>
  #include <arch/timer.h>
-@@ -74,47 +75,123 @@ const static unsigned short sdl_key[] = {
+@@ -74,47 +75,129 @@ const static unsigned short sdl_key[] = {
  // 	SDLK_RCTRL,SDLK_RSHIFT,SDLK_RALT,0 /* S2 */,
  // };
  
@@ -407,6 +410,12 @@ index b22466b7..924a5b23 100644
 +static volatile unsigned mouse_first, mouse_count;
 +static unsigned mouse_seen_buttons;
 +static int mouse_vblank = -1;
++static int mouse_percent = 100;
++
++/* How far the pointer goes for what the mouse reports, in percent: 100 is one step a count. */
++void SDL_DC_SetMouseSpeed(int percent) {
++	mouse_percent = percent < 10 ? 10 : percent > 1000 ? 1000 : percent;
++}
 +
 +static void mouse_note(uint32_t code, void *data) {
 +	maple_device_t *dev;
@@ -487,7 +496,7 @@ index b22466b7..924a5b23 100644
 -			SDL_PrivateMouseButton((buttons & sdl_mousebtn[i])?SDL_PRESSED:SDL_RELEASED,i,0,0);
 +	static unsigned prev_buttons;
 +	static int rest_x, rest_y;
-+	const int divide = 1 << __sdl_dc_mouse_shift;
++	const int divide = (1 << __sdl_dc_mouse_shift) * 100;
 +
 +	if (mouse_vblank < 0) {
 +		mouse_vblank = vblank_handler_add(mouse_note, NULL);
@@ -505,8 +514,8 @@ index b22466b7..924a5b23 100644
 +
 +		/* The part of a slow move that is less than a pixel waits for the next one. (A shift
 +		   to the right lost it one way and rounded it up the other: the pointer drifted.) */
-+		rest_x += step.dx;
-+		rest_y += step.dy;
++		rest_x += step.dx * mouse_percent;
++		rest_y += step.dy * mouse_percent;
 +		dx = rest_x / divide;
 +		dy = rest_y / divide;
 +		rest_x -= dx * divide;
