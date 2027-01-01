@@ -364,7 +364,7 @@ index 6ce6a8fe..7516902f 100644
  	return 0;
  #endif /* SDL_THREADS_DISABLED */
 diff --git a/src/video/dc/SDL_dcevents.c b/src/video/dc/SDL_dcevents.c
-index b22466b7..335ed90c 100644
+index b22466b7..5ce0d606 100644
 --- a/src/video/dc/SDL_dcevents.c
 +++ b/src/video/dc/SDL_dcevents.c
 @@ -37,6 +37,7 @@
@@ -375,7 +375,7 @@ index b22466b7..335ed90c 100644
  #include <stdio.h>
  #include <arch/arch.h>
  #include <arch/timer.h>
-@@ -74,47 +75,129 @@ const static unsigned short sdl_key[] = {
+@@ -74,47 +75,138 @@ const static unsigned short sdl_key[] = {
  // 	SDLK_RCTRL,SDLK_RSHIFT,SDLK_RALT,0 /* S2 */,
  // };
  
@@ -410,7 +410,7 @@ index b22466b7..335ed90c 100644
 +static volatile unsigned mouse_first, mouse_count;
 +static unsigned mouse_seen_buttons;
 +static int mouse_vblank = -1;
-+static int mouse_percent = 100;
++static int mouse_percent = 100; /* (with the halving below for a 640 wide screen: half a step a count) */
 +
 +/* How far the pointer goes for what the mouse reports, in percent: 100 is one step a count. */
 +void SDL_DC_SetMouseSpeed(int percent) {
@@ -520,8 +520,17 @@ index b22466b7..335ed90c 100644
 +		dy = rest_y / divide;
 +		rest_x -= dx * divide;
 +		rest_y -= dy * divide;
-+		if (dx || dy)
++		if (dx || dy) {
++			/* The first move starts from the middle of the screen, where a program that has not
++			   heard from the mouse yet shows its pointer, and not from the top left corner. */
++			static int started;
++			SDL_Surface *screen = SDL_GetVideoSurface();
++			if (!started && screen != NULL) {
++				started = 1;
++				SDL_PrivateMouseMotion(0, 0, (Sint16)(screen->w / 2), (Sint16)(screen->h / 2));
++			}
 +			SDL_PrivateMouseMotion(0, 1, dx, dy);
++		}
 +
 +		changed = step.buttons ^ prev_buttons;
 +		for (i = 0; i < sizeof(mouse_buttons) / sizeof(mouse_buttons[0]); i++) {
