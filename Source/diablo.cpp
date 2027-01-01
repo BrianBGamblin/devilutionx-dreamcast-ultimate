@@ -315,8 +315,11 @@ void LeftMouseCmd(bool bShift)
 	assert(!GetMainPanel().contains(MousePosition));
 
 	if (leveltype == DTYPE_TOWN) {
-		CloseGoldWithdraw();
-		CloseStash();
+		// (the stash and its gold box are the panel holder's: another hero's click leaves them open)
+		if (!LocalPlayerScope::IsActive()) {
+			CloseGoldWithdraw();
+			CloseStash();
+		}
 		if (pcursitem != -1 && pcurs == CURSOR_HAND)
 			NetSendCmdLocParam1(true, invflag ? CMD_GOTOGETITEM : CMD_GOTOAGETITEM, cursPosition, pcursitem);
 		if (pcursmonst != -1)

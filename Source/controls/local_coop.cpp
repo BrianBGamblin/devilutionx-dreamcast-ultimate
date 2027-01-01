@@ -1696,6 +1696,10 @@ void ProcessKeyboardMouse()
 			}
 			const int slot = KbmChoosingSlot;
 			int &choosing = Choosing[slot];
+			if (choosing < 0) {
+				KbmChoosingSlot = -1;
+				continue;
+			}
 			switch (keys[i]) {
 			case SDLK_LEFT:
 				choosing = NextChoice(choosing, -1);
