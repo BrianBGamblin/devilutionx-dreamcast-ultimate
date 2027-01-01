@@ -150,6 +150,12 @@ struct KeyboardMouse {
 	UiFlags color {};
 };
 KeyboardMouse Kbm;
+/**
+ * That hero's pointer was drawn over the main panel in the last frame; and: the main panel has to be
+ * drawn again with the next frame (it is drawn only when asked, and the pointer would leave a trail).
+ */
+bool PointerOverPanel = false;
+bool PointerPanelDirty = false;
 
 /** The place the controller plays, or -1. */
 int SlotOfPad(int padIndex)
@@ -1199,6 +1205,10 @@ int LocalCoopCameraPanelHeight(int panelHeight)
 
 void LocalCoopUpdateLayout()
 {
+	if (PointerPanelDirty) {
+		PointerPanelDirty = false;
+		RedrawEverything();
+	}
 	const bool want = WantSmallPanels();
 	const bool steady = WantSteadyCamera();
 	if (want == SmallPanelsUp && steady == CameraSteady)
@@ -1401,14 +1411,19 @@ void LocalCoopDrawHud(const Surface &out)
 	}
 	// The pointer of the hero on the keyboard and mouse while it does not hold the main panel (the
 	// game's own pointer is the holder's). The view and the row of small panels are drawn again
-	// every frame; the main panel is not, so the pointer stays off it.
+	// every frame; the main panel is not.
+	bool onPanel = false;
 	if (KbmSlot >= 0 && KbmSlot != MyPlayerId && OnSharedScreen(Players[KbmSlot])) {
-		const int bottom = SmallPanelsUp ? out.h() : std::min<int>(out.h(), GetMainPanel().position.y);
 		const Size size = GetInvItemSize(CURSOR_HAND);
 		const Point at = Kbm.pointer.position;
-		if (at.y < bottom)
-			DrawSoftwareCursor(out.subregion(0, 0, out.w(), bottom), at + Displacement { 0, size.height - 1 }, CURSOR_HAND);
+		DrawSoftwareCursor(out, at + Displacement { 0, size.height - 1 }, CURSOR_HAND);
+		onPanel = !SmallPanelsUp && at.y + size.height > GetMainPanel().position.y;
 	}
+	// (for as long as the pointer is over the main panel, and once more when it has left, the
+	// panel is drawn again with the next frame: LocalCoopUpdateLayout)
+	if (onPanel || PointerOverPanel)
+		PointerPanelDirty = true;
+	PointerOverPanel = onPanel;
 }
 
 bool LocalCoopAllDead()
@@ -1492,7 +1507,9 @@ void LocalCoopTestPointer(int what)
 	} else {
 		Kbm.pointer.position = screen;
 	}
-	std::printf("COOPTEST pointer of player %d on the %s at %d,%d (screen %d,%d), %d steps away\n", KbmSlot + 1, Names[what], tile.x, tile.y, screen.x, screen.y, best);
+	const Object *const objectThere = what == 2 ? FindObjectAtPosition(tile) : nullptr;
+	std::printf("COOPTEST pointer of player %d on the %s at %d,%d (screen %d,%d), %d steps away; object type %d state %d\n", KbmSlot + 1, Names[what], tile.x, tile.y, screen.x, screen.y, best,
+	    objectThere != nullptr ? static_cast<int>(objectThere->_otype) : -1, objectThere != nullptr ? objectThere->_oVar4 : -1);
 }
 
 LocalPlayerScope::LocalPlayerScope(Player &player)
@@ -1568,6 +1585,13 @@ void LocalCoopReset()
 bool LocalCoopKeyboardHeroHolds()
 {
 	return KbmSlot >= 0 && KbmSlot == (ScopeDepth != 0 ? static_cast<int>(ScopeOuterPlayer->getId()) : static_cast<int>(MyPlayerId));
+}
+
+const CoopPointer *LocalCoopOwnPointer(const Player &player)
+{
+	if (KbmSlot < 0 || static_cast<int>(player.getId()) != KbmSlot || LocalCoopKeyboardHeroHolds())
+		return nullptr;
+	return &Kbm.pointer;
 }
 
 bool LocalCoopKeyboardMouseEvent(const SDL_Event &event)

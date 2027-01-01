@@ -20,6 +20,7 @@ namespace devilution {
 
 struct Player;
 struct Surface;
+struct CoopPointer;
 } // namespace devilution
 
 union SDL_Event;
@@ -83,6 +84,12 @@ bool LocalCoopKeyboardMouseEvent(const SDL_Event &event);
 
 /** True while the hero played with the keyboard and mouse holds the main panel. */
 bool LocalCoopKeyboardHeroHolds();
+
+/**
+ * What the own pointer of a hero is on: for the hero played with the keyboard and mouse while it
+ * does not hold the main panel; nullptr for everybody else (the holder's pointer is the game's).
+ */
+const CoopPointer *LocalCoopOwnPointer(const Player &player);
 
 /**
  * The leash: whether a local hero may step onto `tile`. A step that would take the party
@@ -185,6 +192,7 @@ inline bool LocalCoopView(Point &, Displacement &) { return false; }
 inline void LocalCoopMoveCamera() { }
 inline bool LocalCoopKeyboardMouseEvent(const SDL_Event &) { return false; }
 inline bool LocalCoopKeyboardHeroHolds() { return false; }
+inline const CoopPointer *LocalCoopOwnPointer(const Player &) { return nullptr; }
 inline bool LocalCoopMayStep(const Player &, Point) { return true; }
 inline void LocalCoopFollow(const Player &, bool = false) { }
 inline void LocalCoopArrive() { }

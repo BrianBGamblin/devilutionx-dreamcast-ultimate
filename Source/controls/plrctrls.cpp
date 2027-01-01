@@ -25,6 +25,11 @@
 #endif
 #include "controls/control_mode.hpp"
 #include "controls/local_coop.hpp"
+#ifdef __DREAMCAST__
+#include <cstdio>
+
+#include "platform/dreamcast/dc_input_script.hpp"
+#endif
 #include "controls/game_controls.h"
 #include "controls/touch/gamepad.h"
 #include "cursor.h"
@@ -1900,6 +1905,27 @@ void CoopPerform(CoopAction action, int param)
 	QuestLogIsOpen = false;
 	SpellbookFlag = false;
 
+	// A hero with a mouse of its own (CoopPointerTick): a spell that asks what it is for gets
+	// what the pointer is on; with the pointer on nothing, what the hero faces, as for a pad.
+	// (The spell goes off some ticks after the click: what the pointer is on then.)
+	const CoopPointer *const mouse = LocalCoopOwnPointer(*MyPlayer);
+	const auto pointerAim = [&] {
+		if (mouse == nullptr)
+			return false;
+		pcursmonst = mouse->monster != -1 && !Monsters[mouse->monster].hasNoLife() ? mouse->monster : -1;
+		pcursitem = mouse->item;
+		ObjectUnderCursor = mouse->object;
+		PlayerUnderCursor = mouse->player;
+		cursPosition = mouse->tile;
+		const bool found = pcursmonst != -1 || pcursitem != -1 || ObjectUnderCursor != nullptr || PlayerUnderCursor != nullptr;
+#ifdef __DREAMCAST__
+		if (found && dc::TestScriptOnDisc())
+			std::printf("COOPAIM player %d by pointer: monster %d item %d object %d player %d tile %d,%d\n", static_cast<int>(MyPlayerId) + 1, pcursmonst, static_cast<int>(pcursitem),
+			    ObjectUnderCursor != nullptr ? static_cast<int>(ObjectUnderCursor->_otype) : -1, PlayerUnderCursor != nullptr ? static_cast<int>(PlayerUnderCursor->getId()) + 1 : 0, cursPosition.x, cursPosition.y);
+#endif
+		return found;
+	};
+
 	switch (action) {
 	case CoopAction::Primary:
 		FindActor();
@@ -1925,7 +1951,8 @@ void CoopPerform(CoopAction action, int param)
 		UseBeltItem(BeltItemType::Mana);
 		break;
 	case CoopAction::HealOther:
-		FindActor();
+		if (!pointerAim() || PlayerUnderCursor == nullptr)
+			FindActor();
 		if (PlayerUnderCursor != nullptr)
 			NetSendCmdParam1(true, CMD_HEALOTHER, PlayerUnderCursor->getId());
 		break;
@@ -1935,8 +1962,10 @@ void CoopPerform(CoopAction action, int param)
 		break;
 	case CoopAction::Telekinesis:
 		// (what DoTelekinesis does, without its change of the cursor on screen)
-		FindActor();
-		FindItemOrObject();
+		if (!pointerAim()) {
+			FindActor();
+			FindItemOrObject();
+		}
 		if (ObjectUnderCursor != nullptr && !ObjectUnderCursor->IsDisabled())
 			NetSendCmdLoc(MyPlayerId, true, CMD_OPOBJT, cursPosition);
 		if (pcursitem != -1)
@@ -1948,7 +1977,8 @@ void CoopPerform(CoopAction action, int param)
 		}
 		break;
 	case CoopAction::Disarm:
-		FindItemOrObject();
+		if (!pointerAim() || ObjectUnderCursor == nullptr)
+			FindItemOrObject();
 		if (ObjectUnderCursor != nullptr)
 			NetSendCmdLoc(MyPlayerId, true, CMD_DISARMXY, cursPosition);
 		break;
@@ -2062,6 +2092,12 @@ void CoopPointerTick(CoopPointer &pointer, std::string &text, UiFlags &color)
 			if (leveltype == DTYPE_TOWN && pcursmonst != -1)
 				LocalCoopRequestPanel(myPlayer);
 			CoopLeftMouseCmd(pointer.shift);
+#ifdef __DREAMCAST__
+			if (dc::TestScriptOnDisc())
+				std::printf("COOPCLICK player %d left at %d,%d: monster %d item %d object %d player %d tile %d,%d action %d\n", static_cast<int>(MyPlayerId) + 1, pointer.position.x, pointer.position.y,
+				    pcursmonst, static_cast<int>(pcursitem), ObjectUnderCursor != nullptr ? static_cast<int>(ObjectUnderCursor->_otype) : -1,
+				    PlayerUnderCursor != nullptr ? static_cast<int>(PlayerUnderCursor->getId()) + 1 : 0, cursPosition.x, cursPosition.y, static_cast<int>(LastPlayerAction));
+#endif
 		} else if (pointer.rightPressed) {
 			LastPlayerAction = PlayerActionType::None;
 			CheckPlrSpell(pointer.shift);
