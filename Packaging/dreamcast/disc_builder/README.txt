@@ -46,6 +46,8 @@ PLAYING IT
   walks, attacks, picks up and opens, the right button casts the readied spell, 1 to 8 use the
   belt, F5 to F8 pick a quick spell. Any other key (I, C, B, S, Tab, Esc...) takes the main
   panel for that hero and does what the key does; Start on a controller takes it back.
+  The mouse wheel scrolls the lists (a shop's goods, for one). If the pointer is too slow or
+  too fast for your mouse, change Mouse Speed in the settings.
 
   Saves go to a memory card (VMU). A full game takes most of a card (up to about 170 of its
   200 blocks), so a card kept for this game is best. With more than one card plugged in,
