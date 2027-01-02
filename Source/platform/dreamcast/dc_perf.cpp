@@ -14,6 +14,7 @@
 #include <malloc.h>
 #include <unistd.h>
 
+#include <SDL.h>
 #include <arch/timer.h>
 #include <dc/perfctr.h>
 
@@ -229,6 +230,148 @@ void PerfFrameDone()
 	PeriodStart = now;
 	Frames = 0;
 	MeterStale = true;
+}
+
+namespace {
+uint32_t PaceGameMs = 0;
+bool PaceHasDrawn = false;
+int PaceLastRefresh = 0;
+uint32_t PaceLastGameMs = 0;
+bool PaceHasLast = false;
+uint32_t PaceFrames = 0;
+uint32_t PaceHeld[5]; // frames that stayed up 1, 2, 3, 4 and 5 or more refreshes
+uint64_t PaceOffSum = 0;
+uint32_t PaceOffWorst = 0;
+uint32_t PaceOffOver8 = 0;
+uint32_t PaceExtraUs = 0;
+uint8_t PaceTrace[48][2]; // the last frames: refreshes held, game milliseconds
+uint32_t PaceTraceAt = 0;
+} // namespace
+
+namespace {
+bool PacePlainClock = false;
+uint32_t PaceMsLast = 0;
+uint64_t PaceDrawStartUs = 0;
+/** From PaceFrameMs to the frame being ready for the chip, and from PaceFrameMs to the refresh it is seen at: the usual figures. */
+uint32_t PaceDrawUs = 0;
+int32_t PaceLeadUs = 0;
+} // namespace
+
+void PaceSetPlainClock(bool plain)
+{
+	PacePlainClock = plain;
+}
+
+uint32_t PaceFrameMsLast()
+{
+	return PaceMsLast;
+}
+
+void PaceReady(uint64_t nowUs)
+{
+	if (PaceDrawStartUs == 0)
+		return;
+	const uint64_t took = nowUs - PaceDrawStartUs;
+	PaceDrawStartUs = 0;
+	if (took < 200000)
+		PaceDrawUs = PaceDrawUs == 0 ? static_cast<uint32_t>(took) : (PaceDrawUs * 3 + static_cast<uint32_t>(took)) / 4;
+}
+
+uint32_t PaceFrameMs()
+{
+	const uint32_t nowMs = SDL_GetTicks();
+	PaceMsLast = nowMs;
+	if (PacePlainClock || !VideoChipRunning())
+		return nowMs;
+	static uint64_t lastCallUs = 0;
+	const uint64_t now = timer_us_gettime64();
+	// (after a loading screen or a menu nothing of before holds)
+	if (now - lastCallUs > 250000) {
+		PaceLeadUs = 0;
+		PaceDrawUs = 0;
+	}
+	lastCallUs = now;
+	PaceDrawStartUs = now;
+	int refresh;
+	uint64_t refreshAt;
+	uint32_t period;
+	int lastFrameAt;
+	ChipDisplayClock(&refresh, &refreshAt, &period, &lastFrameAt);
+	if (refreshAt == 0 || now < refreshAt || PaceDrawUs == 0)
+		return nowMs;
+	// The refresh count when this frame is handed over: the count when it is ready, or later if
+	// frames are being held; it is on screen from the refresh after that.
+	const int atReady = refresh + static_cast<int>((now + PaceDrawUs - refreshAt) / period);
+	const int handed = std::max(atReady, lastFrameAt + MinRefreshesPerFrame);
+	const int32_t lead = static_cast<int32_t>(refreshAt + static_cast<uint64_t>(handed + 1 - refresh) * period - now);
+	PaceLeadUs = PaceLeadUs == 0 ? lead : PaceLeadUs + (lead - PaceLeadUs) / 32;
+	const int32_t ahead = std::clamp<int32_t>(lead - PaceLeadUs, -static_cast<int32_t>(period), static_cast<int32_t>(period));
+	PaceMsLast = nowMs + static_cast<uint32_t>((ahead + (ahead >= 0 ? 500 : -500)) / 1000);
+	return PaceMsLast;
+}
+
+void PaceDrawn(uint32_t gameMs)
+{
+	PaceGameMs = gameMs;
+	PaceHasDrawn = true;
+}
+
+void PaceShown(int refresh)
+{
+	if (!PaceHasDrawn)
+		return;
+	PaceHasDrawn = false;
+	if (PaceHasLast) {
+		const int held = refresh - PaceLastRefresh;
+		// (a long gap is a loading screen or a menu, not the game's motion)
+		if (held >= 1 && held < 30) {
+			PaceFrames++;
+			PaceTrace[PaceTraceAt % 48][0] = static_cast<uint8_t>(held);
+			PaceTrace[PaceTraceAt++ % 48][1] = static_cast<uint8_t>(std::min<uint32_t>(PaceGameMs - PaceLastGameMs, 255));
+			PaceHeld[std::min(held, 5) - 1]++;
+			const int displayUs = held * 16683;
+			const int gameUs = static_cast<int>(PaceGameMs - PaceLastGameMs) * 1000;
+			const uint32_t off = static_cast<uint32_t>(displayUs > gameUs ? displayUs - gameUs : gameUs - displayUs);
+			PaceOffSum += off;
+			PaceOffWorst = std::max(PaceOffWorst, off);
+			if (off > 8000)
+				PaceOffOver8++;
+		}
+	}
+	PaceHasLast = true;
+	PaceLastRefresh = refresh;
+	PaceLastGameMs = PaceGameMs;
+}
+
+void PacePrint()
+{
+	const uint32_t n = std::max<uint32_t>(PaceFrames, 1);
+	std::printf("EVEN frames %u held 1:%u 2:%u 3:%u 4:%u 5+:%u; motion off by %u us a frame, worst %u us, over 8 ms in %u; extra work %u us\n", static_cast<unsigned>(PaceFrames),
+	    static_cast<unsigned>(PaceHeld[0]), static_cast<unsigned>(PaceHeld[1]), static_cast<unsigned>(PaceHeld[2]), static_cast<unsigned>(PaceHeld[3]), static_cast<unsigned>(PaceHeld[4]),
+	    static_cast<unsigned>(PaceOffSum / n), static_cast<unsigned>(PaceOffWorst), static_cast<unsigned>(PaceOffOver8), static_cast<unsigned>(PaceExtraUs));
+	std::printf("EVENTRACE");
+	for (uint32_t i = 0; i < 48; i++)
+		std::printf(" %u/%u", PaceTrace[(PaceTraceAt + i) % 48][0], PaceTrace[(PaceTraceAt + i) % 48][1]);
+	std::printf("\n");
+	PaceFrames = 0;
+	std::memset(PaceHeld, 0, sizeof(PaceHeld));
+	PaceOffSum = 0;
+	PaceOffWorst = 0;
+	PaceOffOver8 = 0;
+}
+
+void PaceSetExtraWork(uint32_t us)
+{
+	PaceExtraUs = us;
+}
+
+void PaceExtraWork()
+{
+	if (PaceExtraUs == 0)
+		return;
+	const uint64_t until = timer_us_gettime64() + PaceExtraUs;
+	while (timer_us_gettime64() < until) {
+	}
 }
 
 uint32_t PerfShownUs(int section)

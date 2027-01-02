@@ -146,6 +146,11 @@ void SetTextCare(bool on);
 bool StartVideoChip();
 /** For test output. */
 bool VideoChipRunning();
+/**
+ * The display's clock: refreshes counted so far, when the last one was (timer microseconds, 0:
+ * none yet), how long one takes, and the count when the last frame was handed to the chip.
+ */
+void ChipDisplayClock(int *refresh, uint64_t *atUs, uint32_t *periodUs, int *lastFrameAt);
 
 /**
  * The chip draws the dungeon floor (with the chip on, and unless switched off for a test).

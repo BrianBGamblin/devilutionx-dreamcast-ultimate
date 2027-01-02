@@ -114,10 +114,20 @@ void ShowFrameBuffer(int buffer)
 volatile int RefreshesSinceFlip = 0;
 
 volatile int ChipRefreshes = 0;
+volatile uint64_t ChipRefreshAtUs = 0;
+volatile uint32_t ChipRefreshPeriodUs = 16683;
 
 void VblankFlip(uint32_t, void *)
 {
 	ChipRefreshes = ChipRefreshes + 1;
+	{
+		const uint64_t now = timer_us_gettime64();
+		const uint64_t since = now - ChipRefreshAtUs;
+		// (60 or 50 a second: measured, not assumed)
+		if (since > 12000 && since < 24000)
+			ChipRefreshPeriodUs = (ChipRefreshPeriodUs * 15 + static_cast<uint32_t>(since)) / 16;
+		ChipRefreshAtUs = now;
+	}
 	genwait_wake_all(const_cast<int *>(&ChipRefreshes));
 	if (RefreshesSinceFlip < 100)
 		RefreshesSinceFlip = RefreshesSinceFlip + 1;
@@ -2049,6 +2059,7 @@ void NoteSpareRoom()
 bool ChipPresent(const uint8_t *pixels)
 {
 	const uint64_t start = timer_us_gettime64();
+	PaceReady(start);
 	// Frame pacing, and the display's own pace when the game is ahead of it.
 	{
 		const int irq = irq_disable();
@@ -2059,6 +2070,7 @@ bool ChipPresent(const uint8_t *pixels)
 		ChipLastFrameAt = ChipRefreshes;
 		irq_restore(irq);
 	}
+	PaceShown(ChipLastFrameAt);
 	pvr_wait_ready();
 	const uint64_t ready = timer_us_gettime64();
 
@@ -2510,6 +2522,16 @@ void ApplyChipBlur()
 	if (ChipOn)
 		// (the chip's register takes 1024 / factor as a whole number: 1025 is the filter, 1024 is off)
 		pvr_set_vertical_scale(ChipBlurWanted() ? 1024.0f / 1025.5f : 1.0f);
+}
+
+void ChipDisplayClock(int *refresh, uint64_t *atUs, uint32_t *periodUs, int *lastFrameAt)
+{
+	const int irq = irq_disable();
+	*refresh = ChipRefreshes;
+	*atUs = ChipRefreshAtUs;
+	*periodUs = ChipRefreshPeriodUs;
+	*lastFrameAt = ChipLastFrameAt;
+	irq_restore(irq);
 }
 
 bool VideoChipRunning()

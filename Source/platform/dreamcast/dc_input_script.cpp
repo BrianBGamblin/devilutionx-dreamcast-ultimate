@@ -603,6 +603,7 @@ void StartHangWatchdog()
 				dc_index_verify = 0;
 			TestNoVideoReadAhead = (code & 2048) != 0;
 			TestVideoChipOn = (code & 8192) != 0;
+			PaceSetPlainClock((code & 33554432) != 0);
 			// 16384: the chip shows the frame but the processor still draws the floor (step 1)
 			SetChipFloorWanted((code & 16384) == 0);
 			// 131072: the chip draws the floor but the processor still draws the walls
@@ -922,6 +923,7 @@ void PumpInputScript()
 					std::printf("VOICES on the sound chip: %u sounding, %u plays and %u voices taken over since the last line; sounds put there %u, refused %u; sound memory %u KB used, %u KB free\n",
 					    busy, plays, stolen, chipLoaded, chipRefused, usedKb, freeKb);
 				}
+				PacePrint();
 				std::printf("PERF t=%u logic %u draw %u show %u wait %u frame %u us, text blocks %u\n", static_cast<unsigned>(now), static_cast<unsigned>(PerfShownUs(0)),
 				    static_cast<unsigned>(PerfShownUs(1)), static_cast<unsigned>(PerfShownUs(2)), static_cast<unsigned>(PerfShownUs(3)), static_cast<unsigned>(PerfShownUs(4)), static_cast<unsigned>(LastTextBlocks));
 				{
@@ -963,6 +965,10 @@ void PumpInputScript()
 			entry.done = true;
 		} else if (entry.type == 'A') {
 			TestCycleAutomap(entry.code);
+			entry.done = true;
+		} else if (entry.type == 'L') {
+			// every game frame costs this many microseconds more from here on
+			PaceSetExtraWork(entry.code);
 			entry.done = true;
 		} else if (entry.type == 'K') {
 			TestSetFlickerFilter(entry.code);

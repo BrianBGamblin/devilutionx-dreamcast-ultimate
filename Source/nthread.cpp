@@ -16,6 +16,9 @@
 #endif
 
 #include "diablo.h"
+#ifdef __DREAMCAST__
+#include "platform/dreamcast/dc_perf.hpp"
+#endif
 #include "dvlnet/link_trace.hpp"
 #include "engine/animationinfo.h"
 #include "engine/demomode.h"
@@ -258,7 +261,12 @@ void nthread_UpdateProgressToNextGameTick()
 {
 	if (!gbRunGame || PauseMode != 0 || (!gbIsMultiplayer && gmenu_is_active()) || !gbProcessPlayers || demo::IsRunning()) // if game is not running or paused there is no next gametick in the near future
 		return;
+#ifdef __DREAMCAST__
+	// (the moment the frame will be seen at, not the moment it is drawn at)
+	const int currentTickCount = static_cast<int>(dc::PaceFrameMs());
+#else
 	const int currentTickCount = SDL_GetTicks();
+#endif
 	const int ticksMissing = last_tick - currentTickCount;
 	if (ticksMissing <= 0) {
 		ProgressToNextGameTick = AnimationInfo::baseValueFraction; // game tick is due

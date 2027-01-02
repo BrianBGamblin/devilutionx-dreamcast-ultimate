@@ -2680,6 +2680,14 @@ void DrawAndBlit()
 	UndrawCursor(out);
 
 	nthread_UpdateProgressToNextGameTick();
+#ifdef __DREAMCAST__
+	{
+		// the moment of the game this frame shows: now, or the tick that is due if the game is behind
+		const uint32_t nowMs = dc::PaceFrameMsLast();
+		dc::PaceDrawn(static_cast<int>(nowMs - static_cast<uint32_t>(last_tick)) > 0 ? static_cast<uint32_t>(last_tick) : nowMs);
+		dc::PaceExtraWork();
+	}
+#endif
 
 	DrawView(out, ViewPosition);
 	LocalCoopDrawPanels(out);

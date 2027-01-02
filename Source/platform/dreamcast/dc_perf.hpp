@@ -53,6 +53,32 @@ uint32_t PerfWorkUs();
  * town at 15 never does (Brian, disc 13: 60 in town the first time, 30 the second).
  */
 void PerfRestartWork();
+/**
+ * How evenly the game's motion reaches the screen. A frame shows the game as it stood at some
+ * moment (PaceDrawn) and goes up at some display refresh (PaceShown); from one frame to the next
+ * the two should advance by the same time. Where they do not, what moves on screen jerks.
+ */
+/**
+ * The clock reading (as SDL_GetTicks) a frame about to be drawn should show the game at. Not
+ * simply now: frames reach the screen only at its refreshes, so the moments the game is drawn at
+ * (now, now + 29 ms, + 29, + 42...) are not the moments it is seen at (every 33.4 ms), and what
+ * moves on screen went by fits and starts. This is the refresh the frame will be seen at, less
+ * the usual time from here to there: it advances by whole refreshes, as the display does.
+ */
+uint32_t PaceFrameMs();
+/** What PaceFrameMs last gave. */
+uint32_t PaceFrameMsLast();
+/** The frame is drawn and about to be handed to the chip. */
+void PaceReady(uint64_t nowUs);
+/** Test rig: PaceFrameMs gives the plain clock (as every version to 1.5.1 did). */
+void PaceSetPlainClock(bool plain);
+void PaceDrawn(uint32_t gameMs);
+void PaceShown(int refresh);
+/** Prints the figures since the last call (EVEN ...) and starts afresh. */
+void PacePrint();
+/** Test rig: every game frame costs this much more work (a slower scene, or the console). */
+void PaceSetExtraWork(uint32_t us);
+void PaceExtraWork();
 /** Frames of the game itself drawn so far (menus, loading screens and videos do not count). */
 uint32_t PerfGameFrames();
 
